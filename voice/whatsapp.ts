@@ -202,6 +202,7 @@ export function metaMessages(body: any): Record<string, string>[] {
         const ours = tapped?.id && !/^b\d$/.test(String(tapped.id));
         out.push({
           From: m.from,
+          Id: String(m.id ?? ""),
           // Typed text, a tapped reply button (ours, or a template's quick reply), or a file's caption.
           Body: m.text?.body ?? m.interactive?.button_reply?.title ?? m.interactive?.list_reply?.title ?? m.button?.text ?? file?.caption ?? "",
           ...(ours ? { Reply: String(tapped.id) } : {}),
@@ -236,6 +237,8 @@ export async function transcribe(audio: Buffer, mimeType: string) {
 // The website chat sends its messages here too, with attached files already downloaded in `attached`.
 export async function whatsapp(p: Record<string, string>, send: Send, phone?: Phone, attached?: { data: Buffer; type: string }[]) {
   const from = p.From;
+  // Read ticks and "typing…" at once, so they see Pariti is on it (Meta clears it on our reply or after 25 s).
+  if (p.Id) graph("messages", { status: "read", message_id: p.Id, typing_indicator: { type: "text" } }).catch(() => {});
   // voice/rich.ts first: taps on its buttons and lists, "my deals", the demo command, the change after Edit,
   // a phone number it asked for. They are answered by code, even while the agent is busy.
   const quick = await R.first(p, send, phone).catch((e) => (console.error("rich:", e), undefined));
