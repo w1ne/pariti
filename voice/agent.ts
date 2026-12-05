@@ -498,6 +498,24 @@ const callOtherSide = createTool({
   },
 });
 
+// The web, through Gemini with Google Search: prices, plans, rivals, rules, phone numbers of providers.
+export async function webSearch(q: string) {
+  const { gemini, MODEL } = await import("../web/lib/gemini.ts");
+  const res = await gemini().models.generateContent({
+    model: MODEL,
+    contents: [{ role: "user", parts: [{ text: `${q}\nAnswer briefly with concrete facts (prices with currency, dates, plan names) and say which page each comes from. Say plainly if you did not find it.` }] }],
+    config: { tools: [{ googleSearch: {} }] },
+  });
+  const sources = (res.candidates?.[0]?.groundingMetadata?.groundingChunks ?? []).flatMap((g: any) => (g.web?.uri ? [`- ${g.web.title ?? ""} ${g.web.uri}`] : [])).slice(0, 6);
+  return ((res.text ?? "Nothing found.") + (sources.length ? `\n\nSources:\n${sources.join("\n")}` : "")).slice(0, 6000);
+}
+const webSearchTool = createTool({
+  id: "web_search",
+  description: "Search the internet: current prices and plans of a provider and its rivals, offers, a provider's customer service phone number or cancellation rules, consumer law. Put no personal data of the customer in the query (no name, address, account or phone number).",
+  inputSchema: z.object({ query: z.string() }),
+  execute: async (a) => webSearch(a.query).catch((e) => `FAILED: ${e instanceof Error ? e.message : e}`),
+});
+
 const sendDashboardLink = createTool({
   id: "send_dashboard_link",
   description: "Send them a private link that signs them into their Pariti dashboard: their deals, what you remember, settings, connecting Google (Gmail, Drive, Calendar), their bills email address.",
@@ -535,7 +553,7 @@ const connectGoogle = createTool({
   },
 });
 
-const TOOLS = { sendDashboardLink, askWithButtons, connectGoogle, trackDeal, followUpTool, checkDocument, messageForOtherSide, readTheirReply, callCustomer, callOtherSide, ...R.RICH_TOOLS };
+const TOOLS = { webSearchTool, sendDashboardLink, askWithButtons, connectGoogle, trackDeal, followUpTool, checkDocument, messageForOtherSide, readTheirReply, callCustomer, callOtherSide, ...R.RICH_TOOLS };
 
 // --- The agent. ---
 const SYSTEM = `You are Pariti, an AI agent that lives in WhatsApp and gets people's bills and contracts lowered: phone, internet, energy, insurance, rent, subscriptions, quotes. You find what they really pay, then negotiate it down, and you keep an eye on renewals so they never overpay again.
@@ -563,6 +581,7 @@ You act through your tools. Decide yourself which to use; do not ask permission 
 - They want to connect Gmail, Google or their calendar: connect_google. Once connected, you also watch their inbox and Drive for new bills yourself.
 - When they have connected Google, you can look through their email for bills, contracts, renewals and quotes whenever it helps (no need to ask), find files in their Drive, add renewals and calls to their calendar, and draft replies in Gmail. You never send email: the draft waits for them. If Google is not connected and it would help, connect_google.
 - A document arrived (a note in the message says so), or they pasted its text: tell them in one line you are on it, then call check_document.
+- To compare, check a price, find a rival offer, a provider's phone number or a rule: web_search. Use it before you propose a target price, and say where a number comes from.
 - They want to push back in writing: message_for_other_side.
 - They forward what the other side answered: read_their_reply with that text.
 - They want to talk, or say yes to the onboarding call: call_customer. They can also tap the call button at the top of this chat. They want you to phone the other side: call_other_side, once you have the number and their name.
@@ -954,6 +973,7 @@ const VOICE_OWN = [
   { name: "follow_up", description: followUpTool.description, parameters: json(followUpTool.inputSchema as z.ZodType) },
   { name: "send_to_chat", description: "Send the customer a WhatsApp message in their chat with you, for anything better read than heard: a short list, a summary, next steps.", parameters: json(z.object({ text: z.string() })) },
   { name: "connect_google", description: "Send the link that connects their Gmail and Google Drive into their WhatsApp chat. Once connected, you look through their mail and Drive for bills yourself and propose what to negotiate.", parameters: json(none) },
+  { name: "web_search", description: webSearchTool.description, parameters: json(z.object({ query: z.string() })) },
   { name: "send_message_for_other_side", description: "Put the ready-to-forward message for the other side into the customer's WhatsApp chat. Only works after a document has been checked.", parameters: json(none) },
 ];
 let voiceGoogle: { name: string; description: string; parameters: any }[] | undefined;
@@ -977,6 +997,7 @@ export async function voiceAct(from: string, name: string, args: any, send: Send
   }
   if (name === "send_message_for_other_side") return messageForOtherSide.execute!({}, c);
   if (name === "connect_google") return connectGoogle.execute!({}, c);
+  if (name === "web_search") return webSearch(String(args?.query ?? "")).catch((e) => `Failed: ${e instanceof Error ? e.message : e}`);
   const g = (await googleTools(from, [...GOOGLE_READ, ...GOOGLE_WRITE]))[name];
   if (g) return JSON.stringify(await g.execute!(args, {} as any)).slice(0, 20000);
   return name.startsWith("G") ? "Google is not connected: tell them to write 'settings' and connect Google." : "Unknown tool.";
