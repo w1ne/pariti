@@ -4,13 +4,17 @@ import os
 import re
 
 
-def phone_line(env=os.environ) -> str | None:
+def phone_line(env=os.environ, to: str = "") -> str | None:
     """Which line places a phone call: "daily", "sip", or None when there is no phone line.
 
     Daily is used when DAILY_API_KEY is set and either CALL_VIA=daily or no SIP account exists.
+    Daily dials only US and Canada (+1) numbers, so any other number goes over SIP when there is a SIP account.
     """
     daily = bool(env.get("DAILY_API_KEY"))
     sip = bool(env.get("SIP_USER"))
+    outside_daily = bool(re.sub(r"\D", "", to or "")) and not re.sub(r"\D", "", to).startswith("1")
+    if sip and outside_daily:
+        return "sip"
     if daily and (env.get("CALL_VIA", "").strip().lower() == "daily" or not sip):
         return "daily"
     return "sip" if sip else None

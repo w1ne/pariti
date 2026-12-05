@@ -26,6 +26,7 @@ import { z } from "zod";
 import * as A from "./agent.ts"; // used inside functions only: agent.ts imports this file too
 import type { Deal, Phone, Send } from "./agent.ts";
 import { cardUrl, type Card, type Offer as CardOffer } from "../web/lib/cards.ts";
+import { num, type Retention } from "../web/lib/negotiator.ts";
 
 export type Lang = "Hungarian" | "English";
 export type Button = { id: string; title: string };
@@ -38,7 +39,10 @@ export type Rich =
 type Pending =
   | { kind: "draft"; deal?: number; text: string; version: number; at: number }
   | { kind: "offer"; deal?: number; offers: OfferIn[]; at: number }
-  | { kind: "call"; deal: number; to: string; customer: string; at: number };
+  | { kind: "call"; deal: number; to: string; customer: string; at: number }
+  | { kind: "retention"; brief: RetentionCall; at: number };
+// A retention script call (call_provider in agent.ts), waiting for the person's tap. Never dialed without it.
+export type RetentionCall = { to: string; customer: string; job: string; language?: string; retention: Retention };
 // An offer as the agent or a call reports it. Amounts come from the other side, never from the model's sums.
 export type OfferIn = { label: string; detail?: string; amount?: number; lockInMonths?: number | null; permanent?: boolean };
 export type RichState = {
@@ -534,27 +538,12 @@ function asList(m: Extract<Rich, { kind: "buttons" }>, button: string): Rich {
   return { kind: "list", header: m.header, body: m.body, footer: m.footer, button: cut(button, LIMITS.listButton), sections: [{ rows: m.buttons.map((b) => ({ id: b.id, title: b.title })) }] };
 }
 
-// A phone number as typed: "+36 20 123 4567", "06 20 123 4567" (Hungarian domestic) → "+36201234567".
-export function phoneNumber(s: string) {
-  const digits = s.replace(/[\s().\/-]/g, "");
-  if (/^\+[1-9]\d{7,14}$/.test(digits)) return digits;
-  if (/^06\d{8,9}$/.test(digits)) return "+36" + digits.slice(2);
-  if (/^00[1-9]\d{7,14}$/.test(digits)) return "+" + digits.slice(2);
-  return null;
-}
-
-// Numbers Pariti will not ring, whatever was approved: Hungarian premium and special ranges (06 81/90/91),
-// short codes, and international premium-rate ranges that toll fraud uses. Calls also have limits.
-const PREMIUM = [/^\+3681/, /^\+3690/, /^\+3691/, /^\+44(9|87|70)/, /^\+1900/, /^\+1976/, /^\+882/, /^\+883/, /^\+881/, /^\+979/, /^\+808/];
-// The number to dial, strictly parsed (E.164, digits only), or null when it is not one we may call.
-export const callableNumber = (shown: string) => {
-  const n = phoneNumber(shown);
-  return n && !PREMIUM.some((r) => r.test(n)) ? n : null;
-};
+export { phoneNumber, callableNumber, inCallCountry } from "./numbers.ts";
+import { phoneNumber, callableNumber, inCallCountry } from "./numbers.ts";
 const placedCalls: { from: string; at: number }[] = [];
 const CALLS_PER_PERSON_HOUR = 3;
 const CALLS_TOTAL_HOUR = 20;
-function callAllowed(from: string) {
+export function callAllowed(from: string) {
   const now = Date.now();
   while (placedCalls.length && now - placedCalls[0].at > 3600_000) placedCalls.shift();
   if (placedCalls.filter((p) => p.from === from).length >= CALLS_PER_PERSON_HOUR || placedCalls.length >= CALLS_TOTAL_HOUR) return false;
@@ -611,6 +600,32 @@ export function offerChoice(s: RichState, l: Lang, a: { deal?: Deal; question: s
     footer: t.offerFooter,
     buttons: [...offers.map((o, i) => ({ id: `a:${n}:${"ABC"[i]}`, title: `${"ABC"[i]}: ${o.amount != null ? price(o.amount, a.deal?.currency, l) : o.label}` })), { id: `a:${n}:no`, title: t.decline }],
   };
+}
+
+// The card to approve a retention script call: number, provider and the numbers, with [Approve call] [Cancel].
+export async function askRetentionCall(from: string, send: Send, brief: RetentionCall) {
+  const m = await A.meta(from);
+  const state: RichState = m.rich ?? {};
+  const l = langOf(from, m.settings?.language);
+  const t = T[l];
+  prune(state);
+  for (const [k, p] of Object.entries(state.pending ?? {})) if (p.kind === "retention") delete state.pending![k];
+  const n = nonce();
+  (state.pending ??= {})[n] = { kind: "retention", brief, at: Date.now() };
+  const r = brief.retention;
+  // The number to dial comes first and is on the button, set by code. Each text field is one short plain line,
+  // so it cannot push the number out of view or fake a line of the card.
+  const plain = (x: string) => cut(String(x ?? "").replace(/[\r\n\t*_~`]+/g, " ").replace(/\s+/g, " "), 40);
+  const ft = plain(r.currency ?? "Ft");
+  const body = [
+    `📞 ${brief.to}`,
+    `${plain(r.provider)}: ${plain(r.currentPlan)}, ${num(r.currentPrice)} ${ft} → goal ${num(r.target)} ${ft}`,
+    `${plain(r.competitor)}: ${num(r.competitorPrice)} ${ft} · loyalty: ${plain(r.loyaltyEnd)}`,
+    `Your limit (never said): ${num(r.walkaway)} ${ft}`,
+    `Calling for ${plain(brief.customer)}. Nothing is accepted for you.`,
+  ].join("\n");
+  await sendRich(from, { kind: "buttons", header: t.callHeader, body: cut(body, LIMITS.buttonBody), buttons: [{ id: `a:${n}:call`, title: cut(`📞 ${brief.to}`, LIMITS.buttonTitle) }, { id: `a:${n}:no`, title: t.cancel }] }, send, state, l);
+  await A.setMeta(from, { rich: state });
 }
 
 // --- Taps ---
@@ -691,6 +706,24 @@ export async function tap(id: string, c: TapCtx): Promise<boolean | string> {
       return true;
     }
     await c.send(c.from, t.cancelled);
+    return true;
+  }
+  if (p.kind === "retention") {
+    if (b !== "call") return void (await c.send(c.from, t.cancelled)), true;
+    const to = callableNumber(p.brief.to);
+    if (!to || !inCallCountry(to)) return void (await c.send(c.from, t.blockedNumber)), true;
+    if (!c.phone) return void (await c.send(c.from, t.noPhoneLine)), true;
+    if (!callAllowed(c.from)) return void (await c.send(c.from, t.tooManyCalls)), true;
+    await c.send(c.from, t.calling(p.brief.retention.provider));
+    try {
+      // The person approved this exact number and brief: only now may it pass the test lock (anyNumber).
+      const result = await c.phone.callOtherSide({ ...p.brief, to, asks: [], for: c.from.replace(/\D/g, ""), anyNumber: true }, (text, outcome) =>
+        void A.otherSideEnded(c.from, text, outcome).catch((e) => console.error("call result:", e)),
+      );
+      console.log(`retention call approved for …${c.from.slice(-4)}: ${result}`);
+    } catch (e) {
+      await c.send(c.from, t.callFailed(e instanceof Error ? e.message : "unknown error"));
+    }
     return true;
   }
   if (p.kind === "call") {

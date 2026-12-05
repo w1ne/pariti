@@ -657,7 +657,7 @@ async def main():
             t.add_done_callback(calls.discard)
             return web.json_response({"ok": True})
         if brief.get("via") == "phone":
-            line = phone_line()
+            line = phone_line(to=str(brief.get("to", "")))
             if not line:
                 return web.json_response({"error": "No phone line is set up."}, status=503)
             t = asyncio.create_task((daily_dial if line == "daily" else sip_dial)(brief, http, failed))

@@ -36,7 +36,7 @@ export type Send = ((to: string, body: string, buttons?: string[]) => Promise<un
 // What the agent may do on the phone. The server supplies it.
 export type Phone = {
   callCustomer(to: string): Promise<string>;
-  callOtherSide(brief: { to: string; customer: string; job: string; asks: string[]; for?: string; language?: string; retention?: Retention }, report: (text: string, outcome?: any) => void): Promise<string>;
+  callOtherSide(brief: { to: string; customer: string; job: string; asks: string[]; for?: string; language?: string; retention?: Retention; anyNumber?: boolean }, report: (text: string, outcome?: any) => void): Promise<string>;
 };
 
 // --- Memory: one thread per person, keyed by their phone digits. ---
@@ -536,6 +536,10 @@ const callOtherSide = createTool({
     if (!d) return "FAILED: no document has been checked yet.";
     if (!phone) return "FAILED: phone calls are not available.";
     const brief = { to: a.phone.replace(/[^\d+]/g, ""), customer: a.customer_name, job: `${d.extraction.title}. ${d.extraction.summary}`, asks: d.audit.termFlags.map((f) => f.ask), for: digits(from) };
+    // The number goes on the deal with this business, so the call shows under the business's name (dashboard, files).
+    const p = await profile(from);
+    const deal = (p.deals ?? []).find((x) => !x.otherPhone && x.other?.toLowerCase() === d.extraction.vendor.name.toLowerCase());
+    if (deal) await saveDeals(from, (p.deals ?? []).map((x) => (x === deal ? { ...x, otherPhone: brief.to } : x)));
     return phone.callOtherSide(brief, (t, o) => void otherSideEnded(from, t, o).catch((e) => console.error("call result:", e)));
   },
 });
@@ -564,21 +568,21 @@ const callProvider = createTool({
   description:
     "Phone the customer's own provider (mobile, internet, TV, energy) and negotiate a lower monthly price with the retention script, as an AI assistant calling for the customer. No document is needed. Only after the customer clearly told you to call and you have every field: ask for missing ones first, one question at a time. Never invent a number. The call never accepts a deal; every offer is sent to the customer when the call ends.",
   inputSchema: z.object({
-    phone: z.string().describe("The provider's number to call, with country code, like +3612345678"),
-    customer_name: z.string(),
-    provider: z.string().describe("Their current provider, e.g. Yettel"),
-    current_plan: z.string().describe("e.g. 20GB mobile plan"),
+    phone: z.string().max(60).describe("The provider's number to call, with country code, like +3612345678"),
+    customer_name: z.string().max(60),
+    provider: z.string().max(60).describe("Their current provider, e.g. Yettel"),
+    current_plan: z.string().max(60).describe("e.g. 20GB mobile plan"),
     current_price: z.number().describe("What they pay now each month"),
-    loyalty_end: z.string().describe('When the loyalty period ends, e.g. "already ended" or "31 March 2027"'),
-    competitor: z.string().describe("The other provider with a cheaper similar plan, e.g. One"),
+    loyalty_end: z.string().max(60).describe('When the loyalty period ends, e.g. "already ended" or "31 March 2027"'),
+    competitor: z.string().max(60).describe("The other provider with a cheaper similar plan, e.g. One"),
     competitor_price: z.number().describe("The competitor's monthly price"),
     target_price: z.number().describe("The monthly price to aim for"),
     walkaway_price: z.number().describe("The highest monthly price they would still consider. Never said on the call"),
-    currency: z.string().optional().describe('Default "Ft"'),
+    currency: z.string().max(60).optional().describe('Default "Ft"'),
     language: z.enum(["English", "Hungarian"]).optional().describe("The language to open the call in, if they asked for one. Default: Hungarian for +36 numbers, else English"),
   }),
   execute: async (a, c) => {
-    const { from, phone } = who(c);
+    const { from, send, phone } = who(c);
     if (!phone) return "FAILED: phone calls are not available.";
     const retention: Retention = {
       provider: a.provider, currentPlan: a.current_plan, currentPrice: a.current_price, loyaltyEnd: a.loyalty_end, competitor: a.competitor,
@@ -586,8 +590,12 @@ const callProvider = createTool({
     };
     const problem = retentionProblem(retention);
     if (problem) return `FAILED: ${problem} Ask them again before calling.`;
-    const brief = { to: a.phone.replace(/[^\d+]/g, ""), customer: a.customer_name, job: `a lower price for the ${a.current_plan} at ${a.provider}`, asks: [], for: digits(from), language: a.language, retention };
-    return phone.callOtherSide(brief, (t, o) => void otherSideEnded(from, t, o).catch((e) => console.error("call result:", e)));
+    // Never a premium-rate or special number, only allowed countries. Nothing is dialed here: the person approves
+    // this exact number with a tap (rich.ts), so text in an email or document cannot start a call.
+    const to = R.callableNumber(a.phone);
+    if (!to || !R.inCallCountry(to)) return "FAILED: Pariti does not call that number: it is not a valid phone number, it is a premium-rate or special number, or it is in a country we do not call. Ask for the provider's normal customer service number.";
+    await R.askRetentionCall(from, send, { to, customer: a.customer_name, job: `a lower price for the ${a.current_plan} at ${a.provider}`, language: a.language, retention });
+    return "The call card with Approve call / Cancel is in their chat. Nothing is dialed until they tap Approve call. Do not repeat the numbers.";
   },
 });
 
@@ -659,7 +667,7 @@ You act through your tools. Decide yourself which to use; do not ask permission 
 - To compare, check a price, find a rival offer, a provider's phone number or a rule: web_search. Use it before you propose a target price, and say where a number comes from.
 - They want to push back in writing: message_for_other_side.
 - They forward what the other side answered: read_their_reply with that text.
-- They want to talk, or say yes to the onboarding call: call_customer. They can also tap the call button at the top of this chat. They want you to phone the other side: call_other_side, once you have the number and their name. They want you to phone their own provider to lower a bill (mobile, internet, TV, energy) and there is no checked document: call_provider. It needs the provider's number, their name, the provider, current plan and price, when the loyalty period ends, a competitor and its price, the price to aim for, and the highest price they would still consider (never said on the call). Take every value from what they wrote; ask only for missing ones, one at a time. Before calling, repeat the numbers back in one line and call once they say go, unless they already said to call now.
+- They want to talk, or say yes to the onboarding call: call_customer. They can also tap the call button at the top of this chat. They want you to phone the other side: call_other_side, once you have the number and their name. They want you to phone their own provider to lower a bill (mobile, internet, TV, energy) and there is no checked document: call_provider. It needs the provider's number, their name, the provider, current plan and price, when the loyalty period ends, a competitor and its price, the price to aim for, and the highest price they would still consider (never said on the call). Take every value from what they wrote; ask only for missing ones, one at a time. Call it as soon as you have every value: it does not dial, it shows them a card with the numbers and an Approve call button, and only their tap starts the call.
 - They ask for their dashboard, account or settings, or want to see what you keep about them: send_dashboard_link. Bills can also reach you by email: each person has their own forwarding address, shown on the dashboard.
 
 Pariti's fee: it is free unless it saves them money; then you take ${feeTerms().percent}% of what they save, for ${feeTerms().months} months. Before you negotiate anything for a person for the first time, say that plainly in one line (in their language), once, and keep it in your memory facts ("knows the fee") so you never repeat it. When they accept a new, lower price, call record_win with their words, then tell them the fee for that deal in money, exactly as its result says, and send the payment link if it gives one. Never call record_win, or say a fee is due, before they accepted. No saving, no fee.
@@ -795,11 +803,14 @@ export function turn(from: string, text: string, send = io!.send, phone = io?.ph
 const THINKING = { google: { thinkingConfig: { thinkingLevel: env("GEMINI_THINKING", "low") } } } as any;
 async function think(from: string, text: string, send: Send, phone?: Phone) {
   await thread(from);
+  // Anything sent to them in this turn, by the agent's text or by a tool (buttons, a list, a link), is an answer.
+  let said = false;
+  const mark = <A extends unknown[]>(f?: (...a: A) => Promise<unknown>) => f && ((...a: A) => ((said = true), f(...a)));
+  const say: Send = Object.assign(mark(send)!, { rich: mark(send.rich), card: mark(send.card) });
   const requestContext = new RequestContext();
-  requestContext.set("who", { from, send, phone } satisfies Who);
+  requestContext.set("who", { from, send: say, phone } satisfies Who);
   // A turn that hangs (a model call that never returns) would hold every later message of this person: cap it.
   const limit = AbortSignal.timeout(Number(env("TURN_TIMEOUT_MS", "240000")));
-  let said = false;
   await agent.generate(text, {
     abortSignal: limit,
     providerOptions: THINKING,
@@ -814,12 +825,7 @@ async function think(from: string, text: string, send: Send, phone?: Phone) {
     onStepFinish: async (s) => {
       // SKIP: the agent decided there is nothing worth telling them (e.g. a scanned email that is not a bill).
       if (s.text?.trim() === "SKIP") said = true; // deliberately nothing to tell them (e.g. a scanned email that is not a bill)
-      if (s.text?.trim() && s.text.trim() !== "SKIP") {
-        said = true;
-        await send(from, s.text.trim());
-      }
-      // A tool already put something in front of them (buttons, a list, a link): that counts as an answer.
-      if (s.toolResults?.some((t: any) => R.HANDS_OVER.has(t.toolName) || /^(Sent|The link was sent)/.test(String(t.result ?? t.output ?? "")))) said = true;
+      if (s.text?.trim() && s.text.trim() !== "SKIP") await say(from, s.text.trim());
     },
   }).then(async () => {
     // Ran out of steps while still working: always answer them.
@@ -870,13 +876,15 @@ export async function account(from: string) {
               .filter(Boolean)
               .join("\n\n")
               .replace(/^\[The customer attached (\d+) file\(s\)[^\]]*\]/, "📎 $1 file(s)")
+              .replace(/^\[Tapped “([^”]*)”[^\]]*\][\s\S]*/, "$1") // a tapped button shows as its text
               .trim(),
           },
           ...(asked?.text ? [{ who: "pariti", text: String(asked.text), buttons: asked.buttons }] : []),
         ];
       })
-      // Notes the server writes for the agent (follow-ups, check-ins, a call, an email) are not shown as the person's words.
-      .filter((x) => (x.text || x.image) && (x.who === "pariti" || !/^\[(Your own|Your weekly|The voice call|An email)/.test(x.text))),
+      // Notes the server writes for the agent (follow-ups, check-ins, call results, taps, an email) all start with "[":
+      // they are not the person's words and are not shown.
+      .filter((x) => (x.text || x.image) && (x.who === "pariti" || !x.text.startsWith("["))),
     document: m.doc ? `${m.doc.extraction.title} from ${m.doc.extraction.vendor.name}` : null,
   };
 }

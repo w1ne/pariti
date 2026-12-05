@@ -194,7 +194,8 @@ const phone: Phone = {
     const asked = b.to; // the number the customer gave, before the test lock below
     // Test lock: until we call real businesses, every negotiation call rings one of our own test phones instead.
     // NEGOTIATION_TEST_NUMBERS=off lifts it.
-    if (TEST_PHONES.length && !TEST_PHONES.includes(digits(b.to))) {
+    // A retention script call (call_provider) may ring any number: the tool already refused premium-rate numbers and limits calls.
+    if (!b.anyNumber && TEST_PHONES.length && !TEST_PHONES.includes(digits(b.to))) {
       console.log(`negotiation call to …${digits(b.to).slice(-4)} redirected to test phone …${TEST_PHONES[0].slice(-4)}`);
       b = { ...b, to: "+" + TEST_PHONES[0] };
     }
