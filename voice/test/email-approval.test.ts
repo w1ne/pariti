@@ -1,7 +1,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import "../agent.ts"; // loads rich.ts in the order the server does
-import { emailForApproval, tap, type EmailIn, type RichState, type TapCtx } from "../rich.ts";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { EmailIn, RichState, TapCtx } from "../rich.ts";
+
+// Own DATA_DIR: agent.ts opens a LibSQL file there, and files sharing voice/.data lock each other (SQLITE_BUSY).
+process.env.DATA_DIR = mkdtempSync(join(tmpdir(), "email-approval-"));
+await import("../agent.ts"); // loads rich.ts in the order the server does
+const { emailForApproval, tap } = await import("../rich.ts");
 
 const mail: EmailIn = { to: "support@provider.example", subject: "Price", text: "Please lower my price." };
 function setup() {

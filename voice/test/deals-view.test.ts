@@ -1,8 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import "../agent.ts"; // loads rich.ts in the order the server does
-import { DEALS_COMMAND, DEMO_COMMAND, callBrief, dealCard, dealsList, sameCurrency } from "../rich.ts";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { Deal } from "../agent.ts";
+
+process.env.DATA_DIR = mkdtempSync(join(tmpdir(), "deals-view-")); // not the shared voice/.data: LibSQL file locks
+await import("../agent.ts"); // loads rich.ts in the order the server does
+const { DEALS_COMMAND, DEMO_COMMAND, callBrief, dealCard, dealsList, sameCurrency } = await import("../rich.ts");
 
 const deals: Deal[] = [
   { id: 1, what: "20GB mobile plan", other: "Yettel", status: "negotiating", amount: 9990, currency: "HUF", period: "month",
