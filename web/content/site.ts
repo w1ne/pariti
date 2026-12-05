@@ -37,7 +37,7 @@ export const hero = {
   type: "hero" as const,
   eyebrow: "Your bills have room to move",
   title: ["Your bills.", "A better deal."], // second line is highlighted
-  lead: ["We negotiate with your provider and its rivals.", "You get better options. Without the hold music."],
+  lead: ["We negotiate with your provider and its rivals.", "Companies have negotiating power. Now you do too."],
   pricing: "Free unless we save you money. Then we take 25% of what you save, for 12 months.",
   form: {
     label: "Let’s fix",
