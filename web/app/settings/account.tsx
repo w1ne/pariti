@@ -320,7 +320,7 @@ function DrivePicker() {
   );
 }
 
-export function AccountView({ a, change, justConnected, callMe, audioUrl, docUrl, picker, children }: { a: Account; picker?: boolean; change: (body: object) => Promise<unknown>; justConnected: boolean; callMe?: () => Promise<string>; audioUrl?: (id: string) => string; docUrl?: (id: string) => string; children?: ReactNode }) {
+export function AccountView({ a, change, justConnected, callMe, audioUrl, docUrl, picker, accountView = false, actionError, children }: { a: Account; picker?: boolean; accountView?: boolean; actionError?: string; change: (body: object) => Promise<unknown>; justConnected: boolean; callMe?: () => Promise<string>; audioUrl?: (id: string) => string; docUrl?: (id: string) => string; children?: ReactNode }) {
   const [saved, setSaved] = useState(false);
   const [calling, setCalling] = useState("");
 
@@ -341,10 +341,15 @@ export function AccountView({ a, change, justConnected, callMe, audioUrl, docUrl
     <main className="mx-auto w-full max-w-3xl space-y-5 px-4 pb-28 pt-5 sm:px-6">
       <header className="flex items-center justify-between gap-4">
         <Logo logo={header.logo} />
-        <span className={muted}>{a.number}</span>
+        <div className="flex items-center gap-3">
+          {accountView ? <a href="/app" className={quiet}>Back to deals</a> : <a href="/app?view=account" className={quiet} aria-label="My account"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21v-2a8 8 0 0 1 16 0v2"/></svg><span className="ml-2">Account</span></a>}
+        </div>
       </header>
       {justConnected && a.google && <p className="text-sm font-semibold">Google connected as {a.google}.</p>}
 
+      {actionError && <p role="alert" className="text-sm text-rust">{actionError}</p>}
+      {accountView && <div><h1 className="font-display text-2xl font-bold">My account</h1><p className={muted}>{a.number}</p></div>}
+      {!accountView && <>
       <MoneyLine a={a} />
 
       {deciding.map((d) => (
@@ -377,8 +382,9 @@ export function AccountView({ a, change, justConnected, callMe, audioUrl, docUrl
         </details>
       )}
 
-      <details className={card}>
-        <summary className="cursor-pointer font-medium">Settings</summary>
+      </>}
+      {accountView && <section className={card}>
+        <h2 className="font-display text-lg font-bold">Account settings</h2>
         <div className="mt-4 space-y-5">
           {callMe && !a.web && (
             <div className="flex items-center justify-between gap-4">
@@ -472,13 +478,13 @@ export function AccountView({ a, change, justConnected, callMe, audioUrl, docUrl
           <button
             className={small}
             onClick={() => {
-              if (confirm("Delete your conversation, memory and settings? This cannot be undone.")) change({ erase: true });
+              if (confirm("Permanently delete your Pariti account, conversation, memory and settings? This cannot be undone.")) change({ erase: true });
             }}
           >
-            Delete everything Pariti keeps about me
+            Delete my account
           </button>
         </div>
-      </details>
+      </section>}
 
       {/* The dashboard's "Talk to Pariti" (chat and voice) comes as children; the settings page links to WhatsApp. */}
       {children ??

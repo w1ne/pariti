@@ -13,7 +13,8 @@ export const metadata = { title: "Your Pariti" };
 // Decided per request: the sign-in is read when the page is opened, not when the site is built.
 export const dynamic = "force-dynamic";
 
-export default async function AppPage() {
+export default async function AppPage({ searchParams }: { searchParams: Promise<{ view?: string }> }) {
+  const accountView = (await searchParams).view === "account";
   const w = await who();
   if (!w) {
     if (!clerkServerOn()) notFound();
@@ -29,7 +30,7 @@ export default async function AppPage() {
   if (res.ok) delete body.chat;
   const dashboard = (
     <SiteLook>
-      <Dashboard initial={res.ok ? body : null} initialError={res.ok ? "" : (body.error ?? "Failed.")} />
+      <Dashboard accountView={accountView} initial={res.ok ? body : null} initialError={res.ok ? "" : (body.error ?? "Failed.")} />
     </SiteLook>
   );
   // Opened from the WhatsApp link (a cookie): no Clerk on the page at all.

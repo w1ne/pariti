@@ -20,7 +20,7 @@ export default function Settings() {
     const token = new URLSearchParams(location.search).get("t") ?? "";
     setT(token);
     setJustConnected(new URLSearchParams(location.search).get("google") === "connected");
-    if (!token) return setError("Open this page from the link Pariti sends you. Write “settings” to Pariti on WhatsApp.");
+    if (!token) { location.replace("/app?view=account"); return; }
     load(fetch(`/api/settings?t=${encodeURIComponent(token)}`));
   }, []);
   const change = (body: object) =>
@@ -28,5 +28,5 @@ export default function Settings() {
 
   if (error) return <main className="page py-16">{error}</main>;
   if (!a) return <main className="page py-16 text-muted">Loading…</main>;
-  return <AccountView a={a} change={change} justConnected={justConnected} />;
+  return <AccountView accountView a={a} change={change} justConnected={justConnected} />;
 }
