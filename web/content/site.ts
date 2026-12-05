@@ -58,7 +58,7 @@ export const hero = {
 
 export const trust = {
   type: "trust" as const,
-  items: ["No forms. No phone queues.", "Nothing without your yes", "Every call on record"],
+  items: ["No forms. No phone queues.", "Nothing binds you without your yes", "Every call on record"],
 };
 
 export const chatDemo = {
@@ -194,7 +194,7 @@ export const whyPariti = {
   eyebrow: "Your deal. Your rules.",
   title: "You stay in charge. Always.",
   cards: [
-    { icon: "shield-check", title: "Nothing before your yes", text: "We only act with your permission. You choose the final option, and nothing binds you until you confirm." },
+    { icon: "shield-check", title: "Nothing binds you without your yes", text: "You decide what we negotiate. Emails we send for you are shown in your chat. You choose the final option, and nothing binds you until you confirm." },
     { icon: "audio-lines", title: "Every call on record", text: "Pariti says it’s AI on every call. A written record is made, and you get the transcript. No mystery negotiations." },
     { icon: "handshake", title: "Honest, upfront pricing", text: "Free unless we save you money. Then 25% of what you save, for 12 months. No surprises in the small print." },
   ] as { icon: IconName; title: string; text: string }[],

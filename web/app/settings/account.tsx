@@ -21,7 +21,7 @@ export type Account = {
   deals: {
     id: number; what: string; other?: string; cost?: string; renews?: string; noticeDays?: number; status: string; evidence?: string; next?: string; at?: number; fee?: DealFee;
     amount?: number; newAmount?: number; currency?: string; period?: "month" | "year";
-    emails?: { to: string; subject: string; at: number }[]; // sent from their Gmail, each after they approved it
+    emails?: { to: string; subject: string; at: number }[]; // sent from their Gmail
     documents?: { id: string; title: string; kind: string; status: string; created_at: number }[];
     offers?: Offer[];
   }[];
@@ -446,7 +446,7 @@ export function AccountView({ a, change, justConnected, callMe, audioUrl, docUrl
                   {picker && PICKER_KEY && i.name === "Google" && a.google && <DrivePicker />}
                   {i.name === "Google" && a.google && a.gmailConnect && (
                     <a className={`${primary} mt-2 inline-block`} href={a.gmailConnect}>
-                      {a.gmail ? "Also let Pariti email providers for you" : "Let Pariti find bills in Gmail"}
+                      {a.gmail ? "Also let Pariti email providers for you" : "Let Pariti find bills and email providers from your Gmail"}
                     </a>
                   )}
                 </div>
