@@ -26,6 +26,7 @@ For everything else, just write normally. Examples:
 |---|---|
 | "Call me" | Pariti calls you for a 3-minute chat about what you pay for. |
 | A photo or PDF of a bill or contract | Pariti reads it, finds other providers and their phone numbers, saves it as a deal and asks: **Start the calls** / **Not now**. See "Calling around for a better price". |
+| Several PDFs or photos at once | Pariti reads them all and sends one list with the three that cost the most each month: **Yes, all 3** / **Choose** / **Not now**. |
 | A voice note | Works like a typed message. |
 | "Connect Google" | Pariti looks through your Gmail and Drive for bills. It only reads; emails it writes wait as drafts. |
 | "Remind me before Telekom renews" | Pariti plans a reminder. |

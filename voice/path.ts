@@ -102,6 +102,15 @@ const T = {
     choose: "Choose",
     which: "Which one shall I start with?",
     and: "and",
+    reading: "I am reading it. One minute.",
+    needPhone: "The calls ring your own phone while calls are in test mode, so they need a phone number. Connect WhatsApp on this page to use them.",
+    readFailed: "I could not read it right now. Send it again in a few minutes.",
+    sentAll: (n: number) => `I read ${n} contracts:`,
+    sentTop: (n: number, k: number) => `I read ${n} contracts. These ${k} cost the most each month:`,
+    sentPriced: (n: number, k: number) => (k === 1 ? `I read ${n} contracts. This one has a price each month:` : `I read ${n} contracts. These ${k} have a price each month:`),
+    noPrice: (n: number) => `${n} of them ${n === 1 ? "has" : "have"} no price each month, so there is nothing to call around for. Send one alone if you want its terms checked.`,
+    nonePrice: "None of them has a price each month, so there is nothing to call around for. Send one alone if you want its terms checked.",
+    failedRead: (n: number) => `I could not read ${n} of them. Send ${n === 1 ? "it" : "them"} again.`,
   },
   Hungarian: {
     each: "havonta",
@@ -138,6 +147,15 @@ const T = {
     choose: "Választok",
     which: "Melyikkel kezdjem?",
     and: "és",
+    reading: "Olvasom. Egy perc.",
+    needPhone: "Teszt módban a hívások a te telefonodat csörgetik, ezért telefonszám kell hozzájuk. Kapcsold össze a WhatsAppot ezen az oldalon.",
+    readFailed: "Most nem tudtam elolvasni. Küldd el újra pár perc múlva.",
+    sentAll: (n: number) => `${n} szerződést olvastam el:`,
+    sentTop: (n: number, k: number) => `${n} szerződést olvastam el. Ez a ${k} kerül a legtöbbe havonta:`,
+    sentPriced: (n: number, k: number) => (k === 1 ? `${n} szerződést olvastam el. Ennek van havi díja:` : `${n} szerződést olvastam el. Ennek a ${k}-nek van havi díja:`),
+    noPrice: (n: number) => `${n} közülük nem havi díjas, így nincs miért körbetelefonálni. Ha a feltételeit nézzem át, küldd el külön.`,
+    nonePrice: "Egyiknek sincs havi díja, így nincs miért körbetelefonálni. Ha valamelyik feltételeit nézzem át, küldd el külön.",
+    failedRead: (n: number) => `${n} dokumentumot nem tudtam elolvasni. Küldd el újra.`,
   },
 };
 export const pathText = (l: Lang) => T[l];
@@ -261,10 +279,16 @@ export function nextProposal(s: PathState, now: number): Found[] | null {
   return [...fresh].sort((a, b) => b.facts.monthly - a.facts.monthly).slice(0, PROPOSE);
 }
 
+const rows = (picked: Found[]) => picked.map((f, i) => `${i + 1}. ${f.facts.provider}, ${f.facts.service}: ${num(f.facts.monthly)} ${f.facts.currency}`);
 export function proposalText(picked: Found[], total: number, l: Lang) {
+  return [T[l].proposal(total, picked.length), ...rows(picked), T[l].shall].join("\n");
+}
+
+// The proposal for contracts the person sent together: total is how many documents were read.
+export function sentProposalText(picked: Found[], total: number, priced: number, l: Lang) {
   const t = T[l];
-  const rows = picked.map((f, i) => `${i + 1}. ${f.facts.provider}, ${f.facts.service}: ${num(f.facts.monthly)} ${f.facts.currency}`);
-  return [t.proposal(total, picked.length), ...rows, t.shall].join("\n");
+  const head = picked.length === total ? t.sentAll(total) : picked.length < priced ? t.sentTop(total, picked.length) : t.sentPriced(total, picked.length);
+  return [head, ...rows(picked), t.shall].join("\n");
 }
 
 // --- The engine. Every entry point runs one at a time for a person.
@@ -411,14 +435,19 @@ export function engine(deps: Deps) {
     const picked = nextProposal(s, deps.now());
     if (!picked) return;
     const l = await deps.lang(owner);
-    const t = T[l];
     const total = s.found.filter((f) => f.state === "new").length;
+    await ask(owner, s, picked, proposalText(picked, total, l), l);
+  }
+
+  async function ask(owner: string, s: PathState, picked: Found[], text: string, l: Lang) {
+    const t = T[l];
     for (const f of picked) f.state = "proposed";
     const deals = picked.map((f) => f.deal);
     s.proposal = { deals, at: deps.now() };
     await deps.save(owner, s);
     const buttons = [{ choice: "all", title: t.yes(deals.length) }, ...(deals.length > 1 ? [{ choice: "pick", title: t.choose }] : []), { choice: "no", title: t.notNow }];
-    await deps.propose(owner, proposalText(picked, total, l), deals, buttons);
+    await deps.propose(owner, text, deals, buttons);
+    return text;
   }
 
   return {
@@ -505,6 +534,29 @@ export function engine(deps: Deps) {
         await deps.save(owner, s);
       }),
     propose: (owner: string) => serial(owner, async () => propose(owner, await deps.load(owner))),
+    // Several documents that the person sent together (batch.ts): one proposal for them now, even while a run goes on
+    // or an older proposal is open (that one is replaced: its contracts go back on the list). The person asked for it.
+    // Returns what was sent, for the model's thread.
+    proposeSent: (owner: string, total: number, deals: number[], noPrice: number, failed: number) =>
+      serial(owner, async () => {
+        const s = await deps.load(owner);
+        const l = await deps.lang(owner);
+        const t = T[l];
+        if (s.proposal) for (const f of s.found) if (f.state === "proposed" && s.proposal.deals.includes(f.deal)) f.state = "new";
+        s.proposal = undefined;
+        s.paused = false;
+        const batch = s.found.filter((f) => deals.includes(f.deal));
+        for (const f of batch) if (f.state === "declined" || f.state === "proposed") f.state = "new";
+        const fresh = batch.filter((f) => f.state === "new");
+        const sent: string[] = [];
+        if (fresh.length) {
+          const picked = [...fresh].sort((a, b) => b.facts.monthly - a.facts.monthly).slice(0, PROPOSE);
+          sent.push(await ask(owner, s, picked, sentProposalText(picked, total, fresh.length, l), l));
+        } else await deps.save(owner, s);
+        const after = [noPrice ? (fresh.length ? t.noPrice(noPrice) : t.nonePrice) : "", failed ? t.failedRead(failed) : ""].filter(Boolean);
+        for (const line of after) await deps.send(owner, line);
+        return [...sent, ...after].join("\n");
+      }),
     // The yes to a proposal: the contracts it named (or the one picked from its list), one run after another.
     approve: (owner: string, deals: number[], allowed: () => boolean) =>
       serial(owner, async (): Promise<"started" | "expired" | "limit"> => {

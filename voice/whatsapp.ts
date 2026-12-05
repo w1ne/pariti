@@ -10,6 +10,8 @@ import * as R from "./rich.ts";
 import { authUrl, finish as finishGoogle, googleOn, hasGmail } from "./google.ts";
 import { languageOf } from "./language.ts";
 import { withVoice } from "./speak.ts";
+import { batcher, type SentDoc } from "./batch.ts";
+import * as P from "./path-run.ts";
 import type { Phone, Send } from "./agent.ts";
 
 const env = (k: string, d = "") => process.env[k] || d;
@@ -245,6 +247,41 @@ export async function transcribe(audio: Buffer, mimeType: string, ask = "Write d
   return (res.text ?? "").trim();
 }
 
+// Files that can be documents (PDFs, pictures) are handled by code (batch.ts, path-run.ts sentDocuments), never by a
+// turn of the model first: WhatsApp sends several files as several messages, and each one used to start its own turn
+// while they all shared one waiting document. They wait together for BATCH_WAIT_MS after the last one.
+const isDocument = (t: string) => t === "application/pdf" || t.startsWith("image/");
+const documents = batcher<{ doc: SentDoc; send: Send }>({
+  setTimer: (fn, ms) => setTimeout(fn, ms),
+  clearTimer: (t) => clearTimeout(t as ReturnType<typeof setTimeout>),
+  started: async (owner, i) => i.send(owner, await P.readingLine(owner)),
+  flush: (owner, items) => P.sentDocuments(owner, items.map((x) => x.doc), items[0].send),
+});
+// true: the message carried documents and code took them.
+async function sentFiles(p: Record<string, string>, send: Send, attached?: { data: Buffer; type: string }[]) {
+  const n = attached?.length ?? Number(p.NumMedia ?? 0);
+  const types = attached ? attached.map((f) => f.type) : Array.from({ length: n }, (_, i) => p[`MediaContentType${i}`] ?? "");
+  if (!n || !types.every(isDocument)) return false; // voice notes and other files go the usual way
+  const from = p.From;
+  const caption = (p.Body ?? "").trim();
+  const lastLang = languageOf(caption);
+  if (!(await A.meta(from)).lastHeard && A.clerkOn()) A.clerkUser(from).catch((e) => console.error("clerk user:", e.message));
+  await A.setMeta(from, { lastHeard: Date.now(), ...(lastLang ? { lastLang } : {}) });
+  try {
+    const files = attached ?? (await Promise.all(types.map(async (type, i) => ({ data: await media(p[`MediaUrl${i}`]), type }))));
+    const docs = files.map((f, i) => ({ files: [f], caption: i ? "" : caption }));
+    if (attached) {
+      // The website chat sends the files of one message together, and its answer goes into the open response: no wait.
+      await send(from, await P.readingLine(from));
+      await P.sentDocuments(from, docs, send);
+    } else for (const doc of docs) documents.add(from, { doc, send });
+  } catch (e) {
+    console.error("sent file:", e instanceof Error ? e.message : e);
+    await send(from, await P.readFailedLine(from));
+  }
+  return true;
+}
+
 // One incoming WhatsApp message. The agent answers through `send`, possibly several times.
 // The website chat sends its messages here too, with attached files already downloaded in `attached`.
 export async function whatsapp(p: Record<string, string>, send: Send, phone?: Phone, attached?: { data: Buffer; type: string }[]) {
@@ -256,6 +293,7 @@ export async function whatsapp(p: Record<string, string>, send: Send, phone?: Ph
   const quick = await R.first(p, send, phone).catch((e) => (console.error("rich:", e), undefined));
   if (quick === true) return;
   if (typeof quick === "string") p = { ...p, Body: quick };
+  if (await sentFiles(p, send, attached)) return; // also while a turn runs: files are never turned away
   if (A.busy(from)) return send(from, "Still working on the last one. One moment.");
   try {
     // The WhatsApp number is the account: on first contact it gets its website (Clerk) user too.

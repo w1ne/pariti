@@ -10,6 +10,7 @@ import { ContractFacts } from "../web/lib/schema.ts";
 import * as A from "./agent.ts";
 import { chatLanguage } from "./language.ts";
 import { testLockOn } from "./numbers.ts";
+import { handleDocuments, type BatchDeps, type SentDoc } from "./batch.ts";
 import { cardOffer, emptyState, engine, finalOffers, introText, pathText, prepare, spokenName, target, type Deps, type PathState, type Run, type Search } from "./path.ts";
 import * as R from "./rich.ts";
 
@@ -152,28 +153,81 @@ const E = engine(deps);
 
 // --- What agent.ts, rich.ts and server.ts call.
 
-// find_better_price: a document the person sent in the chat. Reads it, searches, and asks with [Start the calls] [Not now].
-// Returns the text for the agent.
-// send: the send of the agent's turn, so the turn knows that the person got an answer.
-export async function findBetterPrice(owner: string, doc: Doc, send: A.Send): Promise<string> {
+// A document the person sent: read it, search, save the deal, and ask with [Start the calls] [Not now].
+// web: calls are in test mode and the person has no phone. busy: the calls for this contract go on.
+type Offered = { status: "intro" | "no-price" | "web" | "busy"; text: string; deal?: number };
+async function offerDocument(owner: string, doc: Doc, send: A.Send): Promise<Offered> {
   const test = testLockOn();
-  if (test && A.isWeb(owner))
-    return "Not started: the calls of a run ring the person's own phone while calls are in test mode, and this person has no phone number (a website account). Tell them in one line that the calls need a phone: they can connect WhatsApp on this page. Offer nothing else.";
+  const l = await lang(owner);
+  const t = pathText(l);
+  if (test && A.isWeb(owner)) return { status: "web", text: t.needPhone };
   const found = await read(doc, true);
   const facts = found.facts;
-  if (!facts)
-    return "This document has no provider with a price each month (for example a rental contract or a quote), so there is nothing to call around for. Tell them so in one line, and offer to check the terms of the contract (check_document).";
+  if (!facts) return { status: "no-price", text: "" };
   const search: Search = { rivals: found.rivals ?? [], own: found.own ?? {}, searchFailed: found.searchFailed ?? true };
   const deal = await saveDeal(owner, facts, test ? undefined : target(false, owner, search.own.phone));
   const run = prepare(owner, deal, facts, search, test, Date.now(), spokenName(facts));
-  if (!(await E.offer(owner, run))) return `The calls for deal #${deal} are in progress. Tell them in one line that the offers come when the calls end.`;
-  const l = await lang(owner);
-  const t = pathText(l);
+  if (!(await E.offer(owner, run))) return { status: "busy", text: t.busy(run.provider), deal };
   const intro = introText(run, l);
   if (intro.canStart) await R.bindChoice(owner, send, { kind: "buttons", body: intro.text, buttons: [] }, { kind: "path", deal }, [{ choice: "go", title: t.start }, { choice: "no", title: t.notNow }]);
   else await send(owner, intro.text);
-  return `Saved as deal #${deal}. Sent to the customer, written by code:\n${intro.text}\n${intro.canStart ? "With the buttons Start the calls and Not now. Nothing is dialed until they tap Start the calls. " : ""}Do not repeat it and do not ask for a goal: the plan of the calls sets it.`;
+  return { status: "intro", text: intro.canStart ? `${intro.text}\n[${t.start} | ${t.notNow}]` : intro.text, deal };
 }
+
+// find_better_price: pasted text, or a document that waits from before. Returns the text for the agent.
+// send: the send of the agent's turn, so the turn knows that the person got an answer.
+export async function findBetterPrice(owner: string, doc: Doc, send: A.Send): Promise<string> {
+  const r = await offerDocument(owner, doc, send);
+  if (r.status === "web")
+    return "Not started: the calls of a run ring the person's own phone while calls are in test mode, and this person has no phone number (a website account). Tell them in one line that the calls need a phone: they can connect WhatsApp on this page. Offer nothing else.";
+  if (r.status === "no-price")
+    return "This document has no provider with a price each month (for example a rental contract or a quote), so there is nothing to call around for. Tell them so in one line, and offer to check the terms of the contract (check_document).";
+  if (r.status === "busy") return `The calls for deal #${r.deal} are in progress. Tell them in one line that the offers come when the calls end.`;
+  return `Saved as deal #${r.deal}. Sent to the customer, written by code:\n${r.text}\nNothing is dialed until they tap Start the calls. Do not repeat it and do not ask for a goal: the plan of the calls sets it.`;
+}
+
+// Files the person sent in the chat (batch.ts): handled here in code, with no turn of the model before.
+const batchDeps = (send: A.Send): BatchDeps => ({
+  async single(owner, doc) {
+    try {
+      const r = await offerDocument(owner, { files: doc.files }, send);
+      if (r.status === "no-price") return "no-price";
+      if (r.status !== "intro") await send(owner, r.text);
+      await A.told(owner, r.text);
+      return "intro";
+    } catch (e) {
+      console.error(`sent document for …${owner.slice(-4)}:`, e instanceof Error ? e.message.slice(0, 200) : e);
+      await send(owner, pathText(await lang(owner)).readFailed);
+      return "failed";
+    }
+  },
+  async fallback(owner, doc, caption) {
+    A.setDocument(owner, { files: doc.files });
+    await A.turn(
+      owner,
+      `[The customer sent a document in this chat. Code read it: it has no provider with a price each month (for example a rental contract or a quote), so there is nothing to call around for. It is loaded as their document. Tell them so in one line and offer to check its terms (check_document). Do not call find_better_price for it.]${caption ? `\n${caption}` : ""}`,
+      send,
+    );
+  },
+  // A contract that the person sent together with others goes on the same list as the contracts Pariti found, and the
+  // person answers one proposal for all of them: one yes for several contracts, never a question for each one.
+  async read(owner, doc) {
+    const facts = (await read({ files: doc.files }, false)).facts;
+    if (!facts) return null;
+    const deal = await saveDeal(owner, facts);
+    await E.addFound(owner, deal, facts);
+    return deal;
+  },
+  async propose(owner, total, deals, noPrice, failed) {
+    const text = await E.proposeSent(owner, total, deals, noPrice, failed);
+    if (text) await A.told(owner, text);
+  },
+  turn: (owner, caption) =>
+    A.turn(owner, `[They wrote this together with the file(s) they sent. Code already read the file(s) and sent them the result with buttons: do not call check_document or find_better_price for them.]\n${caption}`, send),
+});
+export const sentDocuments = (owner: string, docs: SentDoc[], send: A.Send) => handleDocuments(owner, docs, batchDeps(send));
+export const readingLine = async (owner: string) => pathText(await lang(owner)).reading;
+export const readFailedLine = async (owner: string) => pathText(await lang(owner)).readFailed;
 
 // A document that Pariti found itself (Drive, Gmail, the bills address): its facts and its deal, for the next proposal.
 // No search and no call. Nothing is sent to the person here.
