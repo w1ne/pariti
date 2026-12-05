@@ -904,7 +904,7 @@ export async function otherSideEnded(from: string, text: string, outcome?: any) 
   console.log(`negotiation call result for …${digits(from).slice(-4)}`);
   await turn(
     from,
-    `[The phone call you placed to the other side for them has ended. ${text}${outcome ? `\nRecorded outcome: ${JSON.stringify(outcome).slice(0, 4000)}` : ""}]\nUpdate their deal with track_deal (status, and any offer or answer with the other side's words as evidence). Then send them one short message with the result: what the other side said or offered, and the next step you suggest (ask_with_buttons when there is a choice). Plan the next step with follow_up. The full transcript is sent to them separately and the recording is on their dashboard: do not paste the transcript.`,
+    `[The phone call you placed to the other side for them has ended. ${text}${outcome ? `\nRecorded outcome: ${JSON.stringify(outcome).slice(0, 4000)}` : ""}]\nUpdate their deal with track_deal (status, and any offer or answer with the other side's words as evidence). Then send them one short message with the result: what the other side said or offered, and the next step you suggest (ask_with_buttons when there is a choice). Plan the next step with follow_up. Do not paste the transcript: say in a few words that the transcript and recording are on their dashboard, and send it with send_dashboard_link.`,
   );
 }
 
