@@ -108,6 +108,7 @@ There are six ways in, and one agent behind them.
 | Conversations, working memory (facts, deals), semantic recall vectors, follow-up workflow runs, calls, fee plans and charges, short links | One LibSQL/SQLite file, `pariti.db`, in the server's Docker volume (`DATA_DIR`) | Litestream streams every write to Cloudflare R2 (`pariti-backups/<prod or dev>/db`) within a second; daily snapshots, 30 days kept |
 | Call audio (`calls/<id>.ogg`), browser-push keys (`web-push.json`) | Files next to `pariti.db` | rclone copies them to R2 (`pariti-backups/<prod or dev>/files`) every 5 minutes |
 | Sign-in accounts (email, Google, the `external_id` link to a person) | Clerk | Clerk |
+| Prices (provider, plan, price, currency, period, country, kind, date, source): anonymised, no phone, name, email, account or deal id; not deleted with a person | The `prices` table in `pariti.db` (`voice/prices.ts`) | Same as `pariti.db` |
 | Google connection (refresh token, encrypted; address) | The `google_tokens` table in `pariti.db` | Same as `pariti.db` |
 | Website | Stateless Cloudflare Worker; it keeps no user data | Git |
 

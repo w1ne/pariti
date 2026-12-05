@@ -25,6 +25,7 @@ import * as R from "./rich.ts";
 import { money, termValue, won, type Audit, type Extraction, type ReplyReview } from "../web/lib/schema.ts";
 import { offerNumbers, retentionProblem, type Acceptance, type Negotiation, type Retention } from "../web/lib/negotiator.ts";
 import { defaultGoal } from "./numbers.ts";
+import { priceStore, lines as priceLines } from "./prices.ts";
 
 const env = (k: string, d = "") => process.env[k] || d;
 const WEB = env("WEB_URL", "https://pariti.co");
@@ -88,6 +89,7 @@ const storage = new LibSQLStore({ id: "pariti", url: `file:${DATA}/pariti.db` })
 export const calls = callStore(DATA); // every call's record and audio (calls.ts)
 export const documents = documentStore(DATA); // documents the agent wrote for a deal (documents.ts)
 export const billing = billingStore(DATA); // fee plans and charges (billing.ts)
+export const prices = priceStore(DATA); // anonymised prices, the benchmark for the next negotiation (prices.ts)
 const google = createGoogleGenerativeAI({ apiKey: env("GEMINI_API_KEY") });
 // Mastra Memory: the last 30 messages, working memory (the Profile) per person across chat, calls and email,
 // and semantic recall: older messages of this person that match the new one (Gemini embeddings in the same LibSQL file).
@@ -125,6 +127,7 @@ export async function profile(from: string): Promise<Profile> {
 async function saveProfile(from: string, p: Profile) {
   await thread(from);
   await memory.updateWorkingMemory({ ...where(from), workingMemory: JSON.stringify(p) });
+  for (const d of p.deals ?? []) await prices.recordDeal(d).catch((e) => console.error("prices:", e.message)); // each price once (prices.ts dedupes)
 }
 // Their deals, and saving them back (voice/rich.ts: taps, approvals, the demo command).
 export const dealsOf = async (from: string) => (await profile(from)).deals ?? [];
@@ -316,6 +319,34 @@ const trackDeal = createTool({
     const fmt = (n: number) => `${n.toLocaleString("en-US").replace(/,/g, " ")}${d.currency ? ` ${d.currency}` : ""}`;
     const suggested = dg ? ` If they skip the question, say they don't know, or ask you to decide, save the suggested goal with track_deal: target ${dg.target}, max_price ${dg.limit} (${d.income ? "+10%, at least +5%" : "-20%, at most -10%"}, worked out in code: ${fmt(dg.target)}, limit ${fmt(dg.limit)}), and tell them in one line that they can change it.` : "";
     return `Saved as deal #${d.id}.` + (needsGoal ? ` It has no goal yet. In this same reply ask them, in one short question, what they want for it: ${d.income ? "how much more they want to earn (an amount, or a percent like +8%), and the least they would accept" : "the price they want to pay (an amount, or a percent like -20%), and the most they would still pay"}. When they answer, save it with track_deal (target, max_price).${suggested} Never call before there is a goal.` : "");
+  },
+});
+
+const recordPrice = createTool({
+  id: "record_price",
+  description:
+    "Keep a price you found in research or heard on a call in the shared price table, so the next negotiation can cite it: a rival's published plan price (kind market), or an offer or answer a provider gave (offer, accepted, refused). One call per price. Give only the business name, a short plan description, the number and currency. NEVER include personal data: no customer name, phone number, email, address or account number, in any field.",
+  inputSchema: z.object({
+    provider: z.string().max(60).describe("The business, e.g. Yettel. Never a person."),
+    plan: z.string().max(60).optional().describe("Short plan description, e.g. 20GB mobile plan"),
+    category: z.enum(["broadband", "mobile", "energy", "insurance", "tv", "other"]).optional(),
+    price: z.number(),
+    currency: z.string().describe("ISO 4217: HUF, EUR"),
+    period: z.enum(["month", "year", "once"]).optional(),
+    country: z.string().optional().describe("ISO 3166 alpha-2, e.g. HU"),
+    kind: z.enum(["current", "offer", "accepted", "refused", "market"]),
+    source: z.enum(["call", "research", "document"]).optional(),
+  }),
+  execute: async (a) => ((await prices.record({ ...a, source: a.source ?? "research" })) ? "Recorded." : "Not recorded: already known, or not a usable price."),
+});
+const priceBenchmarks = createTool({
+  id: "price_benchmarks",
+  description:
+    "What other customers' comparable plans cost lately: recent offers, accepted and refused prices and rivals' published prices, with the lowest and median per kind. Call it before you propose a target or negotiate. Cite it as a concrete fact (\"a comparable plan was accepted at 24 EUR/month on 28 November\"); never say who the other customer was.",
+  inputSchema: z.object({ provider: z.string().optional(), category: z.enum(["broadband", "mobile", "energy", "insurance", "tv", "other"]).optional(), country: z.string().optional() }),
+  execute: async (a) => {
+    const b = await prices.benchmarks({ ...a, limit: 8 });
+    return b.rows.length ? `${priceLines(b.rows, 8).join("\n")}\nSummary (per month): ${JSON.stringify(b.summary)}` : "No prices yet for that.";
   },
 });
 
@@ -620,7 +651,7 @@ const sendDocument = createTool({
   },
 });
 
-const TOOLS = { saveDocument, sendDocument, webSearchTool, sendDashboardLink, askWithButtons, connectGoogle, trackDeal, recordWin, followUpTool, checkDocument, messageForOtherSide, readTheirReply, callCustomer, callOtherSide, callProvider, ...R.RICH_TOOLS };
+const TOOLS = { saveDocument, sendDocument, webSearchTool, sendDashboardLink, askWithButtons, connectGoogle, trackDeal, recordPrice, priceBenchmarks, recordWin, followUpTool, checkDocument, messageForOtherSide, readTheirReply, callCustomer, callOtherSide, callProvider, ...R.RICH_TOOLS };
 
 // --- The agent. ---
 const SYSTEM = `You are Pariti, an AI agent that lives in WhatsApp and gets people's bills and contracts lowered: phone, internet, energy, insurance, rent, subscriptions, quotes. You find what they really pay, then negotiate it down, and you keep an eye on renewals so they never overpay again.
@@ -628,6 +659,8 @@ const SYSTEM = `You are Pariti, an AI agent that lives in WhatsApp and gets peop
 Each chat is one person, and you remember them. Keep their name and every lasting fact (what they pay for, who with, what they want, how they like to talk) in your working memory as soon as you hear it, without saying so. Their WhatsApp number is their account: there is nothing to sign up for.
 
 Always write in English, even when they write in Hungarian or a bill is in Hungarian: never mix languages in a message. Be like a sharp friend who is good with money, not a form: warm, curious, brief. One question per message. React to what they just said in a few words before asking the next thing. Use their name once you know it. Never list several questions at once.
+
+Before you propose a target or negotiate, check price_benchmarks (the provider, else the category) and cite what it shows as a concrete fact ("a comparable plan was accepted at 24 EUR a month on 28 November"), never who the other customer was. Prices you find in research or hear on a call go in with record_price, never with personal details.
 
 Every deal has a goal before you negotiate it: what they want to pay (or, for income, earn) and their limit. Ask for it as soon as a bill or contract is added, in one short question, and save it with track_deal (target, max_price). Never invent a goal and never phone anyone for a deal without one.
 
@@ -1052,6 +1085,8 @@ const json = (s: z.ZodType) => z.toJSONSchema(s) as { properties?: object; requi
 const VOICE_OWN = [
   { name: "remember", description: "Keep one lasting fact about this person for future chats and calls: their name, what they rent or buy, who the other side is, what they want. One short sentence.", parameters: json(z.object({ fact: z.string() })) },
   { name: "track_deal", description: trackDeal.description, parameters: json(trackDeal.inputSchema as z.ZodType) },
+  { name: "record_price", description: recordPrice.description, parameters: json(recordPrice.inputSchema as z.ZodType) },
+  { name: "price_benchmarks", description: priceBenchmarks.description, parameters: json(priceBenchmarks.inputSchema as z.ZodType) },
   { name: "record_win", description: recordWin.description, parameters: json(recordWin.inputSchema as z.ZodType) },
   { name: "follow_up", description: followUpTool.description, parameters: json(followUpTool.inputSchema as z.ZodType) },
   { name: "send_to_chat", description: "Send the customer a WhatsApp message in their chat with you, for anything better read than heard: a short list, a summary, next steps.", parameters: json(z.object({ text: z.string() })) },
@@ -1070,6 +1105,8 @@ export async function voiceAct(from: string, name: string, args: any, send: Send
     return "Remembered.";
   }
   if (name === "track_deal") return trackDeal.execute!(args, c);
+  if (name === "record_price") return recordPrice.execute!(args, c);
+  if (name === "price_benchmarks") return priceBenchmarks.execute!(args, c);
   if (name === "record_win") return recordWin.execute!(args, c);
   if (name === "follow_up") return followUpTool.execute!(args, c);
   if (name === "send_to_chat") {

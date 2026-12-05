@@ -32,6 +32,7 @@ export default function Privacy() {
         them. Every call Pariti makes or takes for you, including calls to businesses on your behalf, is recorded and
         transcribed, and Pariti says so at the start. The recording and transcript are kept until you delete them, one call
         at a time or everything, on your dashboard. Our providers may keep their own logs under their terms.
+        Prices Pariti sees (what a plan costs, an offer, an accepted or refused price) are also kept without any personal details, no name, number, email or account, so Pariti can get better deals for everyone. Deleting your data does not remove them, because they cannot be tied to you.
       </p>
       <h2 className="mt-8 font-serif text-xl font-medium text-ink">Your choices</h2>
       <p className="mt-3">
