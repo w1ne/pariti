@@ -82,12 +82,15 @@ const memory = new Memory({
   options: { lastMessages: 30, semanticRecall: { topK: 3, messageRange: 1, scope: "resource" }, workingMemory: { enabled: true, scope: "resource", schema: Profile } },
 });
 
-export const digits = (from: string) => from.replace(/\D/g, "");
+// A Telegram person ("tg:<user id>", telegram.ts) is stored as "999<user id>": +999 is an unassigned
+// country code, so a Telegram user can never share a key with a phone number.
+export const TG_PREFIX = "999";
+export const digits = (from: string) => (from.startsWith("tg:") ? TG_PREFIX + from.slice(3).replace(/\D/g, "") : from.replace(/\D/g, ""));
 const threadOf = (from: string) => `chat-${digits(from)}`;
 const where = (from: string) => ({ threadId: threadOf(from), resourceId: digits(from) });
 
 // Per-person data that is not for the model: settings, the document being negotiated, Google email, bills address id.
-type Meta = { rich?: R.RichState; settings?: Settings; doc?: { extraction: Extraction; audit: Audit; sent?: string; review?: ReplyReview }; google?: string; lastHeard?: number; mail?: string; seen?: string[] };
+type Meta = { rich?: R.RichState; lang?: "Hungarian" | "English"; settings?: Settings; doc?: { extraction: Extraction; audit: Audit; sent?: string; review?: ReplyReview }; google?: string; lastHeard?: number; mail?: string; seen?: string[] };
 async function thread(from: string) {
   return (await memory.getThreadById({ threadId: threadOf(from) })) ?? (await memory.createThread({ ...where(from), title: digits(from) }));
 }

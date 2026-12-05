@@ -2,13 +2,14 @@
 // the voice agent's brief and tool calls, calls we place, and bills forwarded by email.
 // Every call is run by the Pipecat voice agent (agent/bot.py): WhatsApp calls and the SIP phone line.
 
-import { randomUUID } from "node:crypto";
+import { randomUUID, timingSafeEqual } from "node:crypto";
 import { Hono, type MiddlewareHandler } from "hono";
 import { serve } from "@hono/node-server";
 import { PLAIN } from "./plain.ts";
 import { dailySigned, dialinSecret } from "./daily.ts";
 import { NEGOTIATION_OUTCOME, callInstructions, type Negotiation } from "../web/lib/negotiator.ts";
 import { VOICES, account, callEnded, composioEvent, verifyComposio, webCallEnded, changeAccount, digits, disconnectGoogle, googleOn, meta, memoryOf, phoneOf, start, voiceAct, voiceContext, voiceTools, type Phone } from "./agent.ts";
+import * as T from "./telegram.ts";
 import { emailIn, googleConnectUrl, googleFinish, googleStartUrl, graph, linkOwner, metaCallReplies, metaFailures, metaMessages, metaSend, metaSigned, token, whatsapp } from "./whatsapp.ts";
 
 const env = (k: string, d = "") => process.env[k] || d;
@@ -167,7 +168,10 @@ const phone: Phone = {
     return viaWhatsapp(b, p);
   },
 };
-await start(metaSend, phone); // follow-ups and check-ins wake the agent and reach people on WhatsApp
+// Follow-ups, check-ins and email reach each person on their own channel: Telegram (telegram.ts) or WhatsApp.
+const send = T.route(metaSend);
+await start(send, phone); // follow-ups and check-ins wake the agent and reach people on WhatsApp
+if (env("TELEGRAM_POLL") === "1" && T.telegramOn()) T.poll(phone).catch((e) => console.error(e instanceof Error ? e.message : e)); // a laptop: no webhook needed
 
 // What the settings page and the dashboard show for one person.
 async function settingsPage(who: string, googleConnect: string | null) {
@@ -367,7 +371,7 @@ app.post("/call-me", async (c) => {
 // A bill forwarded to bills+<id>@pariti.co. The website's Worker receives it (Cloudflare Email Routing)
 // and posts the raw message here, with the address it was sent to in x-to.
 app.post("/email", async (c) => {
-  const r = await emailIn(await c.req.arrayBuffer(), c.req.header("x-to") ?? "", metaSend, phone);
+  const r = await emailIn(await c.req.arrayBuffer(), c.req.header("x-to") ?? "", send, phone);
   return c.json(r, r.ok ? 200 : 404);
 });
 
@@ -381,6 +385,16 @@ app.post("/composio", async (c) => {
     const headers = Object.fromEntries(["content-type", "webhook-id", "webhook-signature", "webhook-timestamp", "x-composio-webhook-version"].map((k) => [k, c.req.header(k) ?? ""]));
     fetch(`${env("DEV_URL")}/composio`, { method: "POST", body: raw, headers, signal: AbortSignal.timeout(5000) }).catch((err) => console.error(`dev forward: ${err.message}`));
   } else composioEvent(e).catch((err) => console.error("composio event:", err.message));
+  return c.json({ ok: true });
+});
+
+// Telegram's webhook (scripts/telegram-webhook.ts sets it). Telegram sends the secret we gave it in this header.
+app.post("/telegram", async (c) => {
+  const want = Buffer.from(env("TELEGRAM_WEBHOOK_SECRET"));
+  const got = Buffer.from(c.req.header("x-telegram-bot-api-secret-token") ?? "");
+  if (!want.length || !T.telegramOn() || got.length !== want.length || !timingSafeEqual(got, want)) return c.json({}, 403);
+  const u = await c.req.json().catch(() => null);
+  if (u) void T.handle(u, phone); // answered at once; the agent replies through the Bot API
   return c.json({ ok: true });
 });
 

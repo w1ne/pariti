@@ -61,10 +61,14 @@ export const cut = (s: string, n: number) => {
 };
 
 // The person's language: their choice on the settings page, else Hungarian for +36 numbers.
-// Their chosen language, read from their settings.
-export const langFor = async (from: string) => langOf(from, (await A.meta(from)).settings?.language);
-export const langOf = (from: string, chosen?: string): Lang =>
-  chosen === "Hungarian" || chosen === "English" ? chosen : from.replace(/\D/g, "").startsWith("36") ? "Hungarian" : "English";
+// Their language: the one chosen in their settings, else the channel's hint (Telegram's language_code),
+// else Hungarian for +36 numbers.
+export const langFor = async (from: string) => {
+  const m = await A.meta(from);
+  return langOf(from, m.settings?.language, m.lang);
+};
+export const langOf = (from: string, chosen?: string, hint?: string): Lang =>
+  chosen === "Hungarian" || chosen === "English" ? chosen : hint === "Hungarian" || hint === "English" ? hint : from.replace(/\D/g, "").startsWith("36") ? "Hungarian" : "English";
 
 const T = {
   English: {
@@ -118,7 +122,7 @@ const T = {
     approveCall: "Approve call",
     calling: (o: string) => `Approved. Contacting ${o} now; I'll tell you how it went.`,
     callFailed: (e: string) => `The call could not start: ${e}`,
-    noPhoneLine: "Calls are not available on this channel. Write to them instead.",
+    noPhoneLine: "I can't phone them from here: no phone line is set up on this server yet. I can write to them instead.",
     translation: "English translation, for you only (not sent):",
     approveAbove: "Approve the message above?",
     blockedNumber: "I can't call that number: premium-rate and special numbers are blocked. Send the company's normal customer service number.",
@@ -189,7 +193,7 @@ const T = {
     approveCall: "Hívás jóváhagyása",
     calling: (o: string) => `Jóváhagyva. Most keresem: ${o}. Utána elmondom, mi történt.`,
     callFailed: (e: string) => `A hívás nem indult el: ${e}`,
-    noPhoneLine: "Ezen a csatornán nem tudok hívást indítani. Írjunk nekik inkább.",
+    noPhoneLine: "Innen nem tudom felhívni őket: ezen a szerveren még nincs telefonvonal. Írhatok nekik helyette.",
     translation: "Fordítás, csak neked (nem küldöm el):",
     approveAbove: "Jóváhagyod a fenti üzenetet?",
     blockedNumber: "Ezt a számot nem hívhatom: az emelt díjas és különleges számok tiltva vannak. Küldd el a cég rendes ügyfélszolgálati számát.",
@@ -373,7 +377,7 @@ export async function sendCard(to: string, card: Card, send: Send) {
   if (!send.image || !secret) return false;
   try {
     // The site that draws cards: WEB_URL, else APP_URL (dev: https://dev.pariti.co), else production.
-    const site = process.env.WEB_URL || process.env.APP_URL || "https://pariti.co";
+    const site = process.env.CARDS_URL || process.env.WEB_URL || process.env.APP_URL || "https://pariti.co"; // CARDS_URL: a local card site
     const res = await fetch(await cardUrl(site, card, secret));
     if (!res.ok) throw new Error(`card ${card.kind}: ${res.status} ${(await res.text()).slice(0, 120)}`);
     await send.image(to, new Uint8Array(await res.arrayBuffer()));
@@ -472,7 +476,11 @@ function callCard(s: RichState, l: Lang, d: Deal, customer: string): Rich {
 // The next step towards a call: ask for the number, then the name, then show the card to approve.
 async function towardsCall(d: Deal, c: TapCtx) {
   const t = T[c.lang];
-  if (!c.call) return void (await c.send(c.from, t.noPhoneLine));
+  // No phone line here (no SIP, no Daily, no WhatsApp number to ask from): say so, and offer writing instead.
+  if (!c.call || !(process.env.SIP_USER || process.env.DAILY_API_KEY || process.env.META_PHONE_ID)) {
+    await sendRich(c.from, { kind: "buttons", body: t.noPhoneLine, buttons: [{ id: `w:${d.id}`, title: t.writeThem }, { id: "x", title: t.notNow }] }, c.send, c.state, c.lang);
+    return;
+  }
   if (!d.otherPhone || !phoneNumber(d.otherPhone)) {
     c.state.awaiting = { deal: d.id, field: "phone", at: Date.now() };
     return void (await c.send(c.from, t.askPhone(d.other ?? d.what)));
@@ -750,7 +758,7 @@ async function toolRun(c: { requestContext?: RequestContext }, name: string, a: 
   const { from, send } = c.requestContext!.get("who") as Who;
   const m = await A.meta(from);
   const state: RichState = m.rich ?? {};
-  const out = await richAct(name, a, { from, lang: langOf(from, m.settings?.language), state, deals: await A.dealsOf(from), send });
+  const out = await richAct(name, a, { from, lang: langOf(from, m.settings?.language, m.lang), state, deals: await A.dealsOf(from), send });
   await A.setMeta(from, { rich: state });
   return out ?? "FAILED: unknown tool.";
 }
@@ -865,7 +873,7 @@ export async function removeDemo(from: string) {
 async function context(from: string, send: Send, phone?: Phone, profileName = "") {
   const m = await A.meta(from);
   const state: RichState = m.rich ?? {};
-  const lang = langOf(from, m.settings?.language);
+  const lang = langOf(from, m.settings?.language, m.lang);
   const prof = await A.profile(from);
   let ran = false;
   const save = () => A.setMeta(from, { rich: state });

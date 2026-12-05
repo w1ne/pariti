@@ -55,6 +55,24 @@ git push
 
 Check what dev runs: Actions → "Agent images" → the latest run on `dev`.
 
+## Telegram
+
+The same agent, deals, buttons and cards as WhatsApp (`voice/telegram.ts`). A Telegram user is one person, `tg:<user id>` (stored as `999<user id>`).
+
+On a laptop, with a test bot of your own from @BotFather (one poller per bot, and none while a webhook is set):
+
+```
+cd voice
+# voice/.env: TELEGRAM_BOT_TOKEN=<your test bot>
+TELEGRAM_POLL=1 META_TOKEN= META_PHONE_ID= SIP_USER= DAILY_API_KEY= node --env-file=.env server.ts
+```
+
+The empty keys keep the laptop away from the real WhatsApp number and phone line. Open `https://t.me/<your bot>?start=demo`.
+
+On a server: set `TELEGRAM_BOT_TOKEN` and `TELEGRAM_WEBHOOK_SECRET`, then `node --env-file=.env scripts/telegram-webhook.ts set` (it uses `PUBLIC_URL/telegram`). `scripts/telegram-webhook.ts info` shows where the bot points; `delete` frees it for polling.
+
+Without a phone or a bot: `node scripts/fake-telegram.ts demo | edit | busy | call-result | story | commands | no-line | poll` (and `scripts/fake-meta.ts` for WhatsApp).
+
 ## Production
 
 A push to `main` deploys:

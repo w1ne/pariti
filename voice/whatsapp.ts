@@ -197,7 +197,11 @@ export function metaMessages(body: any): Record<string, string>[] {
   return out;
 }
 
+// Other channels download their own files: "tg:<file_id>" goes to mediaLoaders.tg (telegram.ts).
+export const mediaLoaders: Record<string, (id: string) => Promise<Buffer>> = {};
 async function media(url: string) {
+  const [kind, id] = [url.slice(0, url.indexOf(":")), url.slice(url.indexOf(":") + 1)];
+  if (mediaLoaders[kind]) return mediaLoaders[kind](id);
   const info = (await (await fetch(`${GRAPH}/${url.slice(5)}`, { headers: metaAuth() })).json()) as { url?: string };
   const res = info.url && (await fetch(info.url, { headers: metaAuth() }));
   if (!res || !res.ok) throw new Error("Could not download the file from WhatsApp.");
