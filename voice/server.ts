@@ -12,8 +12,9 @@ import { dailySigned, dialinSecret } from "./daily.ts";
 import { NEGOTIATION_OUTCOME, callInstructions, type Negotiation, type Retention } from "../web/lib/negotiator.ts";
 import { ownerOf } from "./calls.ts";
 import { cachedPulse, recordErrors } from "./pulse.ts";
+import { runBilling, stripeEvent, stripeOn, verifyStripe } from "./stripe.ts";
 import { mockPersona, mockTarget } from "./mock.ts";
-import { VOICES, calls, profile, otherSideEnded, account, isWeb, keyOf, openWebChat, callEnded, composioEvent, verifyComposio, webCallEnded, changeAccount, digits, disconnectGoogle, googleOn, meta, memoryOf, phoneOf, start, voiceAct, voiceContext, voiceTools, type Phone } from "./agent.ts";
+import { VOICES, billing, calls, profile, otherSideEnded, account, isWeb, keyOf, openWebChat, callEnded, composioEvent, verifyComposio, webCallEnded, changeAccount, digits, disconnectGoogle, googleOn, meta, memoryOf, phoneOf, start, voiceAct, voiceContext, voiceTools, type Phone } from "./agent.ts";
 import { emailIn, googleConnectUrl, googleFinish, googleStartUrl, graph, linkOwner, metaCallReplies, metaFailures, metaMessages, metaSend, metaSigned, token, whatsapp } from "./whatsapp.ts";
 
 recordErrors(); // keeps the last error lines for /admin/pulse
@@ -535,7 +536,28 @@ app.post("/composio", async (c) => {
 });
 
 // The owner's pulse for the website's /admin page (the site has checked who is signed in).
-app.get("/admin/pulse", async (c) => c.json(await cachedPulse(process.env, () => calls.since(Date.now() - 7 * 86400_000), () => calls.chats())));
+app.get("/admin/pulse", async (c) => c.json({ ...(await cachedPulse(process.env, () => calls.since(Date.now() - 7 * 86400_000), () => calls.chats())), billing: await billingPulse() }));
+// Savings and fees (billing.ts): also under /admin/billing on its own.
+const billingPulse = async () => ({ ...(await billing.summary()), stripe: stripeOn() ? (process.env.STRIPE_SECRET_KEY!.startsWith("sk_live_") ? "live" : "test") : "off", webhook: !!process.env.STRIPE_WEBHOOK_SECRET });
+app.get("/admin/billing", async (c) => c.json({ ...(await billingPulse()), list: await billing.charges() }));
+
+// Stripe tells us a card was saved or a charge settled. Signed with STRIPE_WEBHOOK_SECRET; no secret header, so outside the secret middleware.
+app.post("/stripe/webhook", async (c) => {
+  const raw = await c.req.text();
+  if (!verifyStripe(raw, c.req.header("stripe-signature"), env("STRIPE_WEBHOOK_SECRET"))) return c.json({ error: "Bad signature." }, 400);
+  try {
+    await stripeEvent(billing, JSON.parse(raw));
+  } catch (e) {
+    console.error("stripe webhook:", e instanceof Error ? e.message : e);
+    return c.json({ error: "Failed." }, 500); // Stripe retries
+  }
+  return c.json({ ok: true });
+});
+
+// Fees: once an hour (idempotent) create the charges that came due and charge saved cards. Without a Stripe key charges just stay pending.
+const bill = () => runBilling(billing).then((r) => r.charged && console.log(`billing: charged ${r.charged}, ${r.waiting} waiting for a card`)).catch((e) => console.error("billing job:", e instanceof Error ? e.message : e));
+setTimeout(bill, 30_000);
+setInterval(bill, 3600_000);
 
 app.notFound((c) => c.json({}, 404));
 app.onError((e, c) => c.json({ error: e instanceof Error ? e.message : "Failed." }, 500));

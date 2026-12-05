@@ -678,7 +678,7 @@ export async function tap(id: string, c: TapCtx): Promise<boolean | string> {
         Object.assign(d, { agreedAt: Date.now(), ...(acc.amount != null ? { newAmount: acc.amount } : {}) });
         await sendDone(c.from, d, c.lang, c.send);
         await c.send(c.from, t.doneText(d.other ?? d.what));
-        await c.agent(`[They approved accepting ${acc.label} for deal #${d.id}; the deal is now agreed and they have the Done card. Plan a follow_up to check the next bill shows the new price. Do not state amounts.]`);
+        await c.agent(`[They approved accepting ${acc.label} for deal #${d.id}; the deal is now agreed and they have the Done card. Call record_win for deal #${d.id} with their approval as accepted_words and tell them the fee it returns. Plan a follow_up to check the next bill shows the new price. Do not state other amounts.]`);
         return true;
       }
       if (p.deal) await c.setDeal(p.deal, { status: "waiting_for_them" });

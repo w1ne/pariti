@@ -8,6 +8,12 @@ export default function Privacy() {
         Pariti is a hackathon project by team Anveon. It checks contracts and quotes you send it and helps you
         negotiate them.
       </p>
+      <h2 className="mt-8 font-serif text-xl font-medium text-ink">What it costs</h2>
+      <p className="mt-3">
+        Pariti is free unless it saves you money. When you accept a lower price it negotiated, we take 25% of the
+        saving for 12 months, charged monthly (or once, if you choose). No saving, no fee. We never charge before you
+        accepted the new price. Payments run through Stripe: we keep which card is saved and what was charged, never the card number.
+      </p>
       <h2 className="mt-8 font-serif text-xl font-medium text-ink">What we handle</h2>
       <p className="mt-3">
         The documents, messages and voice you send to Pariti on this site, on WhatsApp or by phone, and the phone
@@ -17,7 +23,7 @@ export default function Privacy() {
       <p className="mt-3">
         Documents, messages and voice are processed by Google (Gemini). WhatsApp messages and calls pass through Meta,
         phone calls through Zadarma. If you connect Google, Composio gives Pariti access to your Gmail, Drive and
-        calendar. Website sign-in is run by Clerk. The site runs on Cloudflare.
+        calendar. Website sign-in is run by Clerk. Card payments are run by Stripe. The site runs on Cloudflare.
       </p>
       <h2 className="mt-8 font-serif text-xl font-medium text-ink">How long we keep it</h2>
       <p className="mt-3">
