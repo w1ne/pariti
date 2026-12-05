@@ -11,3 +11,5 @@ for s in server agent; do
   latest=$(docker image inspect -f '{{.Id}}' "ghcr.io/w1ne/pariti-$s:$TAG")
   [ "$running" = "$latest" ] || docker compose up -d --no-deps --force-recreate "$s"
 done
+# Backups to R2 (compose.yml): started once the keys are in .env, and kept running.
+if grep -q "^BACKUP_NAME=" .env; then docker compose up -d backup recordings; fi
