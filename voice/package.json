@@ -24,8 +24,10 @@
     "@mastra/core": "^1.87.0",
     "@mastra/libsql": "^1.33.0",
     "@mastra/memory": "^1.42.0",
+    "@pdf-lib/fontkit": "^1.1.1",
     "ai": "^6.0.343",
     "hono": "^4.13.23",
+    "pdf-lib": "^1.17.1",
     "postal-mime": "^4.2.1",
     "web-push": "^3.6.7",
     "zod": "^4.6.7"

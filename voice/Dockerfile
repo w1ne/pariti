@@ -6,6 +6,7 @@ WORKDIR /app
 COPY voice/package.json voice/package-lock.json voice/
 RUN cd voice && npm ci --omit=dev
 COPY voice/*.ts voice/
+COPY voice/fonts voice/fonts
 COPY web/lib web/lib
 # web/lib/schema.ts needs zod; it is installed with the voice packages.
 RUN ln -s /app/voice/node_modules /app/web/node_modules

@@ -11,11 +11,12 @@ import { PLAIN } from "./plain.ts";
 import { dailySigned, dialinSecret } from "./daily.ts";
 import { NEGOTIATION_OUTCOME, callInstructions, type Acceptance, type Negotiation, type Retention } from "../web/lib/negotiator.ts";
 import { ownerOf, type Call } from "./calls.ts";
+import { docId, renderPdf } from "./documents.ts";
 import { cachedPulse, recordErrors } from "./pulse.ts";
 import { health } from "./health.ts";
 import { runBilling, stripeEvent, stripeOn, verifyStripe } from "./stripe.ts";
 import { mockPersona, mockTarget } from "./mock.ts";
-import { VOICES, billing, calls, dashboardOwner, openLink, profile, otherSideEnded, account, isWeb, keyOf, openWebChat, callEnded, composioEvent, verifyComposio, webCallEnded, changeAccount, digits, disconnectGoogle, googleOn, meta, memoryOf, phoneOf, start, voiceAct, voiceContext, voiceTools, type Phone } from "./agent.ts";
+import { VOICES, billing, calls, documents, dashboardOwner, openLink, profile, otherSideEnded, account, isWeb, keyOf, openWebChat, callEnded, composioEvent, verifyComposio, webCallEnded, changeAccount, digits, disconnectGoogle, googleOn, meta, memoryOf, phoneOf, start, voiceAct, voiceContext, voiceTools, type Phone } from "./agent.ts";
 import { emailIn, googleConnectUrl, googleFinish, googleStartUrl, graph, linkOwner, metaCallReplies, metaFailures, metaMessages, metaSend, metaSigned, sendFile, token, transcribe, whatsapp } from "./whatsapp.ts";
 
 recordErrors(); // keeps the last error lines for /admin/pulse
@@ -541,6 +542,16 @@ app.get("/account/calls/:id/audio", async (c) => {
   const owner = await known(askerOf(c, {}));
   const a = owner ? await calls.audio(c.req.param("id"), owner) : null;
   return a ? c.body(new Uint8Array(a.data), 200, { "content-type": a.type, "cache-control": "private, no-store" }) : c.json({}, 404);
+});
+
+// A document's text, or its PDF (?pdf=1), for its owner only (the website's route has checked who is asking).
+app.get("/account/documents/:id", async (c) => {
+  const owner = await known(askerOf(c, {}));
+  const id = c.req.param("id");
+  const d = owner && docId(id) ? await documents.get(id, owner) : null;
+  if (!d) return c.json({}, 404);
+  if (c.req.query("pdf")) return c.body(new Uint8Array(await renderPdf(d)), 200, { "content-type": "application/pdf", "cache-control": "private, no-store" });
+  return c.json({ id: d.id, deal_id: d.deal_id, title: d.title, kind: d.kind, body: d.body, to: d.to, status: d.status, created_at: d.created_at, sent_at: d.sent_at });
 });
 
 // The website's browser voice session ended (web/app/talk.tsx): kept only for a WhatsApp number given in it.

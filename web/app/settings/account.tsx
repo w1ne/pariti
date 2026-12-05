@@ -46,6 +46,7 @@ export type Account = {
   deals: {
     id: number; what: string; other?: string; cost?: string; renews?: string; status: string; evidence?: string; next?: string; at?: number; fee?: DealFee;
     amount?: number; newAmount?: number; currency?: string;
+    documents?: { id: string; title: string; kind: string; status: string; created_at: number }[];
     offers?: { label: string; amount?: number; detail?: string; lockInMonths?: number | null; permanent?: boolean }[];
   }[];
   billing?: { card: boolean; terms: { percent: number; months: number; mode: string }; charges: { id: string; dealId: number; period: string; amount: number; currency: string; status: string; createdAt: number; paidAt: number | null }[] };
@@ -69,7 +70,7 @@ const h2 = "label";
 // `callMe` is given on the dashboard: a button that has Pariti ring the person's linked number.
 // `audioUrl` is given on the dashboard: where a call's recording plays from.
 // `children` is the dashboard's chat: shown at the top, in place of the read-only conversation.
-export function AccountView({ a, change, justConnected, callMe, audioUrl, children }: { a: Account; change: (body: object) => Promise<unknown>; justConnected: boolean; callMe?: () => Promise<string>; audioUrl?: (id: string) => string; children?: ReactNode }) {
+export function AccountView({ a, change, justConnected, callMe, audioUrl, docUrl, children }: { a: Account; change: (body: object) => Promise<unknown>; justConnected: boolean; callMe?: () => Promise<string>; audioUrl?: (id: string) => string; docUrl?: (id: string) => string; children?: ReactNode }) {
   const [saved, setSaved] = useState(false);
   const [calling, setCalling] = useState("");
 
@@ -230,7 +231,21 @@ export function AccountView({ a, change, justConnected, callMe, audioUrl, childr
                         ))}
                       </ul>
                     )}
-                    {!d.evidence && !d.at && !dealCalls.length && !d.fee && !d.offers?.length && <p className="text-muted">Nothing more yet.</p>}
+                    {docUrl && d.documents?.length ? (
+                      <div>
+                        <p className="text-muted">Documents</p>
+                        <ul className="space-y-1">
+                          {d.documents.map((x) => (
+                            <li key={x.id}>
+                              {x.title} <span className="chip">{x.status}</span>{" "}
+                              <a className="underline" href={`${docUrl(x.id)}?pdf=1`} target="_blank" rel="noreferrer">open</a> ·{" "}
+                              <a className="underline" href={`${docUrl(x.id)}?pdf=1&download=1`}>download PDF</a>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    ) : null}
+                    {!d.evidence && !d.at && !dealCalls.length && !d.fee && !d.offers?.length && !d.documents?.length && <p className="text-muted">Nothing more yet.</p>}
                     <button className="danger text-sm" onClick={() => confirm(`Remove ${d.what}${d.other ? ` with ${d.other}` : ""} from your deals?`) && change({ forgetDeal: d.id })}>
                       Remove
                     </button>
