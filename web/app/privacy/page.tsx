@@ -22,7 +22,9 @@ export default function Privacy() {
       <h2 className="mt-8 font-serif text-xl font-medium text-ink">How long we keep it</h2>
       <p className="mt-3">
         Pariti keeps your conversation, what it learned about you and your deals on its server until you delete
-        them. Our providers may keep their own logs under their terms.
+        them. Every call Pariti makes or takes for you, including calls to businesses on your behalf, is recorded and
+        transcribed, and Pariti says so at the start. The recording and transcript are kept until you delete them, one call
+        at a time or everything, on your dashboard. Our providers may keep their own logs under their terms.
       </p>
       <h2 className="mt-8 font-serif text-xl font-medium text-ink">Your choices</h2>
       <p className="mt-3">

@@ -10,7 +10,8 @@ import { serve } from "@hono/node-server";
 import { PLAIN } from "./plain.ts";
 import { dailySigned, dialinSecret } from "./daily.ts";
 import { NEGOTIATION_OUTCOME, callInstructions, type Negotiation } from "../web/lib/negotiator.ts";
-import { VOICES, account, isWeb, keyOf, openWebChat, callEnded, composioEvent, verifyComposio, webCallEnded, changeAccount, digits, disconnectGoogle, googleOn, meta, memoryOf, phoneOf, start, voiceAct, voiceContext, voiceTools, type Phone } from "./agent.ts";
+import { ownerOf } from "./calls.ts";
+import { VOICES, calls, otherSideEnded, account, isWeb, keyOf, openWebChat, callEnded, composioEvent, verifyComposio, webCallEnded, changeAccount, digits, disconnectGoogle, googleOn, meta, memoryOf, phoneOf, start, voiceAct, voiceContext, voiceTools, type Phone } from "./agent.ts";
 import { emailIn, googleConnectUrl, googleFinish, googleStartUrl, graph, linkOwner, metaCallReplies, metaFailures, metaMessages, metaSend, metaSigned, token, whatsapp } from "./whatsapp.ts";
 
 const env = (k: string, d = "") => process.env[k] || d;
@@ -39,10 +40,18 @@ const lang = async (number: string) => {
   const chosen = (await meta(number)).settings?.language;
   return chosen && chosen !== "auto" ? chosen : hungarian(number) ? "Hungarian" : "English";
 };
+// Every call is recorded and transcribed, so say so once, early, in a few words.
+const recorded = (b: Brief) =>
+  b.inbound
+    ? `This call is recorded so you can keep notes for them: early on, say so in one short sentence (for example "This call is recorded so I can keep notes." or "A hívást rögzítem, hogy jegyzetelhessek.").`
+    : `This call is recorded so you can report back to ${b.customer || "the customer"}: in your opening, say so in one short sentence (for example "This call is recorded so I can report back to ${b.customer || "the customer"}." or "A hívást rögzítjük, hogy be tudjak számolni ${b.customer || "az ügyfelemnek"}.").`;
 const opening = (b: Brief) =>
   `You speak Hungarian and English fluently, and other languages well. Open in ${b.language ?? (hungarian(b.to) ? "Hungarian" : "English")}. If the caller answers in another language, switch to it at once and stay in it.`;
 
 function instructions(b: Brief) {
+  return `${instructionsFor(b)}\n${recorded(b)}`;
+}
+function instructionsFor(b: Brief) {
   if (b.inbound && b.context)
     return [
       `You are Pariti, an AI agent that negotiates contracts and bills for people. You are on a call with a customer you already work with on WhatsApp.`,
@@ -62,7 +71,7 @@ function instructions(b: Brief) {
       b.memory
         ? `You know this person already. What you remember:\n${b.memory}\nGreet them as someone you know, do not ask again for what you know, and fill the gaps.`
         : `This person is new. Ask their first name.`,
-      `Go through their regular contracts one at a time: mobile phone, internet, energy (electricity, gas), insurance, rent, subscriptions. For each one they have, ask who the provider is, what they pay and how often, and when it renews or ends.`,
+      `Ask what they pay for and who with, in one open question, and follow what they say; do not walk through a list of categories. If you can see their Gmail (GMAIL_FETCH_EMAILS), look up their bills yourself instead of asking, and tell them what you found.`,
       `As soon as you know one, save it with track_deal, status found; update it by its id when you learn more. Keep their name and lasting facts with remember.`,
       `Then ask what they want most: pay less, better terms, less hassle, or a deadline to meet. Keep that with remember.`,
       `Before you wrap up, offer the easy way to get their real bills: connecting their Gmail and Google Drive, so you find the bills yourself and come back with what you would negotiate. If they agree, call connect_google and tell them the link is waiting in their WhatsApp chat; you read only, and anything you write waits as a draft.`,
@@ -102,11 +111,14 @@ const OUTCOME = {
 // Each call has a reference; its result goes to `report`. A call with the customer ends in their own chat.
 type Placed = { report: (text: string, outcome?: any) => void; customer?: boolean }; // outcome: report_outcome's arguments
 const placed = new Map<string, Placed>();
+const reported = new Set<string>(); // negotiation calls whose outcome was already reported
 const asked = new Map<string, { brief: Brief; p: Placed }>(); // WhatsApp: their number -> the call waiting for their yes
 const summaries = new Map<string, string>(); // a customer call's report_outcome summary, until the call ends
+const outcomes = new Map<string, any>(); // every call's report_outcome arguments, until the call ends (kept with its record)
 
-async function ring(brief: Brief, via: "phone" | "whatsapp", p: Placed) {
-  const ref = randomUUID();
+async function ring(brief: Brief, via: "phone" | "whatsapp", p: Placed, owner = "") {
+  // A negotiation call carries its customer in the ref, so its result still reaches them after a restart.
+  const ref = owner ? `${randomUUID()}~${digits(owner)}` : randomUUID();
   placed.set(ref, p);
   const language = brief.language ?? (hungarian(brief.to) ? "Hungarian" : "English");
   const res = await fetch(`${AGENT}/dial`, {
@@ -149,6 +161,8 @@ async function viaWhatsapp(brief: Brief, p: Placed): Promise<string> {
   return "A call request was sent on WhatsApp. The call starts by itself when they tap allow.";
 }
 
+// Our own test phones (the team's), the only numbers a negotiation call may ring for now.
+const TEST_PHONES = env("NEGOTIATION_TEST_NUMBERS", "36202339984,36705916605") === "off" ? [] : env("NEGOTIATION_TEST_NUMBERS", "36202339984,36705916605").split(",").map((n) => digits(n)).filter(Boolean);
 // What the chat agent may do on the phone.
 const phone: Phone = {
   async callCustomer(to) {
@@ -161,10 +175,16 @@ const phone: Phone = {
     return "Their phone is ringing.";
   },
   async callOtherSide(b, report) {
+    // Test lock: until we call real businesses, every negotiation call rings one of our own test phones instead.
+    // NEGOTIATION_TEST_NUMBERS=off lifts it.
+    if (TEST_PHONES.length && !TEST_PHONES.includes(digits(b.to))) {
+      console.log(`negotiation call to …${digits(b.to).slice(-4)} redirected to test phone …${TEST_PHONES[0].slice(-4)}`);
+      b = { ...b, to: "+" + TEST_PHONES[0] };
+    }
     // A real phone line rings anyone; WhatsApp only people who agreed to be called.
     const p = { report };
     if (PHONE) {
-      await ring(b, "phone", p);
+      await ring(b, "phone", p, b.for);
       return "The call is being placed from our number. The customer gets the result when it ends.";
     }
     return viaWhatsapp(b, p);
@@ -200,7 +220,7 @@ async function change(who: string, body: any) {
 const app = new Hono();
 const body = (c: { req: { json(): Promise<any> } }) => c.req.json().catch(() => ({}) as any);
 const secret: MiddlewareHandler = async (c, next) => (SECRET && c.req.header("x-voice-secret") === SECRET ? next() : c.json({ error: "Wrong or missing secret." }, 401));
-for (const path of ["/settings", "/account", "/web/*", "/voice/*", "/call-me", "/email"]) app.use(path, secret);
+for (const path of ["/settings", "/account", "/account/*", "/web/*", "/voice/*", "/call-me", "/email"]) app.use(path, secret);
 
 // Dev shares production's WhatsApp number: a webhook whose senders are all listed in DEV_NUMBERS goes to DEV_URL.
 const DEV_NUMBERS = env("DEV_NUMBERS").split(",").map((n) => digits(n)).filter(Boolean);
@@ -374,11 +394,25 @@ app.post("/voice/tool", async (c) => {
   return c.json(await voiceTool(from, name, args, ref));
 });
 async function voiceTool(from: string, name: string, args: any, ref: string): Promise<{ result: string; hangup?: boolean }> {
-  const p = ref ? placed.get(ref) : undefined;
+  // After a restart the map is empty: a negotiation call's ref still names its customer.
+  const owner = ref.includes("~") ? ref.split("~")[1] : "";
+  const p = ref ? (placed.get(ref) ?? (owner ? { report: (t: string, o?: any) => void otherSideEnded(owner, t, o).catch((e) => console.error("call result:", e)) } : undefined)) : undefined;
   const key = ref || `in-${digits(from)}`;
   // The call is over (sent by the voice agent at hang-up, whoever hung up). A call with the customer
   // goes into their chat: the agent saves what it learned and writes the next step.
   if (name === "call_ended") {
+    const outcome = outcomes.get(key);
+    outcomes.delete(key);
+    // The record of the call (kept even when there is no audio): its audio arrives next, at /voice/recording.
+    const c = args.call ?? {};
+    const customer = ownerOf(ref, from);
+    if (customer && typeof c.id === "string")
+      await calls
+        .save({ id: c.id, owner: customer, counterpart: String(c.counterpart ?? ""), direction: c.direction, kind: ref.includes("~") ? "negotiation" : c.kind, started_at: Number(c.started_at) || undefined, duration_s: Number(c.duration_s) || 0, transcript: String(args.transcript ?? ""), summary: String(outcome?.summary ?? ""), outcome })
+        .catch((e) => console.error("call record:", e));
+    // A negotiation call that ended before report_outcome (they hung up): report it from the transcript.
+    if (p && !p.customer && (placed.has(ref) || owner) && !reported.has(ref)) p.report(`No outcome was recorded. Transcript:\n${String(args.transcript ?? "").slice(-8000)}`);
+    reported.delete(ref);
     if (ref) placed.delete(ref);
     const summary = summaries.get(key);
     summaries.delete(key);
@@ -391,15 +425,29 @@ async function voiceTool(from: string, name: string, args: any, ref: string): Pr
     return { result: "ok", hangup: true };
   }
   if (name === OUTCOME.name) {
+    outcomes.set(key, args);
     if (p && !p.customer) {
       // A call to the other side: its result goes to the customer who asked for it.
       placed.delete(ref);
+      reported.add(ref);
       p.report(`The call ended. ${args.summary ?? ""}`, args);
     } else if (args.summary) summaries.set(key, String(args.summary));
     return { result: "ok", hangup: true };
   }
   return { result: String(await voiceAct(from, name, args, metaSend).catch((e) => `Failed: ${e instanceof Error ? e.message : e}`)) };
 }
+
+// The audio of a call (agent/bot.py sends it after call_ended): the body is the file, ogg or wav.
+app.post("/voice/recording", async (c) => {
+  const ok = await calls.attach(c.req.query("id") ?? "", c.req.query("ext") ?? "", Buffer.from(await c.req.arrayBuffer()));
+  return ok ? c.json({ ok: true }) : c.json({ error: "No such call." }, 404);
+});
+// A call's audio, for its owner only (the website's route has checked the Clerk sign-in).
+app.get("/account/calls/:id/audio", async (c) => {
+  const clerk = c.req.query("clerk") ?? "";
+  const a = clerk ? await calls.audio(c.req.param("id"), (await phoneOf(clerk)) ?? "") : null;
+  return a ? c.body(new Uint8Array(a.data), 200, { "content-type": a.type, "cache-control": "private, no-store" }) : c.json({}, 404);
+});
 
 // The website's browser voice session ended (web/app/talk.tsx): kept only for a WhatsApp number given in it.
 app.post("/voice/web", async (c) => {

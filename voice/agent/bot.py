@@ -10,6 +10,7 @@ import asyncio
 import os
 import re
 import time
+import uuid
 import wave
 
 import aiohttp
@@ -22,6 +23,7 @@ from loguru import logger
 from pipecat.adapters.schemas.function_schema import FunctionSchema
 from pipecat.adapters.schemas.tools_schema import ToolsSchema
 from pipecat.frames.frames import InputAudioRawFrame, LLMRunFrame
+from pipecat.processors.audio.audio_buffer_processor import AudioBufferProcessor
 from pipecat.processors.frame_processor import FrameProcessor
 from pipecat.pipeline.pipeline import Pipeline
 from pipecat.pipeline.runner import PipelineRunner
@@ -41,6 +43,7 @@ from pipecat.transports.whatsapp.client import WhatsAppClient
 from pipecat.transports.daily.transport import DailyParams, DailyTransport
 from pipecat.transports.daily.utils import DailyRESTHelper, DailyRoomParams, DailyRoomProperties, DailyRoomSipParams
 
+from recording import OggRecording
 from phone import dialin_call, dialout_failure, gemini_schema, phone_line
 
 SERVER = os.environ.get("SERVER_URL", "http://127.0.0.1:8787")
@@ -103,14 +106,26 @@ def gemini_for(brief: dict) -> "Gemini":
 
 
 async def converse(transport, caller: str, brief: dict, http: aiohttp.ClientSession, hang_up, started=None,
-                   greet_on="on_client_connected", stop: asyncio.Event | None = None, log_transcript=False):
+                   greet_on="on_client_connected", stop: asyncio.Event | None = None, log_transcript=False, kind="phone"):
     """Run one conversation on any transport: the call's audio <-> Gemini Live, tools via the server.
-    The agent starts speaking on `greet_on`; setting `stop` ends the call."""
+    The agent starts speaking on `greet_on`; setting `stop` ends the call. Every call is recorded (both sides, mono)
+    and kept with its transcript by the server; `kind` is the line it came in on: whatsapp, phone or daily."""
     ref = brief.get("ref")
+    call_id, begun = str(uuid.uuid4()), time.time()
+    rec = OggRecording()
+    audio = AudioBufferProcessor(sample_rate=16000, num_channels=1, buffer_size=16000 * 2 * 30, auto_start_recording=True)
+
+    @audio.event_handler("on_audio_data")
+    async def on_audio(_p, pcm, rate, _channels):
+        try:
+            rec.write(pcm, rate)
+        except Exception as e:
+            logger.error(f"recording: {e}")
+
     llm = gemini_for(brief)
     context = LLMContext([{"role": "user", "content": "The call has just been answered. Start speaking now."}])
     pair = LLMContextAggregatorPair(context)
-    task = PipelineTask(Pipeline([transport.input(), pair.user(), llm, transport.output(), pair.assistant()]))
+    task = PipelineTask(Pipeline([transport.input(), pair.user(), llm, transport.output(), audio, pair.assistant()]))
 
     async def tool(p: FunctionCallParams):
         body = {"from": caller, "name": p.function_name, "args": dict(p.arguments or {}), "ref": ref}
@@ -152,12 +167,23 @@ async def converse(transport, caller: str, brief: dict, http: aiohttp.ClientSess
         text = transcript(context)
         if log_transcript:
             logger.info("daily call transcript: " + (text.replace("\n", " | ") or "(nothing said)"))
-        body = {"from": caller, "name": "call_ended", "args": {"transcript": text}, "ref": ref}
+        call = {"id": call_id, "counterpart": caller, "direction": "out" if ref else "in", "kind": kind,
+                "started_at": int(begun * 1000), "duration_s": round(time.time() - begun)}
+        body = {"from": caller, "name": "call_ended", "args": {"transcript": text, "call": call}, "ref": ref}
         try:
             async with http.post(f"{SERVER}/voice/tool", json=body, headers=SECRET):
                 pass
         except Exception as e:
             logger.error(f"call_ended: {e}")
+        await asyncio.sleep(0.3)  # the last chunk of audio is handed over when the pipeline closes
+        try:
+            data = await asyncio.to_thread(rec.close)
+            if data:
+                async with http.post(f"{SERVER}/voice/recording", params={"id": call_id, "ext": "ogg"}, data=data, headers=SECRET) as r:
+                    if r.status != 200:
+                        logger.error(f"recording upload: {r.status}")
+        except Exception as e:
+            logger.error(f"recording: {e}")
 
 
 def transcript(context: LLMContext) -> str:
@@ -180,7 +206,7 @@ async def talk(connection, caller: str, http: aiohttp.ClientSession, brief: dict
         webrtc_connection=connection,
         params=TransportParams(audio_in_enabled=True, audio_out_enabled=True),
     )
-    await converse(transport, caller, brief, http, connection.disconnect)
+    await converse(transport, caller, brief, http, connection.disconnect, kind="whatsapp")
 
 
 # ---- Ordinary phone calls through a SIP provider (Zadarma): one SIP connection per call.
@@ -229,7 +255,7 @@ async def sip_listen(http: aiohttp.ClientSession, calls: set):
             try:
                 brief = await fetch_brief(http, caller)
                 transport = SIPTransport(connection, SIPParams(audio_in_enabled=True, audio_out_enabled=True, auto_answer=False))
-                await converse(transport, caller, brief, http, connection.hangup, started=connection.answer)
+                await converse(transport, caller, brief, http, connection.hangup, started=connection.answer, kind="phone")
             except Exception as e:
                 logger.error(f"SIP call: {e}")
                 await connection.disconnect()
@@ -275,7 +301,7 @@ async def sip_dial(brief: dict, http: aiohttp.ClientSession, failed):
         await failed(brief, data.get("message") or "the call failed")
 
     connection.add_event_handler("call_failed", call_failed)
-    await converse(transport, brief["to"], brief, http, connection.hangup, started=place)
+    await converse(transport, brief["to"], brief, http, connection.hangup, started=place, kind="phone")
 
 
 # ---- Ordinary phone calls through our Daily (daily.co) number: one Daily room per call, the phone joins it.
@@ -432,7 +458,7 @@ async def daily_call(http, url: str, token: str, caller: str, brief: dict, setup
 
     watch = asyncio.create_task(watchdog())
     try:
-        await converse(transport, caller, brief, http, hang_up, stop=stop, **kw)
+        await converse(transport, caller, brief, http, hang_up, stop=stop, kind="daily", **kw)
     finally:
         watch.cancel()
         try:

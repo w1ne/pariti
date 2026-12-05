@@ -4,5 +4,5 @@ RUN echo 'precedence ::ffff:0:0/96  100' >> /etc/gai.conf
 WORKDIR /app
 COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-dev
-COPY bot.py phone.py ./
+COPY bot.py phone.py recording.py ./
 CMD ["uv", "run", "--no-sync", "bot.py"]

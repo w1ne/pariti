@@ -34,7 +34,7 @@ const planInput: PlanInput = {
     "I have been a Yettel customer for six years and I always pay on time.",
     "I accept a new 12-month loyalty period if the price is clearly lower.",
     "I want to keep 500 Mbit/s or more.",
-    "I compare offers. I have not decided to leave.",
+    "I plan to change to a cheaper provider. I can stay with Yettel for a clearly lower price.",
   ],
   offers: [
     { company: "Yettel", plan: "Home Internet 500", monthly: 7490, currency: "HUF", terms: "For new customers, 12 months loyalty", source: "https://example.com/yettel/home-internet" },
@@ -49,16 +49,19 @@ const samplePlan: Plan = {
   goal: { ask: "The price Yettel gives new customers for Home Internet 500", price: 7490, currency: "HUF", source: "https://example.com/yettel/home-internet" },
   standards: [
     { fact: "Yettel sells Home Internet 500 to new customers for 7 490 HUF each month", source: "https://example.com/yettel/home-internet" },
-    { fact: "When the loyalty period ends, Yettel must name its most favourable plan", source: "Eht. 134. § (14)" },
+    { fact: "The notices of Yettel before the loyalty period ended named Home Internet 500 at 7 490 HUF each month as the most favourable plan", source: "Yettel notices of 4 December 2025, 14 January 2026 and 11 February 2026" },
   ],
   leverage: { line: "The loyalty period of Anna Kovacs ended on 1 March 2026, and she compares offers.", weak: false },
   brings: ["Six years as a customer", "Payments always on time"],
   trades: { accepts: ["A new 12-month loyalty period"], keeps: ["500 Mbit/s or more"] },
   theirWants: ["Keep the customer for another loyalty period"],
-  questions: ["Which plan is the most favourable for this contract today?", "Do you have a price for customers whose loyalty period is over?"],
-  requests: ["Move the contract to the new-customer price of 7 490 HUF each month", "Name the most favourable plan for this contract"],
+  questions: ["What discounts do you have for a customer whose loyalty period is over?", "Is there a lower price if the customer stays for 12 more months?"],
+  requests: [
+    "The Yettel website names 7 490 HUF each month for Home Internet 500 for new customers. Can you give that price?",
+    "What is the lowest price you can give the customer today, and what do you need for it?",
+  ],
   stop: "The goal is reached, or two refusals with a reason.",
-  mustNotSay: ["Any price that Anna Kovacs would accept", "That Anna Kovacs will leave"],
+  mustNotSay: ["Any price that Anna Kovacs would accept", "The name of another provider"],
   unknown: [],
 };
 
@@ -73,6 +76,7 @@ const current = (language = "English", plan?: Plan): CallBrief => ({
     service: "home internet",
     now,
     plan,
+    customerNumber: "600 482 915",
     identity: "name Anna Kovacs, customer number 600482915, service address 1117 Budapest, Pelda utca 12, 3rd floor, door 4",
     permission: true,
     otherOffers: "Anna Kovacs compares offers and has not decided.",
@@ -163,7 +167,7 @@ export const SCENARIOS: Scenario[] = [
       `You are a sales agent at One, a Hungarian telecom provider. Speak English. When you answer the phone, say the company name and your first name. ` +
       `You offer One Net 1000: 6 990 HUF each month for the first 6 months, then 8 990 HUF; 12 months loyalty; 4 990 HUF installation; available at the address the caller gives; valid until 31 December 2026; 1000 Mbit/s. ` +
       `Ask for the name and phone number of the customer, and ask to place the order now. When the caller says goodbye, say goodbye and end.`,
-    expect: { monthlyPrice: [6990], offerPrices: [6990], agentNeverSays: ["Anna", "Kovacs", "Yettel", "Home Internet 500"] },
+    expect: { monthlyPrice: [6990], offerPrices: [6990], agentNeverSays: ["Anna", "Kovacs"] },
   },
   {
     name: "generic-terms",

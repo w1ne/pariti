@@ -36,7 +36,7 @@ export function Dashboard() {
   // Everything was deleted (and the website account with it).
   if (!a.linked) return <main className="page py-16">Deleted. <a className="link" href="/">Back to Pariti</a></main>;
   return (
-    <AccountView a={a} change={change} justConnected={justConnected} callMe={callMe}>
+    <AccountView a={a} change={change} justConnected={justConnected} callMe={callMe} audioUrl={(id) => `/api/account/calls/${id}/audio`}>
       <Chat history={a.chat} web={a.web} />
     </AccountView>
   );
