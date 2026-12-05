@@ -262,7 +262,7 @@ async def sip_dial(brief: dict, http: aiohttp.ClientSession, failed):
 
     async def place():
         await asyncio.wait_for(ready.wait(), 20)
-        _, err = await transport.start_dialout({"sipUri": f"sip:{brief['to']}@{SIP_DOMAIN}"})
+        _, err = await transport.start_dialout({"sipUri": f"sip:+{brief['to'].lstrip('+')}@{SIP_DOMAIN}"})
         if err:
             raise RuntimeError(err)
 

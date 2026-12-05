@@ -152,7 +152,8 @@ const phone: Phone = {
     const brief: Brief = { to, customer: "", job: "", inbound: true, context: await voiceContext(to), memory: await memoryOf(to), language: await lang(to) };
     const p: Placed = { customer: true, report: (t) => void metaSend(digits(to), `I tried to call you: ${t} Reply *call me* to try again.`) };
     // WhatsApp first: free, works in any country and shows Pariti's own number. The phone line is the fallback.
-    if (env("META_PHONE_ID")) return viaWhatsapp(brief, p);
+    // META_CALLING=0: the WhatsApp number has no calling (Meta refuses it for some numbers), so use the phone line.
+    if (env("META_PHONE_ID") && env("META_CALLING") !== "0") return viaWhatsapp(brief, p);
     await ring(brief, "phone", p);
     return "Their phone is ringing.";
   },
