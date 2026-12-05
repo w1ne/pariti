@@ -8,7 +8,7 @@ import { documentStore, renderPdf, summary } from "../documents.ts";
 
 const store = () => documentStore(mkdtempSync(join(tmpdir(), "pariti-docs-")));
 
-test("a document belongs to its owner; status, send time and draft id are kept", async () => {
+test("a document belongs to its owner; status and send time are kept", async () => {
   const s = store();
   const id = await s.save({ owner: "+36 20 123 4567", deal_id: 2, title: "Written acceptance", kind: "free label", body: "Hello", to: "Yettel" });
   const d = await s.get(id, "36201234567");
@@ -16,10 +16,8 @@ test("a document belongs to its owner; status, send time and draft id are kept",
   assert.equal(d?.sent_at, null);
   assert.equal(d?.to, "Yettel");
   assert.equal(await s.get(id, "36209999999"), null);
-  await s.setDraft(id, "36201234567", "r-123");
   await s.setStatus(id, "36201234567", "sent");
   const after = await s.get(id, "36201234567");
-  assert.equal(after?.gmail_draft_id, "r-123");
   assert.equal(after?.status, "sent");
   assert.ok(after!.sent_at);
   assert.deepEqual(Object.keys(summary(after!)).sort(), ["created_at", "deal_id", "id", "kind", "status", "title"]);

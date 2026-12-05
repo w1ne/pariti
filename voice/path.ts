@@ -1,0 +1,552 @@
+// The path of a price call in the chat: read a contract, find other providers, phone each of them, phone the person's
+// own provider with the best offer, then show every offer side by side. The calls start only after the person's yes:
+// the tap on "Start the calls" for a document they sent, or the yes to a proposal of contracts that Pariti found.
+//
+// While the server's test lock is on, every call rings the person's own phone and the opening hours are not checked
+// (see target). A pure state machine: storage, messages, the website, the phone and the clock come in as Deps (wired in path-run.ts),
+// so tests run it without a server, a model or a phone. The state of each run is small and is stored per person.
+
+import { WORKDAYS, nextOpen, type OpeningHours } from "../web/lib/hours.ts";
+import type { Negotiation } from "../web/lib/negotiator.ts";
+import { num } from "../web/lib/negotiator.ts";
+import { offerLine, offerParts, offerToTake, offersOf, type Offer } from "../web/lib/offer.ts";
+import type { ContractFacts } from "../web/lib/schema.ts";
+import type { Lang } from "./language.ts";
+import { callableNumber, inCallCountry } from "./numbers.ts";
+
+export const MAX_OTHERS = 3; // other providers in one run
+export const MAX_TRIES = 2; // a call that reaches nobody is tried one more time
+export const RETRY_MS = 30 * 60_000;
+export const GAP_MS = 8_000; // between two calls, as the /talk test page waits
+export const STUCK_MS = 45 * 60_000; // a call with no result after this counts as failed
+export const SAFETY_MS = 3 * 60_000; // a wake-up while a run goes on, in case the process restarts between two calls
+export const MARGIN_MS = 15 * 60_000; // a call starts only when the provider stays open this long
+const PROPOSE = 3; // contracts in one proposal
+
+export type CallState = "waiting" | "calling" | "done" | "failed" | "none"; // none: no number that Pariti may call
+export type PathCall = { company: string; own: boolean; phone?: string; hours?: OpeningHours; state: CallState; tries: number; tag?: string; since?: number; at?: number; offers: Offer[] };
+export type Run = {
+  deal: number;
+  facts: ContractFacts;
+  provider: string; // the name as said on a call
+  test: boolean; // the test lock was on: every call rings the phone of the person (see target)
+  stage: "asked" | "running" | "done" | "stopped";
+  calls: PathCall[]; // the other providers first, then the own provider
+  searchFailed: boolean;
+  at: number;
+  told: string[]; // waits that the person was told about
+  offered?: boolean; // the offers message was sent
+  answered?: boolean; // the person picked an offer or declined
+};
+export type Found = { deal: number; facts: ContractFacts; state: "new" | "proposed" | "approved" | "started" | "declined"; at: number };
+export type PathState = { runs: Record<string, Run>; found: Found[]; proposal?: { deals: number[]; at: number }; queue: number[]; paused?: boolean };
+export type Contact = { phone?: string; hours?: OpeningHours };
+export type Search = { rivals: (Contact & { company: string })[]; own: Contact; searchFailed: boolean };
+export type Dial = { to: string; customer: string; negotiation: Negotiation; tag: string; deal: number; anyNumber: boolean };
+
+export type Deps = {
+  now(): number;
+  tz: string;
+  progress: boolean; // one line in the chat for each call; false: only the offers at the end
+  load(owner: string): Promise<PathState>;
+  save(owner: string, s: PathState): Promise<void>;
+  lang(owner: string): Promise<Lang>;
+  testLock(): boolean; // the server's test lock is on (NEGOTIATION_TEST_NUMBERS is not "off")
+  send(owner: string, text: string): Promise<unknown>;
+  propose(owner: string, text: string, deals: number[], buttons: { choice: string; title: string }[]): Promise<unknown>;
+  showOffers(owner: string, run: Run, question: string, offers: Offer[]): Promise<unknown>;
+  search(facts: ContractFacts): Promise<Search>;
+  plan(run: Run, called: Offer[] | undefined): Promise<Negotiation>;
+  dial(owner: string, d: Dial): Promise<string>;
+  schedule(owner: string, deal: number, at: number): Promise<unknown>;
+  pause(ms: number): Promise<void>;
+  setDeal(owner: string, deal: number, status: "negotiating"): Promise<unknown>;
+};
+
+export const emptyState = (): PathState => ({ runs: {}, found: [], queue: [] });
+
+// --- Texts. English and Hungarian, as the templates of rich.ts.
+const T = {
+  English: {
+    each: "each month",
+    loyalty: (l: string) => `Loyalty period: ${l}`,
+    test: "Test run: every call rings your own phone. You play each provider.",
+    found: (n: number, names: string) => `I found ${n === 1 ? "1 other provider" : `${n} other providers`}: ${names}.`,
+    foundNone: "I found no other provider.",
+    searchFailed: "The web search for other providers failed this time.",
+    noPhone: (names: string) => `I found no phone number for ${names}, so I cannot call ${names.includes(",") ? "them" : "it"}.`,
+    plan: (p: string) => `I will call them for their prices, then call ${p} with the best offer. Nothing is accepted for you: you choose at the end.`,
+    planOwn: (p: string) => `I will call ${p} and ask for a lower price. Nothing is accepted for you: you choose at the end.`,
+    planOthers: "I will call the others for their prices. Nothing is accepted for you: you choose at the end.",
+    nothing: "So I have no number to call for this contract.",
+    start: "Start the calls",
+    notNow: "Not now",
+    starting: "Starting the calls now, one at a time. Nothing is accepted for you.",
+    busy: (p: string) => `The calls for ${p} are still in progress. I start nothing new until they end.`,
+    expired: "That button has expired or was already used.",
+    runLine: (p: string, names: string) => `${p}: I found ${names}. I will call them, then ${p}.`,
+    runOwn: (p: string) => `${p}: I found no other provider to call. I will call ${p}.`,
+    runOthers: (p: string, names: string) => `${p}: I found ${names}. I will call them. I found no phone number for ${p}.`,
+    runNothing: (p: string) => `${p}: I found no phone number to call, so I skip it.`,
+    closed: (names: string, when: string) => `Closed now: ${names}. I will call on ${when}.`,
+    allClosed: (when: string) => `All providers are closed now. I will make the calls on ${when}.`,
+    noOffer: (c: string) => `${c}: no offer.`,
+    nobody: (c: string) => `${c}: nobody could be reached.`,
+    retry: (c: string, when: string) => `${c}: nobody could be reached. I will try again on ${when}.`,
+    question: (p: string, now: string) => `Every offer, side by side. You pay ${now} with ${p} now. Nothing is agreed. You decide.`,
+    noOffers: (p: string, now: string) => `The calls are done. No provider made an offer, so you keep what you have: ${p}, ${now}.`,
+    keep: "Keep what you have",
+    proposal: (n: number, k: number) => (n === 1 ? "I found a contract that you pay each month:" : n <= k ? `I found ${n} contracts that you pay each month:` : `I found ${n} contracts that you pay each month. These ${k} cost the most:`),
+    shall: "Shall I call around for better prices? Nothing is accepted for you: you choose at the end.",
+    yes: (k: number) => (k === 1 ? "Yes" : k === 2 ? "Yes, both" : `Yes, all ${k}`),
+    choose: "Choose",
+    which: "Which one shall I start with?",
+    and: "and",
+  },
+  Hungarian: {
+    each: "havonta",
+    loyalty: (l: string) => `Hűségidő: ${l}`,
+    test: "Teszthívás: minden hívás a te telefonodat csörgeti. Te játszod a szolgáltatókat.",
+    found: (n: number, names: string) => `${n} másik szolgáltatót találtam: ${names}.`,
+    foundNone: "Nem találtam másik szolgáltatót.",
+    searchFailed: "A másik szolgáltatók keresése most nem sikerült.",
+    noPhone: (names: string) => `Nem találtam telefonszámot ehhez: ${names}, ezért nem tudom felhívni.`,
+    plan: (p: string) => `Felhívom őket az áraikért, aztán felhívom ezt: ${p}, a legjobb ajánlattal. Semmit nem fogadok el helyetted: a végén te választasz.`,
+    planOwn: (p: string) => `Felhívom ezt: ${p}, és alacsonyabb árat kérek. Semmit nem fogadok el helyetted: a végén te választasz.`,
+    planOthers: "Felhívom a többieket az áraikért. Semmit nem fogadok el helyetted: a végén te választasz.",
+    nothing: "Így ehhez a szerződéshez nincs hívható számom.",
+    start: "Indítsd a hívásokat",
+    notNow: "Most nem",
+    starting: "Most indítom a hívásokat, egyenként. Semmit nem fogadok el helyetted.",
+    busy: (p: string) => `A hívások még tartanak ehhez: ${p}. Amíg véget nem érnek, újat nem indítok.`,
+    expired: "Ez a gomb lejárt vagy már használtad.",
+    runLine: (p: string, names: string) => `${p}: ezeket találtam: ${names}. Felhívom őket, aztán ezt: ${p}.`,
+    runOwn: (p: string) => `${p}: nem találtam más hívható szolgáltatót. Felhívom ezt: ${p}.`,
+    runOthers: (p: string, names: string) => `${p}: ezeket találtam: ${names}. Felhívom őket. Ehhez nem találtam telefonszámot: ${p}.`,
+    runNothing: (p: string) => `${p}: nem találtam hívható számot, ezért kihagyom.`,
+    closed: (names: string, when: string) => `Most zárva: ${names}. Ekkor hívom: ${when}.`,
+    allClosed: (when: string) => `Most minden szolgáltató zárva van. Ekkor hívom őket: ${when}.`,
+    noOffer: (c: string) => `${c}: nem adott ajánlatot.`,
+    nobody: (c: string) => `${c}: senkit nem értem el.`,
+    retry: (c: string, when: string) => `${c}: senkit nem értem el. Újra próbálom: ${when}.`,
+    question: (p: string, now: string) => `Minden ajánlat egymás mellett. Most ${now} fizetsz itt: ${p}. Még semmi nincs elfogadva. Te döntesz.`,
+    noOffers: (p: string, now: string) => `A hívások véget értek. Egyik szolgáltató sem adott ajánlatot, így marad a mostani: ${p}, ${now}.`,
+    keep: "Maradok a mostaninál",
+    proposal: (n: number, k: number) => (n === 1 ? "Találtam egy havi díjas szerződést:" : n <= k ? `${n} havi díjas szerződést találtam:` : `${n} havi díjas szerződést találtam. Ez a ${k} kerül a legtöbbe:`),
+    shall: "Körbetelefonáljak jobb árakért? Semmit nem fogadok el helyetted: a végén te választasz.",
+    yes: (k: number) => (k === 1 ? "Igen" : k === 2 ? "Igen, mindkettő" : `Igen, mind a ${k}`),
+    choose: "Választok",
+    which: "Melyikkel kezdjem?",
+    and: "és",
+  },
+};
+export const pathText = (l: Lang) => T[l];
+
+const names = (xs: string[], l: Lang) => (xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} ${T[l].and} ${xs.at(-1)}`);
+const nowText = (f: ContractFacts, l: Lang) => `${num(f.monthly)} ${f.currency} ${T[l].each}`;
+const iso = (c: string) => (/^(ft|huf|forints?)$/i.test(c.trim()) ? "HUF" : c.trim().toUpperCase());
+
+// "Monday 30 March, 09:00" in the time zone of the person.
+export function when(at: number, tz: string, l: Lang) {
+  const parts = new Intl.DateTimeFormat(l === "Hungarian" ? "hu-HU" : "en-GB", { timeZone: tz, weekday: "long", day: "numeric", month: "long", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(at);
+  const get = (t: string) => parts.find((p) => p.type === t)?.value ?? "";
+  const time = `${get("hour")}:${get("minute")}`;
+  return l === "Hungarian" ? `${get("month")} ${get("day")}. (${get("weekday")}) ${time}` : `${get("weekday")} ${get("day")} ${get("month")}, ${time}`;
+}
+
+// Where a call of a run rings: the one place that decides it. While the server's test lock is on (dev and prod today),
+// every call of a run rings the phone of the person who started it, whether or not the search found a number for the
+// provider, and they play each provider. With the lock off, the provider's own number; no number found: no call.
+// undefined: no number that Pariti may call (a website account has no phone).
+export function target(test: boolean, owner: string, providerPhone: string | undefined) {
+  if (!test && !providerPhone) return undefined;
+  const n = callableNumber(test ? `+${owner.replace(/\D/g, "")}` : (providerPhone ?? ""));
+  return n && inCallCountry(n) ? n : undefined;
+}
+
+// A new run from the facts and the search. The other providers first (at most three), the own provider last.
+export function prepare(owner: string, deal: number, facts: ContractFacts, found: Search, test: boolean, now: number, provider: string): Run {
+  const call = (company: string, c: Contact, own: boolean): PathCall => {
+    const phone = target(test, owner, c.phone);
+    return { company, own, ...(phone ? { phone } : {}), ...(c.hours?.length ? { hours: c.hours } : {}), state: phone ? "waiting" : "none", tries: 0, offers: [] };
+  };
+  const others = found.rivals.filter((r) => r.company.trim().toLowerCase() !== provider.toLowerCase()).slice(0, MAX_OTHERS);
+  return {
+    deal,
+    facts,
+    provider,
+    test,
+    stage: "asked",
+    calls: [...others.map((r) => call(r.company, r, false)), call(provider, found.own, true)],
+    searchFailed: found.searchFailed,
+    at: now,
+    told: [],
+  };
+}
+
+const callable = (r: Run) => r.calls.filter((c) => c.state !== "none");
+const othersOf = (r: Run) => r.calls.filter((c) => !c.own);
+const ownOf = (r: Run) => r.calls.find((c) => c.own);
+
+// The first message about a document the person sent: what Pariti read, whom it found, and what it will do.
+export function introText(r: Run, l: Lang): { text: string; canStart: boolean } {
+  const t = T[l];
+  const f = r.facts;
+  const others = othersOf(r);
+  const reach = others.filter((c) => c.state !== "none").map((c) => c.company);
+  const unreachable = r.calls.filter((c) => c.state === "none").map((c) => c.company);
+  const own = ownOf(r);
+  const head = [`*${r.provider}*`, f.plan, nowText(f, l)].filter(Boolean).join(" · ");
+  const lines = [head, f.loyalty ? t.loyalty(f.loyalty) : "", r.test ? t.test : ""];
+  if (r.searchFailed) lines.push(t.searchFailed);
+  else lines.push(others.length ? t.found(others.length, others.map((c) => c.company).join(", ")) : t.foundNone);
+  if (unreachable.length) lines.push(t.noPhone(names(unreachable, l)));
+  const canStart = callable(r).length > 0;
+  if (!canStart) lines.push(t.nothing);
+  else if (reach.length && own?.state !== "none") lines.push(t.plan(r.provider));
+  else if (reach.length) lines.push(t.planOthers);
+  else lines.push(t.planOwn(r.provider));
+  return { text: lines.filter(Boolean).join("\n"), canStart };
+}
+
+// The line for a run that the person approved through a proposal: it starts with no second question.
+function runLine(r: Run, l: Lang) {
+  const t = T[l];
+  const reach = othersOf(r).filter((c) => c.state !== "none").map((c) => c.company);
+  const own = ownOf(r)?.state !== "none";
+  if (!reach.length && !own) return t.runNothing(r.provider);
+  if (!reach.length) return t.runOwn(r.provider);
+  return own ? t.runLine(r.provider, names(reach, l)) : t.runOthers(r.provider, names(reach, l));
+}
+
+// The offers of a run for the offers message: in the currency of the contract, at most 9 (the cheapest), in the order of the calls.
+export function finalOffers(r: Run): Offer[] {
+  const all = r.calls.flatMap((c) => c.offers).filter((o) => iso(o.currency) === iso(r.facts.currency));
+  const keep = new Set([...all].sort((a, b) => a.monthly - b.monthly).slice(0, 9));
+  return all.filter((o) => keep.has(o));
+}
+
+// The offer as the offers card of rich.ts shows it and Deal.offers keeps it. The one edge where the shape changes:
+// company, phone and the words for the call back go with it, so a pick calls the provider that made the offer.
+export function cardOffer(o: Offer, l: Lang) {
+  const p = offerParts(o, l);
+  const temporary = !!o.discountMonths && o.afterDiscount !== undefined && o.afterDiscount !== o.monthly;
+  return {
+    label: o.plan ? `${o.company}: ${o.plan}` : o.company,
+    amount: o.monthly,
+    lockInMonths: o.loyaltyMonths ? o.loyaltyMonths : null,
+    permanent: !temporary,
+    detail: [p.then, p.once].filter(Boolean).join(" · ") || undefined,
+    company: o.company,
+    ...(o.phone ? { phone: o.phone } : {}),
+    say: offerToTake(o),
+  };
+}
+
+// A document that Pariti found itself (Drive, Gmail, the bills address) never starts a search or a run.
+// find_better_price runs only for a document the person sent in this chat, in a turn of trust "user" (agent.ts Trust).
+export const mayFindPrice = (userTurn: boolean, foundByPariti: boolean) => userTurn && !foundByPariti;
+
+// The contracts of the next proposal: at most three new ones, the most expensive each month first. null: no proposal now.
+// One open question at a time: no proposal while one is open, while a run waits for its tap or goes on, while approved
+// contracts wait, or while the person has not picked or declined the offers of a run before. "Not now" pauses
+// proposals until Pariti finds a new contract.
+export function nextProposal(s: PathState, now: number): Found[] | null {
+  if (s.proposal || s.paused || s.queue.length) return null;
+  const runs = Object.values(s.runs);
+  if (runs.some((r) => r.stage === "running" || (r.stage === "asked" && now - r.at < 24 * 3600_000))) return null;
+  if (runs.some((r) => r.offered && !r.answered)) return null;
+  const fresh = s.found.filter((f) => f.state === "new");
+  if (!fresh.length) return null;
+  return [...fresh].sort((a, b) => b.facts.monthly - a.facts.monthly).slice(0, PROPOSE);
+}
+
+export function proposalText(picked: Found[], total: number, l: Lang) {
+  const t = T[l];
+  const rows = picked.map((f, i) => `${i + 1}. ${f.facts.provider}, ${f.facts.service}: ${num(f.facts.monthly)} ${f.facts.currency}`);
+  return [t.proposal(total, picked.length), ...rows, t.shall].join("\n");
+}
+
+// --- The engine. Every entry point runs one at a time for a person.
+export function engine(deps: Deps) {
+  const queue = new Map<string, Promise<unknown>>();
+  function serial<T>(owner: string, f: () => Promise<T>): Promise<T> {
+    const run = (queue.get(owner) ?? Promise.resolve()).catch(() => {}).then(f);
+    queue.set(owner, run);
+    return run.finally(() => queue.get(owner) === run && queue.delete(owner));
+  }
+  const running = (s: PathState) => Object.values(s.runs).find((r) => r.stage === "running");
+
+  // The time from which a call may start: its retry time, and in a real run the next opening time. null: never.
+  function from(r: Run, c: PathCall, now: number) {
+    const t = Math.max(now, c.at ?? 0);
+    return r.test ? t : nextOpen(c.hours ?? WORKDAYS, t, deps.tz, MARGIN_MS);
+  }
+
+  async function tell(owner: string, r: Run, key: string, text: string) {
+    if (r.told.includes(key)) return;
+    r.told = [...r.told, key].slice(-20);
+    await deps.send(owner, text);
+  }
+
+  // A failed try: once more after 30 minutes, then given up.
+  async function failed(owner: string, r: Run, c: PathCall, now: number, l: Lang) {
+    c.tag = undefined;
+    if (c.tries < MAX_TRIES) {
+      c.state = "waiting";
+      c.at = now + RETRY_MS;
+      const t = from(r, c, now);
+      if (deps.progress) await deps.send(owner, T[l].retry(c.company, when(t ?? c.at, deps.tz, l)));
+    } else {
+      c.state = "failed";
+      if (deps.progress) await deps.send(owner, T[l].nobody(c.company));
+    }
+  }
+
+  async function dial(owner: string, s: PathState, r: Run, c: PathCall, now: number, l: Lang) {
+    c.state = "calling";
+    c.tries++;
+    c.since = now;
+    c.tag = `${r.deal}.${r.calls.indexOf(c)}.${c.tries}`;
+    await deps.save(owner, s);
+    await deps.schedule(owner, r.deal, now + STUCK_MS);
+    try {
+      const negotiation = c.own ? await deps.plan(r, calledOffers(r)) : otherCall(r, c.company);
+      const said = await deps.dial(owner, { to: c.phone!, customer: r.facts.customer, negotiation, tag: c.tag, deal: r.deal, anyNumber: true });
+      if (/^Not called/i.test(said)) throw new Error(said);
+    } catch (e) {
+      console.error(`path call for …${owner.slice(-4)}:`, e instanceof Error ? e.message.slice(0, 200) : e);
+      await failed(owner, r, c, deps.now(), l);
+      await deps.save(owner, s);
+      await deps.schedule(owner, r.deal, deps.now() + SAFETY_MS);
+    }
+  }
+
+  // The offers of the calls to other providers, for the plan of the own call. undefined: no such call ended.
+  const calledOffers = (r: Run) => (othersOf(r).some((c) => c.state === "done") ? othersOf(r).flatMap((c) => c.offers) : undefined);
+
+  // One step: the next call that may start now, a wait until a provider opens, or the offers at the end.
+  async function step(owner: string, deal: number) {
+    const s = await deps.load(owner);
+    const r = s.runs[String(deal)];
+    if (!r || r.stage !== "running") return;
+    const now = deps.now();
+    const l = await deps.lang(owner);
+    for (const c of r.calls) if (c.state === "calling" && now - (c.since ?? 0) > STUCK_MS) await failed(owner, r, c, now, l);
+    const busy = r.calls.find((c) => c.state === "calling");
+    if (busy) {
+      await deps.save(owner, s);
+      return void (await deps.schedule(owner, deal, (busy.since ?? now) + STUCK_MS));
+    }
+    const waiting = othersOf(r).filter((c) => c.state === "waiting");
+    for (const c of waiting) {
+      const t = from(r, c, now);
+      if (t === null) c.state = "failed";
+      else if (t <= now) return dial(owner, s, r, c, now, l);
+    }
+    const later = othersOf(r).filter((c) => c.state === "waiting");
+    const own = ownOf(r);
+    // The own provider waits until every call to another provider that can still happen has ended or was given up.
+    const next = later.length ? later : own?.state === "waiting" ? [own] : [];
+    if (!next.length) return finish(owner, s, r, l);
+    const times = next.map((c) => from(r, c, now));
+    if (!later.length && times[0] !== null && times[0]! <= now) return dial(owner, s, r, own!, now, l);
+    if (times.every((t) => t === null)) {
+      for (const c of next) c.state = "failed";
+      await deps.save(owner, s);
+      return step(owner, deal);
+    }
+    const at = Math.min(...times.filter((t): t is number => t !== null));
+    const shut = next.filter((c, i) => times[i] !== null && times[i]! > now && !(c.at && c.at > now && c.tries > 0));
+    if (shut.length) {
+      // Nothing called yet and every provider closed: one message with the time of the calls.
+      const allShut = r.calls.every((c) => c.tries === 0) && r.calls.filter((c) => c.state === "waiting").every((c) => (from(r, c, now) ?? now) > now);
+      const text = allShut ? T[l].allClosed(when(at, deps.tz, l)) : T[l].closed(names(shut.map((c) => c.company), l), when(at, deps.tz, l));
+      await tell(owner, r, `${shut.map((c) => c.company).join(",")}@${at}`, text);
+    }
+    await deps.save(owner, s);
+    await deps.schedule(owner, deal, at);
+  }
+
+  async function finish(owner: string, s: PathState, r: Run, l: Lang) {
+    r.stage = "done";
+    const offers = finalOffers(r);
+    if (offers.length) r.offered = true;
+    else r.answered = true;
+    await deps.save(owner, s);
+    if (offers.length) await deps.showOffers(owner, r, T[l].question(r.provider, nowText(r.facts, l)), offers);
+    else await deps.send(owner, T[l].noOffers(r.provider, nowText(r.facts, l)));
+    await next(owner, s);
+  }
+
+  // The next contract that the person approved: search, then the calls, with no second question.
+  async function next(owner: string, s: PathState) {
+    if (running(s)) return;
+    const deal = s.queue.shift();
+    if (deal === undefined) {
+      await deps.save(owner, s);
+      return propose(owner, s);
+    }
+    const f = s.found.find((x) => x.deal === deal);
+    if (!f) return next(owner, s);
+    f.state = "started";
+    await deps.save(owner, s);
+    const l = await deps.lang(owner);
+    const found = await deps.search(f.facts).catch((): Search => ({ rivals: [], own: {}, searchFailed: true }));
+    const provider = spokenName(f.facts);
+    const r = prepare(owner, deal, f.facts, found, deps.testLock(), deps.now(), provider);
+    s.runs[String(deal)] = r;
+    await deps.send(owner, [r.test ? T[l].test : "", runLine(r, l)].filter(Boolean).join("\n"));
+    if (!callable(r).length) {
+      r.stage = "stopped";
+      return next(owner, s);
+    }
+    r.stage = "running";
+    await deps.save(owner, s);
+    await deps.setDeal(owner, deal, "negotiating");
+    await step(owner, deal);
+  }
+
+  async function propose(owner: string, s: PathState) {
+    const picked = nextProposal(s, deps.now());
+    if (!picked) return;
+    const l = await deps.lang(owner);
+    const t = T[l];
+    const total = s.found.filter((f) => f.state === "new").length;
+    for (const f of picked) f.state = "proposed";
+    const deals = picked.map((f) => f.deal);
+    s.proposal = { deals, at: deps.now() };
+    await deps.save(owner, s);
+    const buttons = [{ choice: "all", title: t.yes(deals.length) }, ...(deals.length > 1 ? [{ choice: "pick", title: t.choose }] : []), { choice: "no", title: t.notNow }];
+    await deps.propose(owner, proposalText(picked, total, l), deals, buttons);
+  }
+
+  return {
+    // A document the person sent: a run that waits for the tap on "Start the calls".
+    offer: (owner: string, run: Run) =>
+      serial(owner, async () => {
+        const s = await deps.load(owner);
+        const old = s.runs[String(run.deal)];
+        if (old?.stage === "running") return false;
+        s.runs[String(run.deal)] = run;
+        await deps.save(owner, s);
+        return true;
+      }),
+    // The tap on "Start the calls". allowed: the limit of calls, checked last, so a refused start uses up nothing.
+    start: (owner: string, deal: number, allowed: () => boolean) =>
+      serial(owner, async (): Promise<"started" | "busy" | "expired" | "limit" | "nothing"> => {
+        const s = await deps.load(owner);
+        const r = s.runs[String(deal)];
+        const t = T[await deps.lang(owner)];
+        if (!r || r.stage !== "asked") return void (await deps.send(owner, t.expired)), "expired";
+        const other = running(s);
+        if (other) return void (await deps.send(owner, t.busy(other.provider))), "busy";
+        for (const c of r.calls) if (c.state === "waiting" && !(c.phone && callableNumber(c.phone) && inCallCountry(c.phone))) c.state = "none";
+        if (!callable(r).length) return void (await deps.send(owner, t.nothing)), "nothing";
+        if (!allowed()) return "limit";
+        r.stage = "running";
+        await deps.save(owner, s);
+        await deps.setDeal(owner, deal, "negotiating");
+        await deps.send(owner, t.starting);
+        await step(owner, deal);
+        return "started";
+      }),
+    stop: (owner: string, deal: number) =>
+      serial(owner, async () => {
+        const s = await deps.load(owner);
+        const r = s.runs[String(deal)];
+        if (r?.stage === "asked") r.stage = "stopped";
+        await deps.save(owner, s);
+      }),
+    step: (owner: string, deal: number) => serial(owner, () => step(owner, deal)),
+    // A deferred job is due: go on with the run, or with the next approved contract.
+    wake: (owner: string, deal: number) =>
+      serial(owner, async () => {
+        await step(owner, deal);
+        const s = await deps.load(owner);
+        if (!running(s) && s.queue.length) await next(owner, s);
+      }),
+    // The result of a call, by its tag. false: no call of a run waits for it.
+    ended: async (owner: string, tag: string, outcome: unknown) => {
+      const deal = await serial(owner, async () => {
+        const s = await deps.load(owner);
+        const r = Object.values(s.runs).find((x) => x.stage === "running" && x.calls.some((c) => c.tag === tag && c.state === "calling"));
+        const c = r?.calls.find((x) => x.tag === tag);
+        if (!r || !c) return null;
+        const now = deps.now();
+        const l = await deps.lang(owner);
+        const reached = !!outcome && typeof outcome === "object" && (outcome as { reached_person?: unknown }).reached_person === true;
+        if (!reached) await failed(owner, r, c, now, l);
+        else {
+          c.state = "done";
+          c.tag = undefined;
+          c.offers = offersOf(outcome, c.company, c.phone, c.own);
+          if (deps.progress) await deps.send(owner, c.offers.length ? c.offers.map((o) => offerLine(o, l)).join("\n") : T[l].noOffer(c.company));
+        }
+        await deps.save(owner, s);
+        await deps.schedule(owner, r.deal, now + SAFETY_MS);
+        return r.deal;
+      });
+      if (deal === null) return false;
+      await deps.pause(GAP_MS);
+      await serial(owner, () => step(owner, deal));
+      return true;
+    },
+    // A contract that Pariti found itself: on the list for the next proposal, never called without a yes.
+    addFound: (owner: string, deal: number, facts: ContractFacts) =>
+      serial(owner, async () => {
+        const s = await deps.load(owner);
+        const f = s.found.find((x) => x.deal === deal);
+        if (!f) {
+          s.found.push({ deal, facts, state: "new", at: deps.now() });
+          s.paused = false;
+        } else if (f.state === "new" || f.state === "proposed") f.facts = facts;
+        s.found = s.found.slice(-50);
+        await deps.save(owner, s);
+      }),
+    propose: (owner: string) => serial(owner, async () => propose(owner, await deps.load(owner))),
+    // The yes to a proposal: the contracts it named (or the one picked from its list), one run after another.
+    approve: (owner: string, deals: number[], allowed: () => boolean) =>
+      serial(owner, async (): Promise<"started" | "expired" | "limit"> => {
+        const s = await deps.load(owner);
+        const named = s.proposal?.deals ?? [];
+        const ok = deals.filter((d) => named.includes(d));
+        if (!ok.length) return void (await deps.send(owner, T[await deps.lang(owner)].expired)), "expired";
+        if (!allowed()) return "limit";
+        for (const f of s.found) if (named.includes(f.deal)) f.state = ok.includes(f.deal) ? "approved" : "new";
+        s.proposal = undefined;
+        s.queue = [...s.queue, ...ok.filter((d) => !s.queue.includes(d))];
+        await deps.save(owner, s);
+        await next(owner, s);
+        return "started";
+      }),
+    // "Not now" on a proposal: nothing starts, and no proposal comes by itself until Pariti finds a new contract.
+    decline: (owner: string) =>
+      serial(owner, async () => {
+        const s = await deps.load(owner);
+        for (const f of s.found) if (s.proposal?.deals.includes(f.deal)) f.state = "declined";
+        s.proposal = undefined;
+        s.paused = true;
+        await deps.save(owner, s);
+      }),
+    // The person picked an offer of a run or declined them: the next proposal may come.
+    answered: (owner: string, deal: number) =>
+      serial(owner, async () => {
+        const s = await deps.load(owner);
+        const r = s.runs[String(deal)];
+        if (!r) return;
+        r.answered = true;
+        await deps.save(owner, s);
+        await propose(owner, s);
+      }),
+  };
+}
+
+// The name as said on a call: "Yettel (sample)" -> "Yettel". The same rule as spokenName in web/lib/path.ts.
+export const spokenName = (f: ContractFacts) => f.provider.replace(/\([^)]*\)/g, "").replace(/\s+/g, " ").trim() || f.provider;
+
+// A call to another provider, exactly as the /talk test page route builds it (otherNegotiation in web/lib/path.ts).
+export function otherCall(r: Run, company: string): Negotiation {
+  const f = r.facts;
+  return { kind: "other", company, service: f.service, now: { company: r.provider, plan: f.plan, monthly: f.monthly, currency: f.currency, detail: f.detail, loyalty: f.loyalty }, address: f.address, need: f.service };
+}

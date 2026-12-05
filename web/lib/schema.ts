@@ -11,7 +11,6 @@ export const Extraction = z.object({
   vendor: z.object({
     name: z.string().describe("The other party: seller, landlord, employer, provider"),
     email: z.string().nullable(),
-    phone: z.string().nullable(),
     location: z.string().nullable().describe("City or address if stated"),
   }),
   lines: z.array(
@@ -69,27 +68,11 @@ export const Audit = z.object({
       asked: Cost.nullable().describe("What it would cost if the ask is accepted. Amount 0 if the ask is to remove it. null when 'now' is null."),
     }),
   ),
-  leverage: z.array(z.string()).describe("Facts the customer can use in the negotiation"),
   counterOffer: z.object({
     subject: z.string(),
     body: z.string().describe("Message to the current vendor, in the document's language, from the customer"),
     targetTotal: z.number().nullable(),
   }),
-  rfq: z.object({
-    subject: z.string(),
-    body: z
-      .string()
-      .describe("Request for a written all-in price for the same work, to send to competitors, in the document's language"),
-  }),
-  competitors: z.array(
-    z.object({
-      name: z.string(),
-      url: z.string().nullable(),
-      email: z.string().nullable(),
-      phone: z.string().nullable(),
-      why: z.string().describe("Why this vendor is worth asking"),
-    }),
-  ),
 });
 export type Audit = z.infer<typeof Audit>;
 

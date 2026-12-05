@@ -11,11 +11,11 @@ export function gemini() {
 }
 
 // One answer in the exact shape of `schema`.
-export async function structured<T extends z.ZodType>(ai: GoogleGenAI, schema: T, parts: Part[]): Promise<z.infer<T>> {
+export async function structured<T extends z.ZodType>(ai: GoogleGenAI, schema: T, parts: Part[], timeoutMs?: number): Promise<z.infer<T>> {
   const res = await ai.models.generateContent({
     model: MODEL,
     contents: [{ role: "user", parts }],
-    config: { responseMimeType: "application/json", responseJsonSchema: z.toJSONSchema(schema) },
+    config: { responseMimeType: "application/json", responseJsonSchema: z.toJSONSchema(schema), ...(timeoutMs ? { abortSignal: AbortSignal.timeout(timeoutMs) } : {}) },
   });
   if (!res.text) throw new Error("The model gave no answer for this document.");
   return schema.parse(JSON.parse(res.text));

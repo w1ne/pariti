@@ -6,7 +6,7 @@
 // Locally: node --env-file=.env mock-loop.ts (server on PORT, agent running, DATA_DIR the server's).
 //   node mock-loop.ts [customerDigits] [provider] [what] [cost]   (defaults: 3600000001 Digi "home internet, 1 Gbit/s" "9 990 Ft a month")
 // It gives a fake customer (default 3600000001, so WhatsApp sends just fail) a deal with the provider, starts the call
-// (POST /voice/negotiate, as the chat tool call_other_side does), then waits for: the call record with
+// (POST /voice/negotiate, as the approved call of a deal card does), then waits for: the call record with
 // transcript and audio, and the agent's follow-up turn in the customer's chat (track_deal + a message).
 
 import { existsSync, statSync } from "node:fs";
