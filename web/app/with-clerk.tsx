@@ -7,7 +7,7 @@ import type { ReactNode } from "react";
 import { AccountBar } from "./account-bar";
 import { clerkOn } from "@/lib/clerk";
 
-export function WithClerk({ children }: { children: ReactNode }) {
+export function WithClerk({ children, accountBar = true }: { children: ReactNode; accountBar?: boolean }) {
   if (!clerkOn()) return children;
   return (
     <ClerkProvider
@@ -15,7 +15,7 @@ export function WithClerk({ children }: { children: ReactNode }) {
         variables: { colorPrimary: "#d9663f", colorPrimaryForeground: "#faf5ec", colorForeground: "#1f3d36", colorMutedForeground: "#4f625c", colorBackground: "#fffdf8", colorInput: "#fffdf8", colorBorder: "#e3d8c3", fontFamily: "var(--font-inter), system-ui, sans-serif", borderRadius: "1rem" },
       }}
     >
-      <AccountBar />
+      {accountBar && <AccountBar />}
       {children}
     </ClerkProvider>
   );

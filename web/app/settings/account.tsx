@@ -333,7 +333,7 @@ function DrivePicker() {
   );
 }
 
-export function AccountView({ a, change, justConnected, callMe, audioUrl, docUrl, picker, accountView = false, actionError, children }: { a: Account; picker?: boolean; accountView?: boolean; actionError?: string; change: (body: object) => Promise<unknown>; justConnected: boolean; callMe?: () => Promise<string>; audioUrl?: (id: string) => string; docUrl?: (id: string) => string; children?: ReactNode }) {
+export function AccountView({ a, change, justConnected, callMe, audioUrl, docUrl, picker, accountView = false, actionError, signOut, children }: { a: Account; picker?: boolean; accountView?: boolean; actionError?: string; signOut?: ReactNode; change: (body: object) => Promise<unknown>; justConnected: boolean; callMe?: () => Promise<string>; audioUrl?: (id: string) => string; docUrl?: (id: string) => string; children?: ReactNode }) {
   const [saved, setSaved] = useState(false);
   const [calling, setCalling] = useState("");
 
@@ -355,7 +355,7 @@ export function AccountView({ a, change, justConnected, callMe, audioUrl, docUrl
       <header className="flex items-center justify-between gap-4">
         <Logo logo={header.logo} />
         <div className="flex items-center gap-3">
-          {accountView ? <a href="/app" className={quiet}>Back to deals</a> : <a href="/app?view=account" className={quiet} aria-label="My account"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21v-2a8 8 0 0 1 16 0v2"/></svg><span className="ml-2">Account</span></a>}
+          {accountView ? <a href="/app" className={quiet}>Back to deals</a> : <a href="/app?view=account" className="inline-flex h-11 w-11 items-center justify-center rounded-full border border-(--border) hover:bg-(--accent)" aria-label="My account" title="My account"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21v-2a8 8 0 0 1 16 0v2"/></svg></a>}
         </div>
       </header>
       {justConnected && a.google && <p className="text-sm font-semibold">Google connected as {a.google}.</p>}
@@ -501,6 +501,7 @@ export function AccountView({ a, change, justConnected, callMe, audioUrl, docUrl
           >
             Delete my account
           </button>
+          {signOut && <div>{signOut}</div>}
         </div>
       </section>}
 
