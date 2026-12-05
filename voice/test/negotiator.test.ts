@@ -499,3 +499,37 @@ test("offerNumbers passes on numbers only, never the other side's words", () => 
   assert.equal(text, "1. Offer: 7 490 Ft each month, permanent, 12 months loyalty.\nNothing is agreed. You decide.");
   assert.equal(offerNumbers(undefined), "");
 });
+
+// ---- The call back to accept an offer: the same form as the other calls to a provider.
+const accepting: CallBrief = { customer: "Anna", job: "", language: "English", acceptance: { provider: "Yettel", offer: "7 490 Ft a month, 12-month loyalty." } };
+
+test("the call back to accept an offer has the form of the other calls", () => {
+  const p = callInstructions(accepting);
+  assert.ok(p.startsWith("You are Pariti, an AI assistant on a phone call. You call Yettel for its customer Anna."));
+  for (const s of [
+    'Turn 1. Say only this: "Hello. I am Pariti, an AI assistant. Is this Yettel?" Then stop and wait for the answer. Do not say the name Anna in this turn.',
+    '"I am calling you on behalf of Anna. You made the customer an offer on an earlier call. The customer wants to take it. Can you help me with that?"',
+    "The offer that Anna picked: 7 490 Ft a month, 12-month loyalty.\n",
+    'Step 1, the offer. When they are ready, say the offer in one short sentence, then ask: "Is this offer still available?" When they name a different price, a different loyalty period or another condition, do not agree to it. Ask one time what changed. It goes into the report.',
+    'Step 2, how to take it. Ask: "What must the customer do to take this offer?" Then ask what they did not say yet. In this turn you may put two short questions: "When does the new price start? Can you send it in writing to the email address on the account?"',
+    'Step 3, the end. Say: "Anna will confirm it with you personally."',
+    "You only say that Anna wants this offer. Never order, sign, pay or confirm a contract: Anna confirms the change personally.\nNever agree to a different price, an extra service, an upgrade or an add-on.\nNever invent an offer, a fact, a deadline or a legal claim.",
+    "In report_outcome put the offer as they confirmed it in offers, and in how_customer_can_do_it what Anna must do to take it.",
+    SPOKEN,
+    "do not sum up the call and do not say the offers back",
+    "Give only the name Anna.",
+  ])
+    assert.ok(p.includes(s), s);
+  for (const s of ["RULES:", "Repeat back", "1–2", "making a phone call on behalf of", "{{", "undefined"]) assert.ok(!p.includes(s), s);
+  assert.ok(!p.includes("—") && !p.includes("–"), "long dash");
+});
+
+test("the call back names the email of the customer", () => {
+  assert.ok(callInstructions({ ...accepting, email: "anna@example.com" }).includes('"When does the new price start? Can you send it in writing to anna@example.com?"'));
+});
+
+test("the call back to accept an offer wins over the other call kinds", () => {
+  const p = callInstructions({ ...accepting, retention: anna, negotiation: current });
+  assert.ok(p.includes("The offer that Anna picked:"));
+  assert.ok(!p.includes("Can you match that price?"));
+});

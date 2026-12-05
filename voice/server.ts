@@ -38,7 +38,7 @@ type Brief = {
   memory?: string; // what we know about this person from earlier chats and calls
   negotiation?: Negotiation; // a call to a telecom provider: see web/lib/negotiator.ts
   retention?: Retention; // numbers from the chat (call_provider): the call runs the prompt of a call to the current provider, see web/lib/negotiator.ts retentionNegotiation
-  acceptance?: Acceptance; // a call back to accept the offer the customer picked: see acceptanceScript
+  acceptance?: Acceptance; // a call back to accept the offer the customer picked: see web/lib/negotiator.ts accept
 };
 
 // A call to the other side opens in the language of the number's country: Hungarian for +36, else English.
