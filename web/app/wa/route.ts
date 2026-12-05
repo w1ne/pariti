@@ -1,5 +1,5 @@
 // "Chat with Pariti on WhatsApp": opens a chat with Pariti's number, with a first message ready to send.
-const NUMBER = process.env.NEXT_PUBLIC_WHATSAPP_NUMBER || "12095932469";
+const NUMBER = process.env.NEXT_PUBLIC_WHATSAPP_NUMBER || "15556530920";
 
 export function GET(req: Request) {
   const text = new URL(req.url).searchParams.get("text") || "Hi Pariti!";
