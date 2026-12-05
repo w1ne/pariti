@@ -11,7 +11,8 @@ import { PLAIN } from "./plain.ts";
 import { dailySigned, dialinSecret } from "./daily.ts";
 import { NEGOTIATION_OUTCOME, callInstructions, type Negotiation } from "../web/lib/negotiator.ts";
 import { ownerOf } from "./calls.ts";
-import { VOICES, calls, otherSideEnded, account, isWeb, keyOf, openWebChat, callEnded, composioEvent, verifyComposio, webCallEnded, changeAccount, digits, disconnectGoogle, googleOn, meta, memoryOf, phoneOf, start, voiceAct, voiceContext, voiceTools, type Phone } from "./agent.ts";
+import { mockPersona, mockTarget } from "./mock.ts";
+import { VOICES, calls, profile, otherSideEnded, account, isWeb, keyOf, openWebChat, callEnded, composioEvent, verifyComposio, webCallEnded, changeAccount, digits, disconnectGoogle, googleOn, meta, memoryOf, phoneOf, start, voiceAct, voiceContext, voiceTools, type Phone } from "./agent.ts";
 import { emailIn, googleConnectUrl, googleFinish, googleStartUrl, graph, linkOwner, metaCallReplies, metaFailures, metaMessages, metaSend, metaSigned, token, whatsapp } from "./whatsapp.ts";
 
 const env = (k: string, d = "") => process.env[k] || d;
@@ -116,7 +117,7 @@ const asked = new Map<string, { brief: Brief; p: Placed }>(); // WhatsApp: their
 const summaries = new Map<string, string>(); // a customer call's report_outcome summary, until the call ends
 const outcomes = new Map<string, any>(); // every call's report_outcome arguments, until the call ends (kept with its record)
 
-async function ring(brief: Brief, via: "phone" | "whatsapp", p: Placed, owner = "") {
+async function ring(brief: Brief, via: "phone" | "whatsapp" | "mock", p: Placed, owner = "", mock?: { provider: string; instructions: string }) {
   // A negotiation call carries its customer in the ref, so its result still reaches them after a restart.
   const ref = owner ? `${randomUUID()}~${digits(owner)}` : randomUUID();
   placed.set(ref, p);
@@ -132,6 +133,7 @@ async function ring(brief: Brief, via: "phone" | "whatsapp", p: Placed, owner = 
       language: language === "Hungarian" ? "hu-HU" : "en-US",
       voice: brief.inbound ? (await meta(brief.to)).settings?.voice || "auto" : "auto",
       tools: [OUTCOME, ...(brief.inbound ? await voiceTools() : [])],
+      mock,
     }),
   }).catch(() => null);
   if (!res?.ok) {
@@ -163,6 +165,15 @@ async function viaWhatsapp(brief: Brief, p: Placed): Promise<string> {
 
 // Our own test phones (the team's), the only numbers a negotiation call may ring for now.
 const TEST_PHONES = env("NEGOTIATION_TEST_NUMBERS", "36202339984,36705916605") === "off" ? [] : env("NEGOTIATION_TEST_NUMBERS", "36202339984,36705916605").split(",").map((n) => digits(n)).filter(Boolean);
+// The business a negotiation call goes to, for the mock provider's persona: the customer's deal with that number,
+// else the open deal whose provider the job names, else their only open deal.
+async function providerOf(b: { to: string; job: string; for?: string; negotiation?: Negotiation }) {
+  if (b.negotiation?.company) return b.negotiation.company;
+  const deals = b.for ? ((await profile(b.for)).deals ?? []).filter((d) => d.other) : [];
+  const job = b.job.toLowerCase();
+  const d = deals.find((x) => x.otherPhone && digits(x.otherPhone) === digits(b.to)) ?? deals.find((x) => job.includes(x.other!.toLowerCase())) ?? (deals.length === 1 ? deals[0] : undefined);
+  return d?.other ?? "the provider";
+}
 // What the chat agent may do on the phone.
 const phone: Phone = {
   async callCustomer(to) {
@@ -175,14 +186,22 @@ const phone: Phone = {
     return "Their phone is ringing.";
   },
   async callOtherSide(b, report) {
+    const asked = b.to; // the number the customer gave, before the test lock below
     // Test lock: until we call real businesses, every negotiation call rings one of our own test phones instead.
     // NEGOTIATION_TEST_NUMBERS=off lifts it.
     if (TEST_PHONES.length && !TEST_PHONES.includes(digits(b.to))) {
       console.log(`negotiation call to …${digits(b.to).slice(-4)} redirected to test phone …${TEST_PHONES[0].slice(-4)}`);
       b = { ...b, to: "+" + TEST_PHONES[0] };
     }
-    // A real phone line rings anyone; WhatsApp only people who agreed to be called.
     const p = { report };
+    // Tests: a pretend provider in a Daily room instead of the phone (mock.ts). Never on unless the env says so.
+    if (mockTarget(b.to)) {
+      const provider = await providerOf({ ...b, to: asked });
+      const language = hungarian(b.to) ? "Hungarian" : "English"; // as ring() picks it
+      await ring(b, "mock", p, b.for, { provider, instructions: mockPersona(provider, language) });
+      return `The call to ${provider} (a mock provider, for testing) is being placed. The customer gets the result when it ends.`;
+    }
+    // A real phone line rings anyone; WhatsApp only people who agreed to be called.
     if (PHONE) {
       await ring(b, "phone", p, b.for);
       return "The call is being placed from our number. The customer gets the result when it ends.";
@@ -410,6 +429,10 @@ async function voiceTool(from: string, name: string, args: any, ref: string): Pr
       await calls
         .save({ id: c.id, owner: customer, counterpart: String(c.counterpart ?? ""), direction: c.direction, kind: ref.includes("~") ? "negotiation" : c.kind, started_at: Number(c.started_at) || undefined, duration_s: Number(c.duration_s) || 0, transcript: String(args.transcript ?? ""), summary: String(outcome?.summary ?? ""), outcome })
         .catch((e) => console.error("call record:", e));
+    // The customer gets the transcript of a call made for them, in their chat; the recording is on the dashboard.
+    const said = String(args.transcript ?? "").trim();
+    if (owner && said)
+      metaSend(owner, `*Transcript of the call* (the recording is on your dashboard, write *dashboard*):\n\n${said.length > 3500 ? "…" + said.slice(-3500) : said}`).catch((e) => console.error("transcript send:", e.message));
     // A negotiation call that ended before report_outcome (they hung up): report it from the transcript.
     if (p && !p.customer && (placed.has(ref) || owner) && !reported.has(ref)) p.report(`No outcome was recorded. Transcript:\n${String(args.transcript ?? "").slice(-8000)}`);
     reported.delete(ref);
@@ -438,6 +461,20 @@ async function voiceTool(from: string, name: string, args: any, ref: string): Pr
 }
 
 // The audio of a call (agent/bot.py sends it after call_ended): the body is the file, ogg or wav.
+// Tests (voice/mock-loop.ts): start a negotiation call for a customer as the chat tool call_other_side does.
+// Only with MOCK_PROVIDERS=1, so it reaches the mock provider and never a phone.
+app.post("/voice/negotiate", async (c) => {
+  if (env("MOCK_PROVIDERS") !== "1") return c.json({ error: "Mock providers are off (MOCK_PROVIDERS=1)." }, 404);
+  const b = await body(c);
+  const owner = digits(String(b.for ?? ""));
+  if (!owner || !b.to) return c.json({ error: "for and to are needed" }, 400);
+  const brief = { to: String(b.to), customer: String(b.customer ?? "the customer"), job: String(b.job ?? ""), asks: Array.isArray(b.asks) ? b.asks.map(String) : [], for: owner };
+  try {
+    return c.json({ result: await phone.callOtherSide(brief, (t, o) => void otherSideEnded(owner, t, o).catch((e) => console.error("call result:", e))) });
+  } catch (e) {
+    return c.json({ error: e instanceof Error ? e.message : String(e) }, 502);
+  }
+});
 app.post("/voice/recording", async (c) => {
   const ok = await calls.attach(c.req.query("id") ?? "", c.req.query("ext") ?? "", Buffer.from(await c.req.arrayBuffer()));
   return ok ? c.json({ ok: true }) : c.json({ error: "No such call." }, 404);

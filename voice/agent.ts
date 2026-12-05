@@ -187,7 +187,7 @@ export async function disconnectGoogle(from: string) {
 // --- Bills in their Gmail and Drive, found without being asked. Composio triggers report new matching emails and
 // files (webhook to /composio); a daily Mastra workflow run looks back over 30 days as a backstop.
 // Each email or file is reviewed once (ids kept in the thread metadata, `seen`).
-const BILLS = "(invoice OR bill OR számla OR díjbekérő OR contract OR szerződés OR renewal OR megújítás OR subscription OR előfizetés)";
+const BILLS = "(invoice OR bill OR számla OR díjbekérő OR contract OR szerződés OR renewal OR megújítás OR subscription OR előfizetés) -from:(github.com OR gitlab.com) -category:(social OR forums OR promotions)";
 const DRIVE_BILLS = ["invoice", "bill", "szamla", "számla", "contract", "szerzodes", "szerződés"].map((w) => `name contains '${w}'`).join(" or ");
 type Found = { key: string; label: string; sender?: string; text?: string; attachment?: Record<string, string>; driveId?: string };
 const g = (from: string, slug: string, args: Record<string, unknown>) =>
@@ -717,6 +717,7 @@ async function think(from: string, text: string, send: Send, phone?: Phone) {
     stopWhen: ({ steps }: { steps: { toolCalls?: { toolName: string }[] }[] }) => !!steps.at(-1)?.toolCalls?.some((t) => R.HANDS_OVER.has(t.toolName)),
     onStepFinish: async (s) => {
       // SKIP: the agent decided there is nothing worth telling them (e.g. a scanned email that is not a bill).
+      if (s.text?.trim() === "SKIP") said = true; // deliberately nothing to tell them (e.g. a scanned email that is not a bill)
       if (s.text?.trim() && s.text.trim() !== "SKIP") {
         said = true;
         await send(from, s.text.trim());
@@ -903,7 +904,7 @@ export async function otherSideEnded(from: string, text: string, outcome?: any) 
   console.log(`negotiation call result for …${digits(from).slice(-4)}`);
   await turn(
     from,
-    `[The phone call you placed to the other side for them has ended. ${text}${outcome ? `\nRecorded outcome: ${JSON.stringify(outcome).slice(0, 4000)}` : ""}]\nUpdate their deal with track_deal (status, and any offer or answer with the other side's words as evidence). Then send them one short message with the result: what the other side said or offered, and the next step you suggest (ask_with_buttons when there is a choice). Plan the next step with follow_up.`,
+    `[The phone call you placed to the other side for them has ended. ${text}${outcome ? `\nRecorded outcome: ${JSON.stringify(outcome).slice(0, 4000)}` : ""}]\nUpdate their deal with track_deal (status, and any offer or answer with the other side's words as evidence). Then send them one short message with the result: what the other side said or offered, and the next step you suggest (ask_with_buttons when there is a choice). Plan the next step with follow_up. The full transcript is sent to them separately and the recording is on their dashboard: do not paste the transcript.`,
   );
 }
 

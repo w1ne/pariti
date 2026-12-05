@@ -526,6 +526,77 @@ async def daily_dial(brief: dict, http: aiohttp.ClientSession, failed):
     await daily_call(http, url, token, brief["to"], brief, setup=setup, greet_on="on_dialout_answered")
 
 
+# ---- A mock provider for tests: no phone. Pariti and a pretend customer-service agent (Gemini Live, its own
+# voice, no tools) talk in one Daily room. Pariti's side is the normal call (recording, transcript, call_ended,
+# report_outcome); the mock side keeps nothing.
+MOCK_VOICE = os.environ.get("MOCK_VOICE", "Charon")
+MOCK_MAX_SECS = float(os.environ.get("MOCK_MAX_SECS", "420"))
+MOCK_PERSONA = (
+    "You work in customer service at {provider}, answering the phone. Speak {language}, short natural phone sentences. "
+    "The caller says they act for a customer. First check that: ask the customer's name and what the call is about. "
+    "Refuse the first request politely (the price is the price). When they push back or mention leaving, offer one concrete "
+    "cheaper plan or a discount with a number, then answer their questions about it. When they are done, say goodbye."
+)
+
+
+async def mock_provider(url: str, token: str, mock: dict, language: str, done: asyncio.Event):
+    """The other side of a mock call: listens first, answers as the provider. Ends when `done` is set or Pariti leaves."""
+    provider = mock.get("provider") or "the provider"
+    transport = DailyTransport(url, token, provider, DailyParams(api_key=os.environ["DAILY_API_KEY"], api_url=DAILY_API,
+                                                                  audio_in_enabled=True, audio_out_enabled=True))
+    llm = Gemini(
+        api_key=os.environ["GEMINI_API_KEY"],
+        system_instruction=mock.get("instructions") or MOCK_PERSONA.format(provider=provider, language=language),
+        settings=GeminiLiveLLMService.Settings(model=os.environ.get("GEMINI_MODEL", "gemini-4-live"), language=language,
+                                               voice=mock.get("voice") or MOCK_VOICE),
+        inference_on_context_initialization=False,  # the caller speaks first
+        http_options=HttpOptions(api_version="v1beta"),
+    )
+    context = LLMContext([{"role": "user", "content": "You just picked up the phone. Wait for the caller to speak, then answer."}])
+    pair = LLMContextAggregatorPair(context)
+    task = PipelineTask(Pipeline([transport.input(), pair.user(), llm, transport.output(), pair.assistant()]), enable_rtvi=False)  # no RTVI chatter to Pariti
+
+    @transport.event_handler("on_client_connected")
+    async def connected(_t, _c):
+        await task.queue_frames([LLMRunFrame()])
+
+    @transport.event_handler("on_client_disconnected")
+    async def gone(_t, _c):
+        done.set()
+
+    runner = asyncio.create_task(PipelineRunner(handle_sigint=False).run(task))
+    try:
+        await asyncio.wait_for(done.wait(), MOCK_MAX_SECS)
+    except TimeoutError:
+        logger.warning("mock provider: call too long, ending it")
+    finally:
+        await task.cancel()
+        await runner
+
+
+async def mock_dial(brief: dict, http: aiohttp.ClientSession):
+    """A negotiation call to a mock provider: one Daily room; Pariti joins, then the mock; the room is deleted after."""
+    url, token = await daily_room(http)
+    mock_token = await daily_rest(http).get_token(url, 3600)
+    done = asyncio.Event()
+    mock: asyncio.Task | None = None
+    logger.info(f"mock call to {brief['mock'].get('provider')}")
+
+    def setup(transport, stop: asyncio.Event):
+        @transport.event_handler("on_joined")
+        async def joined(_t, _data):  # the mock answers once Pariti is in the room, so Pariti sees it join
+            nonlocal mock
+            mock = asyncio.create_task(mock_provider(url, mock_token, brief["mock"], brief.get("language") or "en-US", done))
+            mock.add_done_callback(lambda _m: stop.set())  # the mock gave up (too long, or failed): end the call
+
+    try:
+        await daily_call(http, url, token, brief["to"], brief, setup=setup)  # deletes the room at the end
+    finally:
+        done.set()
+        if mock:
+            await asyncio.gather(mock, return_exceptions=True)
+
+
 async def main():
     http = aiohttp.ClientSession()
     whatsapp = WhatsAppClient(
@@ -570,6 +641,21 @@ async def main():
         if req.headers.get("x-voice-secret") != SECRET["x-voice-secret"]:
             return web.json_response({}, status=401)
         brief = await req.json()
+        if brief.get("via") == "mock":
+            if not os.environ.get("DAILY_API_KEY"):
+                return web.json_response({"error": "Mock calls need DAILY_API_KEY."}, status=503)
+
+            async def run_mock():
+                try:
+                    await mock_dial(brief, http)
+                except Exception as e:
+                    logger.error(f"mock call: {e}")
+                    await failed(brief, f"the mock call failed ({e})")
+
+            t = asyncio.create_task(run_mock())
+            calls.add(t)
+            t.add_done_callback(calls.discard)
+            return web.json_response({"ok": True})
         if brief.get("via") == "phone":
             line = phone_line()
             if not line:
