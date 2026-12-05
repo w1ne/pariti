@@ -236,13 +236,13 @@ async function media(url: string) {
   return Buffer.from(await res.arrayBuffer());
 }
 
-export async function transcribe(audio: Buffer, mimeType: string) {
+export async function transcribe(audio: Buffer, mimeType: string, ask = "Write down exactly what is said in this voice message, in the language spoken. Output only the words.") {
   const ai = new GoogleGenAI({ apiKey: env("GEMINI_API_KEY"), httpOptions: { apiVersion: "v1beta" } });
   const res = await ai.models.generateContent({
     model: env("GEMINI_TEXT_MODEL", "gemini-flash-latest"),
     contents: [
       { inlineData: { data: audio.toString("base64"), mimeType: mimeType.split(";")[0] } },
-      { text: "Write down exactly what is said in this voice message, in the language spoken. Output only the words." },
+      { text: ask },
     ],
   });
   return (res.text ?? "").trim();
