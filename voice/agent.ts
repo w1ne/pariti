@@ -536,6 +536,10 @@ const callOtherSide = createTool({
     if (!d) return "FAILED: no document has been checked yet.";
     if (!phone) return "FAILED: phone calls are not available.";
     const brief = { to: a.phone.replace(/[^\d+]/g, ""), customer: a.customer_name, job: `${d.extraction.title}. ${d.extraction.summary}`, asks: d.audit.termFlags.map((f) => f.ask), for: digits(from) };
+    // The number goes on the deal with this business, so the call shows under the business's name (dashboard, files).
+    const p = await profile(from);
+    const deal = (p.deals ?? []).find((x) => !x.otherPhone && x.other?.toLowerCase() === d.extraction.vendor.name.toLowerCase());
+    if (deal) await saveDeals(from, (p.deals ?? []).map((x) => (x === deal ? { ...x, otherPhone: brief.to } : x)));
     return phone.callOtherSide(brief, (t, o) => void otherSideEnded(from, t, o).catch((e) => console.error("call result:", e)));
   },
 });
@@ -799,11 +803,14 @@ export function turn(from: string, text: string, send = io!.send, phone = io?.ph
 const THINKING = { google: { thinkingConfig: { thinkingLevel: env("GEMINI_THINKING", "low") } } } as any;
 async function think(from: string, text: string, send: Send, phone?: Phone) {
   await thread(from);
+  // Anything sent to them in this turn, by the agent's text or by a tool (buttons, a list, a link), is an answer.
+  let said = false;
+  const mark = <A extends unknown[]>(f?: (...a: A) => Promise<unknown>) => f && ((...a: A) => ((said = true), f(...a)));
+  const say: Send = Object.assign(mark(send)!, { rich: mark(send.rich), card: mark(send.card) });
   const requestContext = new RequestContext();
-  requestContext.set("who", { from, send, phone } satisfies Who);
+  requestContext.set("who", { from, send: say, phone } satisfies Who);
   // A turn that hangs (a model call that never returns) would hold every later message of this person: cap it.
   const limit = AbortSignal.timeout(Number(env("TURN_TIMEOUT_MS", "240000")));
-  let said = false;
   await agent.generate(text, {
     abortSignal: limit,
     providerOptions: THINKING,
@@ -818,12 +825,7 @@ async function think(from: string, text: string, send: Send, phone?: Phone) {
     onStepFinish: async (s) => {
       // SKIP: the agent decided there is nothing worth telling them (e.g. a scanned email that is not a bill).
       if (s.text?.trim() === "SKIP") said = true; // deliberately nothing to tell them (e.g. a scanned email that is not a bill)
-      if (s.text?.trim() && s.text.trim() !== "SKIP") {
-        said = true;
-        await send(from, s.text.trim());
-      }
-      // A tool already put something in front of them (buttons, a list, a link): that counts as an answer.
-      if (s.toolResults?.some((t: any) => R.HANDS_OVER.has(t.toolName) || /^(Sent|The link was sent)/.test(String(t.result ?? t.output ?? "")))) said = true;
+      if (s.text?.trim() && s.text.trim() !== "SKIP") await say(from, s.text.trim());
     },
   }).then(async () => {
     // Ran out of steps while still working: always answer them.
