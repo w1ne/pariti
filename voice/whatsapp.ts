@@ -9,6 +9,7 @@ import * as A from "./agent.ts";
 import * as R from "./rich.ts";
 import { authUrl, finish as finishGoogle, googleOn, hasGmail } from "./google.ts";
 import { languageOf } from "./language.ts";
+import { withVoice } from "./speak.ts";
 import type { Phone, Send } from "./agent.ts";
 
 const env = (k: string, d = "") => process.env[k] || d;
@@ -122,7 +123,7 @@ metaSend.rich = async (to, interactive: any) => {
   if (out?.messages?.[0]?.id) recent.set(out.messages[0].id, { to: n, body: interactive.body?.text ?? "" });
 };
 // A file as its own WhatsApp message: "audio" plays in the chat (Ogg/Opus), "document" opens (a transcript).
-export async function sendFile(to: string, file: { data: Buffer; mime: string; name: string; kind: "audio" | "document"; caption?: string }) {
+export async function sendFile(to: string, file: { data: Buffer; mime: string; name: string; kind: "audio" | "document"; caption?: string; voice?: boolean }) {
   const n = A.digits(to);
   if (A.isWeb(to) || offline(n, `a file (${file.name})`)) return;
   const form = new FormData();
@@ -132,7 +133,8 @@ export async function sendFile(to: string, file: { data: Buffer; mime: string; n
   const res = await fetch(`${GRAPH}/${env("META_PHONE_ID")}/media`, { method: "POST", headers: metaAuth(), body: form });
   const up = (await res.json().catch(() => ({}))) as { id?: string; error?: { message?: string } };
   if (!res.ok || !up.id) throw new Error(`Meta media upload: ${up.error?.message ?? res.status}`);
-  const media = file.kind === "audio" ? { id: up.id } : { id: up.id, filename: file.name, ...(file.caption && { caption: file.caption }) };
+  // voice: shown as a voice note (the mic and waveform), not as an audio file.
+  const media = file.kind === "audio" ? { id: up.id, ...(file.voice && { voice: true }) } : { id: up.id, filename: file.name, ...(file.caption && { caption: file.caption }) };
   await graph("messages", { recipient_type: "individual", to: n, type: file.kind, [file.kind]: media });
 }
 
@@ -267,7 +269,11 @@ export async function whatsapp(p: Record<string, string>, send: Send, phone?: Ph
     const n = attached?.length ?? Number(p.NumMedia ?? 0);
     const file = async (i: number) => attached?.[i] ?? { data: await media(p[`MediaUrl${i}`]), type: p[`MediaContentType${i}`] };
     // A voice note: Gemini writes it down, and the agent reads it like a typed message.
-    if (n > 0 && type.startsWith("audio/")) text = `(voice message) ${await transcribe((await file(0)).data, type)}`;
+    if (n > 0 && type.startsWith("audio/")) {
+      text = `(voice message) ${await transcribe((await file(0)).data, type)}`;
+      // Spoken to, Pariti speaks back: each reply comes as a voice note too (voice/speak.ts). VOICE_REPLIES=0 turns it off.
+      if (!A.isWeb(from) && env("VOICE_REPLIES") !== "0") send = withVoice(send, (to, ogg) => sendFile(to, { data: ogg, mime: "audio/ogg", name: "pariti.ogg", kind: "audio", voice: true }));
+    }
     else if (n > 0) {
       const files = [];
       for (let i = 0; i < n; i++) files.push(await file(i));
