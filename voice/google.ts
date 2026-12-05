@@ -1,5 +1,5 @@
 // Google sign-in and Drive (only files the person picked). Calendar can return after Google verifies the app.
-// Scopes are minimal on purpose: no Gmail. The refresh token is kept encrypted in the same LibSQL file as the rest.
+// Scopes are minimal on purpose: Gmail is a separate opt-in, read-only, asked on top of the basic ones. The refresh token is kept encrypted in the same LibSQL file as the rest.
 
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
 import { mkdirSync } from "node:fs";
@@ -8,6 +8,9 @@ import { OAuth2Client } from "google-auth-library";
 
 const env = (k: string, d = "") => process.env[k] || d;
 export const SCOPES = ["openid", "email", "https://www.googleapis.com/auth/drive.file"];
+export const GMAIL_SCOPE = "https://www.googleapis.com/auth/gmail.readonly"; // read only: Pariti never sends, changes or deletes mail
+export const GMAIL_SEND_SCOPE = "https://www.googleapis.com/auth/gmail.send"; // sending only: Pariti emails providers from their address, and only what they approved
+export const scopesFor = (gmail: boolean) => (gmail ? [...SCOPES, GMAIL_SCOPE, GMAIL_SEND_SCOPE] : SCOPES);
 export const googleOn = () => !!(env("GOOGLE_CLIENT_ID") && env("GOOGLE_CLIENT_SECRET"));
 
 const tokenKey = () => createHash("sha256").update(env("GOOGLE_TOKEN_KEY") || `pariti-google-tokens:${env("VOICE_SECRET")}`).digest();
@@ -28,7 +31,10 @@ export function unseal(sealed: string, key = tokenKey()) {
 export function tokenStore(dir: string) {
   mkdirSync(dir, { recursive: true });
   const db = createClient({ url: `file:${dir}/pariti.db` });
-  const ready = db.execute("CREATE TABLE IF NOT EXISTS google_tokens (owner TEXT PRIMARY KEY, email TEXT NOT NULL, refresh TEXT NOT NULL, scopes TEXT NOT NULL, created_at INTEGER NOT NULL)");
+  const ready = db.batch([
+    "CREATE TABLE IF NOT EXISTS google_tokens (owner TEXT PRIMARY KEY, email TEXT NOT NULL, refresh TEXT NOT NULL, scopes TEXT NOT NULL, created_at INTEGER NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS gmail_seen (owner TEXT NOT NULL, message_id TEXT NOT NULL, PRIMARY KEY (owner, message_id))", // ids only: the emails themselves are never stored
+  ]);
   return {
     async save(owner: string, email: string, refresh: string, scopes: string, now = Date.now()) {
       await ready;
@@ -45,7 +51,18 @@ export function tokenStore(dir: string) {
     },
     async remove(owner: string) {
       await ready;
-      await db.execute({ sql: "DELETE FROM google_tokens WHERE owner = ?", args: [owner] });
+      await db.batch([{ sql: "DELETE FROM google_tokens WHERE owner = ?", args: [owner] }, { sql: "DELETE FROM gmail_seen WHERE owner = ?", args: [owner] }]);
+    },
+    // Of these message ids, the ones not yet looked at.
+    async unseen(owner: string, ids: string[]) {
+      await ready;
+      const { rows } = await db.execute({ sql: "SELECT message_id FROM gmail_seen WHERE owner = ?", args: [owner] });
+      const seen = new Set(rows.map((r) => String(r.message_id)));
+      return ids.filter((i) => !seen.has(i));
+    },
+    async markSeen(owner: string, id: string) {
+      await ready;
+      await db.execute({ sql: "INSERT OR IGNORE INTO gmail_seen (owner, message_id) VALUES (?, ?)", args: [owner, id] });
     },
   };
 }
@@ -53,7 +70,8 @@ export function tokenStore(dir: string) {
 const store = tokenStore(env("DATA_DIR", new URL("./.data", import.meta.url).pathname));
 const client = () => new OAuth2Client({ clientId: env("GOOGLE_CLIENT_ID"), clientSecret: env("GOOGLE_CLIENT_SECRET"), redirectUri: `${env("APP_URL", env("WEB_URL", "https://pariti.co"))}/api/google/callback` });
 
-export const authUrl = (state: string) => client().generateAuthUrl({ access_type: "offline", prompt: "consent", include_granted_scopes: true, scope: SCOPES, state });
+// Gmail is asked on top of what they already granted (include_granted_scopes), only when they chose "find bills in Gmail".
+export const authUrl = (state: string, gmail = false) => client().generateAuthUrl({ access_type: "offline", prompt: "consent", include_granted_scopes: true, scope: scopesFor(gmail), state });
 
 // The code Google sent back: keep the refresh token for this person, return their address.
 export async function finish(owner: string, code: string) {
@@ -68,6 +86,10 @@ export async function finish(owner: string, code: string) {
 export async function email(owner: string) {
   return (await store.get(owner))?.email ?? null;
 }
+export const grantsGmail = (scopes: string) => scopes.split(" ").includes(GMAIL_SCOPE);
+export const grantsSend = (scopes: string) => scopes.split(" ").includes(GMAIL_SEND_SCOPE);
+export const canSendGmail = async (owner: string) => grantsSend((await store.get(owner))?.scopes ?? "");
+export const hasGmail = async (owner: string) => grantsGmail((await store.get(owner))?.scopes ?? "");
 export const connected = async (owner: string) => !!(await email(owner));
 
 // A fresh access token (about an hour), or null when they have not connected or took the access back.
@@ -112,4 +134,76 @@ export async function downloadFile(owner: string, id: string) {
   const native = f.mimeType.startsWith("application/vnd.google-apps."); // a Google Doc: exported as PDF
   const url = native ? `${DRIVE}/${encodeURIComponent(id)}/export?mimeType=application%2Fpdf` : `${DRIVE}/${encodeURIComponent(id)}?alt=media`;
   return { data: Buffer.from(await (await api(owner, url)).arrayBuffer()), type: native ? "application/pdf" : f.mimeType, name: f.name };
+}
+
+// --- Gmail (read only): messages that look like bills. Nothing is sent, labelled, changed or deleted. ---
+const GMAIL = "https://gmail.googleapis.com/gmail/v1/users/me";
+export const unseen = (owner: string, ids: string[]) => store.unseen(owner, ids);
+export const markSeen = (owner: string, id: string) => store.markSeen(owner, id);
+type Part = { mimeType?: string; filename?: string; body?: { attachmentId?: string; size?: number; data?: string }; parts?: Part[] };
+type Msg = { id: string; threadId?: string; payload?: Part & { headers?: { name: string; value: string }[] } };
+const header = (m: Msg, n: string) => m.payload?.headers?.find((h) => h.name.toLowerCase() === n)?.value ?? "";
+const b64 = (d: string) => Buffer.from(d, "base64url");
+export async function searchMessages(owner: string, q: string, max = 10): Promise<{ id: string; threadId: string; messageId: string; from: string; subject: string; date: string }[]> {
+  const list = new URLSearchParams({ q, maxResults: String(Math.min(max, 50)) });
+  const { messages = [] } = (await (await api(owner, `${GMAIL}/messages?${list}`)).json()) as { messages?: { id: string; threadId: string }[] };
+  return Promise.all(
+    messages.map(async ({ id, threadId }) => {
+      const m = (await (await api(owner, `${GMAIL}/messages/${id}?format=metadata&metadataHeaders=From&metadataHeaders=Subject&metadataHeaders=Date&metadataHeaders=Message-ID`)).json()) as Msg;
+      return { id, threadId, messageId: header(m, "message-id"), from: header(m, "from"), subject: header(m, "subject"), date: header(m, "date") };
+    }),
+  );
+}
+// The messages of one thread (to look for a provider's answer to an email Pariti sent).
+export async function threadMessages(owner: string, threadId: string) {
+  const t = (await (await api(owner, `${GMAIL}/threads/${encodeURIComponent(threadId)}?format=metadata&metadataHeaders=From&metadataHeaders=Subject&metadataHeaders=Date&metadataHeaders=Message-ID`)).json()) as { messages?: Msg[] };
+  return (t.messages ?? []).map((m) => ({ id: m.id, messageId: header(m, "message-id"), from: header(m, "from"), subject: header(m, "subject"), date: header(m, "date") }));
+}
+const flat = (p: Part): Part[] => [p, ...(p.parts ?? []).flatMap(flat)];
+// Readable text of an email: the plain part, else the HTML part without tags.
+export function bodyText(p: Part) {
+  const all = flat(p).filter((x) => x.body?.data);
+  const plain = all.find((x) => x.mimeType === "text/plain");
+  const html = all.find((x) => x.mimeType === "text/html");
+  const raw = plain ? b64(plain.body!.data!).toString("utf8") : html ? b64(html.body!.data!).toString("utf8").replace(/<(style|script)[\s\S]*?<\/\1>/gi, " ").replace(/<[^>]+>/g, " ").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&") : "";
+  return raw.replace(/\s+/g, " ").trim().slice(0, 20_000);
+}
+// The PDF and image attachments (each up to 20 MB); when there are none, the body as text.
+export async function attachments(owner: string, id: string) {
+  const m = (await (await api(owner, `${GMAIL}/messages/${encodeURIComponent(id)}?format=full`)).json()) as Msg;
+  const files: { data: Buffer; type: string; name: string }[] = [];
+  for (const p of flat(m.payload ?? {})) {
+    const type = p.mimeType ?? "";
+    if (!p.filename || !p.body?.attachmentId || (type !== "application/pdf" && !type.startsWith("image/")) || (p.body.size ?? 0) > MAX_BYTES) continue;
+    const { data } = (await (await api(owner, `${GMAIL}/messages/${encodeURIComponent(id)}/attachments/${encodeURIComponent(p.body.attachmentId)}`)).json()) as { data: string };
+    files.push({ data: b64(data), type, name: p.filename });
+  }
+  // Bills are PDFs; images (logos, scans) only when there is no PDF.
+  const pdfs = files.filter((f) => f.type === "application/pdf");
+  const use = (pdfs.length ? pdfs : files).slice(0, 3);
+  return { from: header(m, "from"), subject: header(m, "subject"), messageId: header(m, "message-id"), threadId: m.threadId ?? "", files: use, text: use.length ? undefined : bodyText(m.payload ?? {}) };
+}
+
+// --- Sending (gmail.send): only from voice/rich.ts after the person tapped Send on this exact email. ---
+export type Mail = { to: string; subject: string; text: string; attachments?: { name: string; type: string; data: Buffer }[]; inReplyTo?: string; threadId?: string };
+const line = (v: string) => v.replace(/[\r\n]+/g, " ").trim(); // no header injection
+const word = (v: string) => (/^[\x20-\x7e]*$/.test(v) ? v : `=?UTF-8?B?${Buffer.from(v).toString("base64")}?=`); // RFC 2047, for non-ASCII headers
+const wrap = (b: Buffer) => b.toString("base64").replace(/.{76}/g, "$&\r\n");
+export const validTo = (to: string) => /^[^\s@<>",;]+@[^\s@<>",;]+\.[^\s@<>",;]+$/.test(to.trim());
+// The message as RFC 2822 text (UTF-8 body and subject, optional attachments).
+export function mime(m: Mail) {
+  const h = [`To: ${line(m.to)}`, `Subject: ${word(line(m.subject))}`, "MIME-Version: 1.0"];
+  if (m.inReplyTo) h.push(`In-Reply-To: ${line(m.inReplyTo)}`, `References: ${line(m.inReplyTo)}`);
+  const body = ["Content-Type: text/plain; charset=UTF-8", "Content-Transfer-Encoding: base64", "", wrap(Buffer.from(m.text, "utf8"))];
+  if (!m.attachments?.length) return [...h, ...body].join("\r\n");
+  const b = `pariti-${randomBytes(12).toString("hex")}`;
+  const parts = m.attachments.map((a) => [`--${b}`, `Content-Type: ${line(a.type)}; name="${word(line(a.name))}"`, "Content-Transfer-Encoding: base64", `Content-Disposition: attachment; filename="${word(line(a.name))}"`, "", wrap(a.data)].join("\r\n"));
+  return [...h, `Content-Type: multipart/mixed; boundary="${b}"`, "", `--${b}`, ...body, ...parts, `--${b}--`, ""].join("\r\n");
+}
+export async function sendMail(owner: string, m: Mail): Promise<{ id: string; threadId: string }> {
+  if (!validTo(m.to)) throw new Error("That is not a valid email address.");
+  if (!(await canSendGmail(owner))) throw new Error("Sending email is not allowed on this Google connection.");
+  const raw = Buffer.from(mime(m)).toString("base64url");
+  const res = await api(owner, `${GMAIL}/messages/send`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ raw, ...(m.threadId && { threadId: m.threadId }) }) });
+  return (await res.json()) as { id: string; threadId: string };
 }

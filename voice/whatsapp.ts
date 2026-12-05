@@ -7,7 +7,7 @@ import PostalMime from "postal-mime";
 import { notify } from "./push.ts";
 import * as A from "./agent.ts";
 import * as R from "./rich.ts";
-import { authUrl, finish as finishGoogle, googleOn } from "./google.ts";
+import { authUrl, finish as finishGoogle, googleOn, hasGmail } from "./google.ts";
 import type { Phone, Send } from "./agent.ts";
 
 const env = (k: string, d = "") => process.env[k] || d;
@@ -32,28 +32,30 @@ export function linkOwner(t: string) {
 }
 
 // Google sign-in: one consent screen (voice/google.ts). The state is signed like a settings link and comes back in the callback.
-// It starts with "g" when the person came from the settings link, "ga" when from the website dashboard (/app).
-const doneUrl = (kind: string, n: string) => (kind === "ga" ? `${WEB}/app?google=connected` : `${settingsLink(n)}&google=connected`);
-export async function googleStartUrl(t: string, back = "") {
+// It starts with "g" when the person came from the settings link, "ga" when from the website dashboard (/app); a trailing "m" means they also chose Gmail (read only).
+const KINDS = ["g", "ga", "gm", "gam"];
+const doneUrl = (kind: string, n: string) => (kind.startsWith("ga") ? `${WEB}/app?google=connected` : `${settingsLink(n)}&google=connected`);
+export async function googleStartUrl(t: string, back = "", gmail = false) {
   const n = linkOwner(t);
   if (!n || !googleOn()) return null;
-  const kind = back === "app" ? "ga" : "g";
+  const kind = (back === "app" ? "ga" : "g") + (gmail ? "m" : "");
   const exp = Math.floor(Date.now() / 1000) + 600;
-  return authUrl(`${kind}.${n}.${exp}.${sign(kind + n, exp)}`);
+  return authUrl(`${kind}.${n}.${exp}.${sign(kind + n, exp)}`, gmail);
 }
 // Back from Google with a code: check the state, keep the tokens, and send them back to the page they came from.
 export async function googleFinish(state: string, code: string) {
   const [kind, n, e, sig] = String(state).split(".");
   const exp = Number(e);
-  if ((kind !== "g" && kind !== "ga") || !n || !exp || exp < Date.now() / 1000 || !sig || sign(kind + n, exp) !== sig) throw new Error("This sign-in link is not valid or has expired.");
+  if (!KINDS.includes(kind) || !n || !exp || exp < Date.now() / 1000 || !sig || sign(kind + n, exp) !== sig) throw new Error("This sign-in link is not valid or has expired.");
   if (!code) throw new Error("Google did not connect.");
   const { email } = await finishGoogle(n, code);
   await A.setMeta(n, { google: email });
-  A.googleConnected(n).catch((e) => console.error("google connected:", e.message));
+  const gmail = kind.endsWith("m") && (await hasGmail(n)); // they may have unticked Gmail on Google's screen
+  (gmail ? A.gmailGranted(n) : A.googleConnected(n)).catch((e) => console.error("google connected:", e.message));
   return doneUrl(kind, n);
 }
-export const googleConnectUrl = (t: string, back = "") =>
-  googleOn() ? `${env("PUBLIC_URL")}/google/start?${new URLSearchParams(back ? { t, back } : { t })}` : null;
+export const googleConnectUrl = (t: string, back = "", gmail = false) =>
+  googleOn() ? `${env("PUBLIC_URL")}/google/start?${new URLSearchParams({ t, ...(back && { back }), ...(gmail && { gmail: "1" }) })}` : null;
 
 // WhatsApp from Meta (Cloud API).
 const GRAPH = `https://graph.facebook.com${env("META_GRAPH_VERSION") && "/" + env("META_GRAPH_VERSION")}`;
