@@ -223,6 +223,7 @@ export function metaMessages(body: any): Record<string, string>[] {
           // Typed text, a tapped reply button (ours, or a template's quick reply), or a file's caption.
           Body: m.text?.body ?? m.interactive?.button_reply?.title ?? m.interactive?.list_reply?.title ?? m.button?.text ?? file?.caption ?? "",
           ...(ours ? { Reply: String(tapped.id) } : {}),
+          ...(tapped || m.button ? { Tapped: "1" } : {}), // any tapped button, also the agent's own (b0..b2)
           ProfileName: String(ch.value?.contacts?.find((x: any) => x.wa_id === m.from)?.profile?.name ?? ""),
           NumMedia: file ? "1" : "0",
           ...(file ? { MediaUrl0: `meta:${file.id}`, MediaContentType0: file.mime_type ?? "application/octet-stream" } : {}),
@@ -267,9 +268,8 @@ async function sentFiles(p: Record<string, string>, send: Send, attached?: { dat
   if (!n || !types.every(isDocument)) return false; // voice notes and other files go the usual way
   const from = p.From;
   const caption = (p.Body ?? "").trim();
-  const lastLang = languageOf(caption);
   if (!(await A.meta(from)).lastHeard && A.clerkOn()) A.clerkUser(from).catch((e) => console.error("clerk user:", e.message));
-  await A.setMeta(from, { lastHeard: Date.now(), ...(lastLang ? { lastLang } : {}) });
+  await A.setMeta(from, { lastHeard: Date.now() });
   try {
     const files = attached ?? (await Promise.all(types.map(async (type, i) => ({ data: await media(p[`MediaUrl${i}`]), type }))));
     const docs = files.map((f, i) => ({ files: [f], caption: i ? "" : caption }));
@@ -291,6 +291,10 @@ export async function whatsapp(p: Record<string, string>, send: Send, phone?: Ph
   const from = p.From;
   // Read ticks and "typing…" at once, so they see Pariti is on it (Meta clears it on our reply or after 25 s).
   if (p.Id) graph("messages", { status: "read", message_id: p.Id, typing_indicator: { type: "text" } }).catch(() => {});
+  // The language of what they wrote, before anything can return (quick answers, files, "still working"): the
+  // messages that code writes follow it (language.ts). A tap on a button is not their own words.
+  const said = p.Tapped || p.Reply ? null : languageOf((p.Body ?? "").trim());
+  if (said) await A.setMeta(from, { lastLang: said });
   // voice/rich.ts first: taps on its buttons and lists, "deals", the demo command, the change after Edit,
   // a phone number it asked for. They are answered by code, even while the agent is busy.
   const quick = await R.first(p, send, phone).catch((e) => (console.error("rich:", e), undefined));
@@ -301,11 +305,9 @@ export async function whatsapp(p: Record<string, string>, send: Send, phone?: Ph
   try {
     // The WhatsApp number is the account: on first contact it gets its website (Clerk) user too.
     if (!(await A.meta(from)).lastHeard && A.clerkOn()) A.clerkUser(from).catch((e) => console.error("clerk user:", e.message));
-    // The language of what they typed, for the messages that code writes (language.ts). A note of the server starts with "[".
+    await A.setMeta(from, { lastHeard: Date.now() });
     const typed = (p.Body ?? "").trim();
-    const lastLang = typed.startsWith("[") ? null : languageOf(typed);
-    await A.setMeta(from, { lastHeard: Date.now(), ...(lastLang ? { lastLang } : {}) });
-    let text = (p.Body ?? "").trim();
+    let text = typed;
     const type = attached?.[0]?.type ?? p.MediaContentType0 ?? "";
     const n = attached?.length ?? Number(p.NumMedia ?? 0);
     const file = async (i: number) => attached?.[i] ?? { data: await media(p[`MediaUrl${i}`]), type: p[`MediaContentType${i}`] };

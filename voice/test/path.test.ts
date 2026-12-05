@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { offerLine, offersOf, offerToTake, type Offer } from "../../web/lib/offer.ts";
 import type { ContractFacts } from "../../web/lib/schema.ts";
-import { MAX_TRIES, RETRY_MS, STUCK_MS, cardOffer, emptyState, engine, introText, mayFindPrice, nextProposal, prepare, target, when, type Deps, type Dial, type PathState, type Search } from "../path.ts";
+import { MAX_TRIES, MOCK_NUMBER, RETRY_MS, STUCK_MS, cardOffer, modeOf, emptyState, engine, introText, mayFindPrice, nextProposal, prepare, target, when, type Deps, type Dial, type PathState, type Search } from "../path.ts";
 
 const OWNER = "12025550100"; // +1 202 555 0100: a number reserved for fiction, so the starter of a test run has a phone
 const TZ = "Europe/Budapest";
@@ -34,7 +34,7 @@ const SEARCH: Search = {
 const outcome = (...prices: number[]) => ({ reached_person: true, summary: "x", offers: prices.map((p) => ({ plan: "Fiber", monthly_price: p, currency: "HUF", loyalty_months: 12 })) });
 const NOBODY = { reached_person: false, summary: "menu", blocker: "menu" };
 
-function harness(o: { lock?: boolean; now?: number; search?: Search } = {}) {
+function harness(o: { lock?: boolean; mode?: "mock" | "test" | "real"; now?: number; search?: Search } = {}) {
   const h = {
     now: o.now ?? MON_10,
     store: new Map<string, PathState>(),
@@ -50,7 +50,7 @@ function harness(o: { lock?: boolean; now?: number; search?: Search } = {}) {
     now: () => h.now,
     tz: TZ,
     progress: true,
-    testLock: () => !!o.lock,
+    mode: () => o.mode ?? (o.lock ? "test" : "real"),
     load: async (owner) => structuredClone(h.store.get(owner) ?? emptyState()),
     save: async (owner, s) => void h.store.set(owner, structuredClone(s)),
     lang: async () => "English",
@@ -356,4 +356,35 @@ test("with the lock off, the same search gives no call to providers with no numb
   const intro = introText(r, "English");
   assert.equal(intro.canStart, false);
   assert.ok(intro.text.includes("I found no phone number for Telekom, One and Yettel"), intro.text);
+});
+
+test("three modes: mock, test and real, in target and in the first line", async () => {
+  const bare: Search = { rivals: [{ company: "Telekom", phone: "+36 1 000 0001" }, { company: "One" }], own: {}, searchFailed: false };
+  const mock = prepare("012345678901234", 1, facts(), bare, "mock", SUN_12, "Yettel");
+  assert.deepEqual(mock.calls.map((c) => [c.company, c.state, c.phone]), [["Telekom", "waiting", "+3610000001"], ["One", "waiting", MOCK_NUMBER], ["Yettel", "waiting", MOCK_NUMBER]], "a website account can run it");
+  const intro = introText(mock, "English");
+  assert.ok(intro.canStart);
+  assert.ok(intro.text.includes("Test run: a pretend provider answers each call. You get the offers when the calls end."));
+  assert.ok(!intro.text.includes("rings your own phone"));
+  const { h, e } = harness({ mode: "mock", now: SUN_12 });
+  await e.offer("012345678901234", mock);
+  await e.start("012345678901234", 1, () => true);
+  assert.equal(h.dialed.length, 1, "no opening hours in mock mode: dialed on a Sunday");
+  assert.equal(h.dialed[0].anyNumber, true);
+  const test = prepare(OWNER, 1, facts(), bare, "test", SUN_12, "Yettel");
+  assert.ok(test.calls.every((c) => c.phone === "+12025550100"));
+  assert.ok(introText(test, "English").text.includes("Test run: every call rings your own phone."));
+  const real = prepare(OWNER, 1, facts(), bare, "real", SUN_12, "Yettel");
+  assert.deepEqual(real.calls.map((c) => c.state), ["waiting", "none", "none"]);
+  assert.ok(!introText(real, "English").text.includes("Test run"));
+  assert.equal(modeOf({ test: true }), "test", "a run stored with test: true still loads");
+  assert.equal(modeOf({ test: false }), "real");
+  assert.equal(modeOf({}), "real");
+});
+
+test("a run whose mode no longer matches the server never dials", async () => {
+  const { h, e } = harness({ mode: "real" });
+  await e.offer(OWNER, prepare(OWNER, 1, facts(), SEARCH, "mock", MON_10, "Yettel"));
+  assert.equal(await e.start(OWNER, 1, () => true), "expired");
+  assert.equal(h.dialed.length, 0);
 });

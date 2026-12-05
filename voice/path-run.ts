@@ -10,8 +10,9 @@ import { ContractFacts } from "../web/lib/schema.ts";
 import * as A from "./agent.ts";
 import { chatLanguage } from "./language.ts";
 import { testLockOn } from "./numbers.ts";
+import { mockTarget } from "./mock.ts";
 import { handleDocuments, type BatchDeps, type SentDoc } from "./batch.ts";
-import { cardOffer, emptyState, engine, finalOffers, introText, pathText, prepare, spokenName, target, type Deps, type PathState, type Run, type Search } from "./path.ts";
+import { cardOffer, emptyState, engine, type Mode, finalOffers, introText, pathText, prepare, spokenName, target, type Deps, type PathState, type Run, type Search } from "./path.ts";
 import * as R from "./rich.ts";
 
 const env = (k: string, d = "") => process.env[k] || d;
@@ -84,6 +85,8 @@ async function saveDeal(owner: string, facts: ContractFacts, providerPhone?: str
 }
 
 // --- The dependencies of the engine.
+// MOCK_PROVIDERS=1 sends every call to a pretend provider (mock.ts: then any number is a mock target).
+const runMode = (): Mode => (process.env.MOCK_PROVIDERS === "1" && mockTarget("") ? "mock" : testLockOn() ? "test" : "real");
 const lang = async (owner: string) => {
   const m = await A.meta(owner);
   return chatLanguage(owner, m.settings?.language, m.lastLang);
@@ -97,7 +100,7 @@ const deps: Deps = {
   now: () => Date.now(),
   tz: env("GOOGLE_TZ", "Europe/Budapest"),
   progress: PROGRESS,
-  testLock: () => testLockOn(),
+  mode: () => runMode(),
   async load(owner) {
     const s = (await A.meta(owner)).path;
     return s ? { ...emptyState(), ...s } : emptyState();
@@ -157,21 +160,37 @@ const E = engine(deps);
 // web: calls are in test mode and the person has no phone. busy: the calls for this contract go on.
 type Offered = { status: "intro" | "no-price" | "web" | "busy"; text: string; deal?: number };
 async function offerDocument(owner: string, doc: Doc, send: A.Send): Promise<Offered> {
-  const test = testLockOn();
+  const mode = runMode();
   const l = await lang(owner);
   const t = pathText(l);
-  if (test && A.isWeb(owner)) return { status: "web", text: t.needPhone };
+  if (mode === "test" && A.isWeb(owner)) return { status: "web", text: t.needPhone };
   const found = await read(doc, true);
   const facts = found.facts;
   if (!facts) return { status: "no-price", text: "" };
   const search: Search = { rivals: found.rivals ?? [], own: found.own ?? {}, searchFailed: found.searchFailed ?? true };
-  const deal = await saveDeal(owner, facts, test ? undefined : target(false, owner, search.own.phone));
-  const run = prepare(owner, deal, facts, search, test, Date.now(), spokenName(facts));
+  const deal = await saveDeal(owner, facts, mode === "real" ? target("real", owner, search.own.phone) : undefined);
+  const run = prepare(owner, deal, facts, search, mode, Date.now(), spokenName(facts));
   if (!(await E.offer(owner, run))) return { status: "busy", text: t.busy(run.provider), deal };
+  return { status: "intro", text: await sendIntro(owner, run, send), deal };
+}
+
+// The intro of a run with its bound buttons [Start the calls] [Not now]. A new one makes the older buttons expire.
+async function sendIntro(owner: string, run: Run, send: A.Send) {
+  const l = await lang(owner);
+  const t = pathText(l);
   const intro = introText(run, l);
-  if (intro.canStart) await R.bindChoice(owner, send, { kind: "buttons", body: intro.text, buttons: [] }, { kind: "path", deal }, [{ choice: "go", title: t.start }, { choice: "no", title: t.notNow }]);
+  if (intro.canStart) await R.bindChoice(owner, send, { kind: "buttons", body: intro.text, buttons: [] }, { kind: "path", deal: run.deal }, [{ choice: "go", title: t.start }, { choice: "no", title: t.notNow }]);
   else await send(owner, intro.text);
-  return { status: "intro", text: intro.canStart ? `${intro.text}\n[${t.start} | ${t.notNow}]` : intro.text, deal };
+  return intro.text;
+}
+
+// find_better_price with no document: the newest open question again, with fresh buttons. Returns the text for the agent.
+export async function startAgain(owner: string, send: A.Send): Promise<string> {
+  const r = await E.again(owner);
+  if (r === "proposal") return "The open proposal of contracts was sent to them again, with fresh buttons, written by code. Do not repeat it.";
+  if (!r) return "There is no contract waiting for their yes. Ask them to send the contract or a bill again here.";
+  await sendIntro(owner, r, send);
+  return `The message about deal #${r.deal} was sent to them again, with fresh buttons Start the calls and Not now, written by code. Do not repeat it. Nothing is dialed until they tap.`;
 }
 
 // find_better_price: pasted text, or a document that waits from before. Returns the text for the agent.
@@ -193,7 +212,7 @@ const batchDeps = (send: A.Send): BatchDeps => ({
       const r = await offerDocument(owner, { files: doc.files }, send);
       if (r.status === "no-price") return "no-price";
       if (r.status !== "intro") await send(owner, r.text);
-      await A.told(owner, r.text);
+      await A.told(owner, r.text, r.status === "intro");
       return "intro";
     } catch (e) {
       console.error(`sent document for …${owner.slice(-4)}:`, e instanceof Error ? e.message.slice(0, 200) : e);
@@ -220,7 +239,7 @@ const batchDeps = (send: A.Send): BatchDeps => ({
   },
   async propose(owner, total, deals, noPrice, failed) {
     const text = await E.proposeSent(owner, total, deals, noPrice, failed);
-    if (text) await A.told(owner, text);
+    if (text) await A.told(owner, text, true);
   },
   turn: (owner, caption) =>
     A.turn(owner, `[They wrote this together with the file(s) they sent. Code already read the file(s) and sent them the result with buttons: do not call check_document or find_better_price for them.]\n${caption}`, send),

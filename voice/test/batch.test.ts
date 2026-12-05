@@ -37,7 +37,7 @@ function world(read: Record<string, ContractFacts | null>) {
     now: () => NOW,
     tz: "Europe/Budapest",
     progress: true,
-    testLock: () => false,
+    mode: () => "real",
     load: async (o) => structuredClone(store.get(o) ?? emptyState()),
     save: async (o, s) => void store.set(o, structuredClone(s)),
     lang: async () => "English",
