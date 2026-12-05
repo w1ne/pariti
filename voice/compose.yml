@@ -11,7 +11,9 @@ services:
   server:
     image: ghcr.io/w1ne/pariti-server:${TAG:-latest}
     build: { context: .., dockerfile: voice/Dockerfile }
-    env_file: .env
+    env_file: # keys in .env (on the server only); settings in git (settings/), SETTINGS=dev in the test copy's .env
+      - .env
+      - "settings/${SETTINGS:-prod}.env"
     network_mode: host
     restart: unless-stopped
     mem_limit: 1g
@@ -19,7 +21,9 @@ services:
   agent:
     image: ghcr.io/w1ne/pariti-agent:${TAG:-latest}
     build: ./agent
-    env_file: .env
+    env_file: # keys in .env (on the server only); settings in git (settings/), SETTINGS=dev in the test copy's .env
+      - .env
+      - "settings/${SETTINGS:-prod}.env"
     network_mode: host
     restart: unless-stopped
     mem_limit: 2g
