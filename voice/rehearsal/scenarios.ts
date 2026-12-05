@@ -34,7 +34,7 @@ const planInput: PlanInput = {
     "I have been a Yettel customer for six years and I always pay on time.",
     "I accept a new 12-month loyalty period if the price is clearly lower.",
     "I want to keep 500 Mbit/s or more.",
-    "I compare offers. I have not decided to leave.",
+    "I plan to change to a cheaper provider. I can stay with Yettel for a clearly lower price.",
   ],
   offers: [
     { company: "Yettel", plan: "Home Internet 500", monthly: 7490, currency: "HUF", terms: "For new customers, 12 months loyalty", source: "https://example.com/yettel/home-internet" },
@@ -58,7 +58,7 @@ const samplePlan: Plan = {
   questions: ["What discounts do you have for a customer whose loyalty period is over?", "Is there a lower price if the customer stays for 12 more months?"],
   requests: ["The new-customer price of 7 490 HUF each month for Home Internet 500, as on the Yettel website", "The lowest price Yettel can give this customer today, and what it needs for that price"],
   stop: "The goal is reached, or two refusals with a reason.",
-  mustNotSay: ["Any price that Anna Kovacs would accept", "That Anna Kovacs will leave"],
+  mustNotSay: ["Any price that Anna Kovacs would accept", "The name of another provider"],
   unknown: [],
 };
 
@@ -73,6 +73,7 @@ const current = (language = "English", plan?: Plan): CallBrief => ({
     service: "home internet",
     now,
     plan,
+    customerNumber: "600 482 915",
     identity: "name Anna Kovacs, customer number 600482915, service address 1117 Budapest, Pelda utca 12, 3rd floor, door 4",
     permission: true,
     otherOffers: "Anna Kovacs compares offers and has not decided.",

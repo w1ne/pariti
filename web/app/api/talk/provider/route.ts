@@ -87,6 +87,7 @@ export async function POST(req: Request) {
             ]
               .filter(Boolean)
               .join(", "),
+            customerNumber: facts.customerNumber,
             permission: true,
           }
         : { kind, company, service: facts.service, now, address: facts.address, need: facts.service };
