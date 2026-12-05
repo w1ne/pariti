@@ -108,10 +108,11 @@ export async function renderPdf(d: { title: string; body: string; to?: string; c
   let page = pdf.addPage([A4.w, A4.h]);
   let y = A4.h - M.top;
   const width = A4.w - 2 * M.x;
-  const line = (text: string, f: PDFFont, size: number, o: { x?: number; gap?: number; color?: [number, number, number] } = {}) => {
+  const line = (text: string, f: PDFFont, size: number, o: { x?: number; gap?: number; color?: [number, number, number]; bullet?: boolean } = {}) => {
     const lead = size * 1.4;
     if (y - lead < M.bottom) { page = pdf.addPage([A4.w, A4.h]); y = A4.h - M.top; }
     y -= lead;
+    if (o.bullet) page.drawText("•", { x: M.x + 2, y, size, font: f, color: rgb(0.1, 0.1, 0.1) });
     if (text) page.drawText(text, { x: M.x + (o.x ?? 0), y, size, font: f, color: rgb(...(o.color ?? [0.1, 0.1, 0.1])) });
     y -= o.gap ?? 0;
   };
@@ -125,7 +126,7 @@ export async function renderPdf(d: { title: string; body: string; to?: string; c
     const h = t.match(/^#{1,6}\s+(.*)/);
     const b = t.match(/^\s*[-*•]\s+(.*)/);
     if (h) { y -= 4; for (const l of wrap(h[1], bold, 12, width)) line(l, bold, 12); }
-    else if (b) wrap(b[1], reg, 11, width - 14).forEach((l, i) => { line(l, reg, 11, { x: 14 }); if (i === 0) page.drawText("•", { x: M.x + 2, y: y + 11 * 1.4, size: 11, font: reg, color: rgb(0.1, 0.1, 0.1) }); });
+    else if (b) wrap(b[1], reg, 11, width - 14).forEach((l, i) => line(l, reg, 11, { x: 14, bullet: i === 0 }));
     else for (const l of wrap(t, reg, 11, width)) line(l, reg, 11);
   }
   return Buffer.from(await pdf.save());
