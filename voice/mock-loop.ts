@@ -1,9 +1,11 @@
 // End-to-end test of a negotiation call without a phone: a mock provider (mock.ts, agent/bot.py mock_dial)
 // answers instead of a business. Run it against a running server and voice agent with MOCK_PROVIDERS=1,
 // on the machine that holds the server's database (inside the server container on the dev box):
-//   cd ~/pariti-dev/voice && docker compose exec server node mock-loop.ts [customerDigits]
+//   cd ~/pariti-dev/voice && docker compose exec server node mock-loop.ts [customerDigits] [provider] [what] [cost]
+// The transcript message to the customer is a WhatsApp send, not in the database: docker compose logs server | grep -i transcript
 // Locally: node --env-file=.env mock-loop.ts (server on PORT, agent running, DATA_DIR the server's).
-// It gives a fake customer (default 3600000001, so WhatsApp sends just fail) a Yettel deal, starts the call
+//   node mock-loop.ts [customerDigits] [provider] [what] [cost]   (defaults: 3600000001 Digi "home internet, 1 Gbit/s" "9 990 Ft a month")
+// It gives a fake customer (default 3600000001, so WhatsApp sends just fail) a deal with the provider, starts the call
 // (POST /voice/negotiate, as the chat tool call_other_side does), then waits for: the call record with
 // transcript and audio, and the agent's follow-up turn in the customer's chat (track_deal + a message).
 
@@ -12,6 +14,10 @@ import { join } from "node:path";
 import { createClient } from "@libsql/client";
 
 const CUSTOMER = (process.argv[2] ?? "3600000001").replace(/\D/g, "");
+// The deal being negotiated: the mock provider takes its name from it (any provider works).
+const PROVIDER = process.argv[3] ?? "Digi";
+const WHAT = process.argv[4] ?? "home internet, 1 Gbit/s";
+const COST = process.argv[5] ?? "9 990 Ft a month";
 const SERVER = process.env.MOCK_LOOP_SERVER ?? `http://127.0.0.1:${process.env.PORT ?? 8787}`;
 const DATA = process.env.DATA_DIR ?? new URL("./.data", import.meta.url).pathname;
 const WAIT_S = Number(process.env.MOCK_LOOP_WAIT_S ?? 600);
@@ -29,7 +35,7 @@ const check = (name: string, ok: unknown) => (console.log(`${ok ? "PASS" : "FAIL
 
 const t0 = Date.now();
 console.log(`customer ${CUSTOMER}, server ${SERVER}, data ${DATA}`);
-console.log("deal:", (await post("/voice/tool", { from: CUSTOMER, name: "track_deal", args: { what: "mobile plan", other_side: "Yettel", cost: "12 990 Ft a month", amount: 12990, status: "negotiating" } })).result);
+console.log("deal:", (await post("/voice/tool", { from: CUSTOMER, name: "track_deal", args: { what: WHAT, other_side: PROVIDER, cost: COST, status: "negotiating" } })).result);
 console.log(
   "call:",
   (
@@ -37,8 +43,8 @@ console.log(
       for: CUSTOMER,
       to: "+3612651234",
       customer: "Kiss Anna",
-      job: "Yettel mobile plan, Yettel Max, 12 990 Ft a month, the loyalty period ended in March. Kiss Anna wants to pay less.",
-      asks: ["A lower monthly price for the same plan, or a cheaper plan with at least as much data"],
+      job: `${PROVIDER} ${WHAT}, ${COST}, the loyalty period has ended. Kiss Anna wants to pay less.`,
+      asks: ["A lower monthly price for the same service, or a cheaper plan with at least as much"],
     })
   ).result,
 );
