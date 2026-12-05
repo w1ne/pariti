@@ -65,6 +65,7 @@ function instructions(b: Brief) {
       `Go through their regular contracts one at a time: mobile phone, internet, energy (electricity, gas), insurance, rent, subscriptions. For each one they have, ask who the provider is, what they pay and how often, and when it renews or ends.`,
       `As soon as you know one, save it with track_deal, status found; update it by its id when you learn more. Keep their name and lasting facts with remember.`,
       `Then ask what they want most: pay less, better terms, less hassle, or a deadline to meet. Keep that with remember.`,
+      `Before you wrap up, offer the easy way to get their real bills: connecting their Gmail and Google Drive, so you find the bills yourself and come back with what you would negotiate. If they agree, call connect_google and tell them the link is waiting in their WhatsApp chat; you read only, and anything you write waits as a draft.`,
       `Never invent amounts, promise savings or give legal advice.`,
       `Keep the call under five minutes. At the end, repeat the list back in two sentences, say you will carry on in WhatsApp and they can send you bills there, say goodbye, then call report_outcome with reached_person true and a summary.`,
     ].join("\n");
