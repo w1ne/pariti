@@ -1,5 +1,5 @@
 // Stripe over its REST API (fetch, no SDK). Off unless STRIPE_SECRET_KEY is set: then nothing is sent and charges stay pending.
-// Test keys only outside production: a live key (sk_live_) is refused unless APP_URL is https://pariti.co.
+// Secret (sk_) or restricted (rk_) keys. Test keys only outside production: a live key is refused unless APP_URL is https://pariti.co.
 
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { stripeAmount, type BillingStore } from "./billing.ts";
@@ -8,13 +8,13 @@ type Env = Record<string, string | undefined>;
 export function stripeKey(env: Env = process.env): string | null {
   const k = env.STRIPE_SECRET_KEY?.trim();
   if (!k) return null;
-  if (!/^sk_(test|live)_/.test(k)) throw new Error("STRIPE_SECRET_KEY is not a secret key (sk_test_ or sk_live_).");
-  if (k.startsWith("sk_live_")) {
+  if (!/^[sr]k_(test|live)_/.test(k)) throw new Error("STRIPE_SECRET_KEY is not a secret or restricted key (sk_test_, sk_live_, rk_test_ or rk_live_).");
+  if (/^[sr]k_live_/.test(k)) {
     let host = "";
     try {
       host = new URL(env.APP_URL ?? "").hostname;
     } catch {}
-    if (host !== "pariti.co") throw new Error("Refusing sk_live_: only production (APP_URL=https://pariti.co) may use a live Stripe key.");
+    if (host !== "pariti.co") throw new Error("Refusing a live key: only production (APP_URL=https://pariti.co) may use a live Stripe key.");
   }
   return k;
 }

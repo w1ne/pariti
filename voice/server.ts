@@ -560,7 +560,7 @@ app.post("/composio", async (c) => {
 // The owner's pulse for the website's /admin page (the site has checked who is signed in).
 app.get("/admin/pulse", async (c) => c.json({ ...(await cachedPulse(process.env, () => calls.since(Date.now() - 7 * 86400_000), () => calls.chats())), billing: await billingPulse() }));
 // Savings and fees (billing.ts): also under /admin/billing on its own.
-const billingPulse = async () => ({ ...(await billing.summary()), stripe: stripeOn() ? (process.env.STRIPE_SECRET_KEY!.startsWith("sk_live_") ? "live" : "test") : "off", webhook: !!process.env.STRIPE_WEBHOOK_SECRET });
+const billingPulse = async () => ({ ...(await billing.summary()), stripe: stripeOn() ? (/^[sr]k_live_/.test(process.env.STRIPE_SECRET_KEY!) ? "live" : "test") : "off", webhook: !!process.env.STRIPE_WEBHOOK_SECRET });
 app.get("/admin/billing", async (c) => c.json({ ...(await billingPulse()), list: await billing.charges() }));
 
 // Stripe tells us a card was saved or a charge settled. Signed with STRIPE_WEBHOOK_SECRET; no secret header, so outside the secret middleware.
