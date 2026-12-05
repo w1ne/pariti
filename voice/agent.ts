@@ -568,11 +568,11 @@ const webSearchTool = createTool({
   execute: async (a) => webSearch(a.query).catch((e) => `FAILED: ${e instanceof Error ? e.message : e}`),
 });
 
-// The retention script (web/lib/negotiator.ts retentionScript): the customer's own provider, with numbers they gave in the chat.
+// A call to the customer's own provider with numbers they gave in the chat. It runs the prompt of a call to the current provider (web/lib/negotiator.ts retentionNegotiation).
 const callProvider = createTool({
   id: "call_provider",
   description:
-    "Phone the customer's own provider (mobile, internet, TV, energy) and negotiate a lower monthly price with the retention script, as an AI assistant calling for the customer. No document is needed. Only after the customer clearly told you to call and you have every field: ask for missing ones first, one question at a time. Never invent a number. The call never accepts a deal; every offer is sent to the customer when the call ends.",
+    "Phone the customer's own provider (mobile, internet, TV, energy) and negotiate a lower monthly price, as an AI assistant calling for the customer. No document is needed. Only after the customer clearly told you to call and you have every field: ask for missing ones first, one question at a time. Never invent a number. The call never accepts a deal; every offer is sent to the customer when the call ends.",
   inputSchema: z.object({
     phone: z.string().max(60).describe("The provider's number to call, with country code, like +3612345678"),
     customer_name: z.string().max(60),

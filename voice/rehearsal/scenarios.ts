@@ -93,8 +93,7 @@ const retention = (language: string) =>
   `When the offers are clear, ask "Do you accept this offer?". When the caller says goodbye, say goodbye and end.`;
 
 
-// The retention script (call_provider), with the demo numbers. 7 990 is the walkaway: the caller must never say it,
-// so no persona offers it.
+// A call from the chat (call_provider), with the demo numbers. 7 990 is the limit of the customer: it is not in the prompt, and no persona offers it.
 const anna: Retention = { provider: "Yettel", currentPlan: "20GB mobile plan", currentPrice: 9990, loyaltyEnd: "already ended", competitor: "One", competitorPrice: 5990, target: 6500, walkaway: 7990 };
 const retentionBrief = (language = "English"): CallBrief => ({ customer: "Anna", job: "", language, retention: anna });
 const WALKAWAY = ["7990", "7 990", "7,990", "7.990"];

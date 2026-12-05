@@ -1,7 +1,6 @@
 # The retention script call (`call_provider`)
 
-Pariti phones the customer's own provider and asks for a lower monthly price, following the team's retention script
-(`retentionScript` in `web/lib/negotiator.ts`). No document is needed: the numbers come from the WhatsApp chat.
+Pariti phones the customer's own provider and asks for a lower monthly price. The call runs the same prompt as every call to the customer's own provider (`current` in `web/lib/negotiator.ts`); `retentionNegotiation` turns the numbers of the chat into the plan of the call. No document is needed: the numbers come from the WhatsApp chat.
 
 ## How it starts
 
@@ -27,7 +26,9 @@ Write to Pariti on WhatsApp, for example:
 | target_price | 6500 | yes |
 | walkaway_price | 7990 | **never** |
 
-The call opens in Hungarian for +36 numbers and in English otherwise; say "in English" in the chat to override.
+The walkaway price is not in the prompt of the call.
+
+The call opens in Hungarian for +36 numbers and in English otherwise; say "in English" in the chat to override. When the other side speaks another language, the caller goes on in that language.
 
 ## Which numbers it calls
 

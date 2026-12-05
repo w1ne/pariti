@@ -59,8 +59,8 @@ export type Negotiation = {
   callback?: string; // kind "current": the only contact the agent may give for a call back
 };
 
-// The retention script: a call to the customer's own provider with fixed numbers that the customer gave in the chat.
-// It runs the team's script (retentionScript) word for word. Prices are monthly, in `currency`.
+// The numbers of a call from the chat (call_provider): the customer's own provider, with numbers that the customer gave.
+// The call runs the prompt of a call to the current provider: see retentionNegotiation. Prices are monthly, in `currency`.
 export type Retention = {
   provider: string;
   currentPlan: string;
@@ -69,7 +69,7 @@ export type Retention = {
   competitor: string;
   competitorPrice: number;
   target: number; // the goal price
-  walkaway: number; // the highest monthly price the customer would still consider. Never said aloud.
+  walkaway: number; // the highest monthly price the customer would still consider. It stays out of the prompt.
   currency?: string; // default "Ft"
 };
 
@@ -86,6 +86,9 @@ export const num = (n: number) => {
 const bare = (s: string) => s.trim().replace(/\.+$/, "");
 // The monthly price as said aloud: to the nearest hundred from 1000 up, else to the nearest whole number.
 const spokenPrice = (n: number) => num(n >= 1000 ? Math.round(n / 100) * 100 : Math.round(n));
+const LOWEST = "What is the lowest price you can give the customer today, and what do you need for it?";
+const matchRequest = (o: { company: string; monthly: number; currency: string }) =>
+  `The customer has an offer from ${bare(o.company)} for ${num(o.monthly)} ${o.currency} each month. Can you match that price?`;
 
 // ---- Shared pieces
 
@@ -120,9 +123,10 @@ const REPORT = `In report_outcome write only what was said on this call. Leave o
 const GOODBYE = `When you end the call, say only thank you and goodbye. Do not say that you end the call.`;
 const END = [
   ...RECORDINGS,
-  `After the last answer of a person, thank them, say goodbye, then call report_outcome.`,
+  `After the last answer of a person, do not sum up the call and do not say the offers back. Thank them, say goodbye, then call report_outcome.`,
   `Put each offer in offers, not in terms. Put what they said the customer can do in how_customer_can_do_it.`,
   `Every offer they made goes into offers: also an offer made at the end of the call, an offer above the goal, and an offer with a condition such as "only today". Write the condition in changes. Use the blocker no_offer only when offers is empty.`,
+  `In an offer, write discount_months 0 only when they said that the price stays the same, and loyalty_months 0 only when they said that there is no new loyalty period.`,
   REPORT,
   GOODBYE,
 ];
@@ -179,7 +183,7 @@ export function offPlan(kind: "generic" | "current" | "other", o: OffPlan) {
     `Do not confirm a debt and do not deny it. Never pay, and never give or take card data. Say: "I have no information about that. I will tell ${c}." In report_outcome, put it in message_for_customer.`,
     ``,
     `They offer something else.`,
-    `${kind === "generic" ? "" : `A different plan of the same ${o.service} is an offer: collect it like any offer. `}For a different product, say: "Today I ask only about ${o.service}. I will tell ${c}." In report_outcome, put the product in message_for_customer.`,
+    `${kind === "generic" ? "" : `A different plan for the same service is an offer: collect it like any offer. `}For a different product, say: "Today I ask only about ${o.service}. I will tell ${c}." In report_outcome, put the product in message_for_customer.`,
     ``,
     `They ask what price the customer wants, or what you think of the offer.`,
     `Say: "${C} decides. I collect the offers."`,
@@ -307,7 +311,7 @@ function current(b: CallBrief, n: Negotiation) {
     `- Is it the same plan? Ask: "Is it the same plan or a different one?" For a different plan, ask what changes.`,
     `- The loyalty period, when they did not say it. Ask: "Is there a new loyalty period? How many months?"`,
     `- The last valid day and the offer in writing. Ask: "How long is this offer available? Can you send it in writing to ${b.email ?? "the email address on the account"}?"`,
-    `When several offers have the same answer, ask one time for all of them. Ask about a one-time cost only when they talk about a fee, a device or an installation. The written offer has the rest: do not ask for it. Then say the exact price and the last valid day of each offer back one time, in one short sentence. Do step 4 before you say goodbye, also for an offer that comes late in the call.`,
+    `When several offers have the same answer, ask one time for all of them. Ask about a one-time cost only when they talk about a fee, a device or an installation. The written offer has the rest: do not ask for it. Do step 4 before you say goodbye, also for an offer that comes late in the call.`,
     ``,
     soft
       ? `About leaving, you may say only this, one time, after the first refusal, as a fact and not as a threat: ${p.leverage.line}`
@@ -351,7 +355,6 @@ function other(b: CallBrief, n: Negotiation) {
     ...(n.address ? [`- If the address can have it. The address is: ${n.address}. Ask in a turn of its own, with no other question: "Is it available at this address?" Then say only the city, the street and the house number, slowly. Leave out the postcode, the floor and the door unless they ask for them.`] : []),
     `- The last day of the offer. Ask: "How long is this offer available?"`,
     `When several plans have the same answer, ask one time for all of them. Do not ask how to order or how long the change takes.`,
-    `Step 4. Say the exact price and the last valid day of each offer back one time, in one short sentence.`,
     ``,
     `If they ask you to order now, say that the customer decides after reading it.`,
     ...never("my customer"),
@@ -375,57 +378,53 @@ export function retentionProblem(r: Retention): string | null {
   return null;
 }
 
-// The team's retention script with the customer's numbers filled in, plus the shared call endings (recordings,
-// report_outcome, goodbye) so that the result reaches the customer.
-export function retentionScript(b: CallBrief, r: Retention) {
-  const c = b.customer;
-  const ft = r.currency ?? "Ft";
-  const p = (n: number) => `${num(n)} ${ft}/month`;
-  const provider = r.provider;
-  return [
-    `You are Pariti, an AI assistant making a phone call on behalf of ${c}, a customer of ${provider}. You are talking to the provider's customer service or retention agent.`,
-    language(b.language),
-    ``,
-    `FACTS (use only these, never invent numbers):`,
-    `- Current plan: ${r.currentPlan} for ${p(r.currentPrice)}`,
-    `- Loyalty period ends: ${bare(r.loyaltyEnd)}`,
-    `- Competitor offer: ${r.competitor} offers a similar plan for ${p(r.competitorPrice)}`,
-    `- Goal price: ${p(r.target)}`,
-    `- Lowest acceptable deal: ${p(r.walkaway)}. NEVER say this number out loud.`,
-    ``,
-    `HOW TO NEGOTIATE:`,
-    `1. Say you are an AI assistant calling for ${c}. Ask if you're speaking to the right department for plan changes.`,
-    `2. Explain: the customer pays ${p(r.currentPrice)}, ${r.competitor} offers similar for ${p(r.competitorPrice)}, and the customer would prefer to stay if ${provider} can get close to that.`,
-    `3. If they refuse, calmly say the customer is seriously considering switching and ask whether the retention team has any better offer.`,
-    `4. When they make an offer, always ask: Is it permanent or temporary? Does it start a new loyalty period? When does it start?`,
-    `5. Ask for the goal price first. Move toward it step by step. Only consider offers at or below the lowest acceptable deal.`,
-    ``,
-    `RULES:`,
-    `- Never accept a deal yourself. When there's a good offer, repeat it back clearly and say: "I'll confirm this with ${c} and they will get back to you today."`,
-    `- If they ask for passwords, ID numbers, PINs or bank details, say ${c} will confirm their identity personally. Never make these up.`,
-    `- If they won't negotiate with an AI, thank them politely and end the call.`,
-    `- Keep each reply short: 1–2 sentences, like a real phone call.`,
-    `- At the end, summarise: the final offer, the conditions, and whether a new loyalty period applies.`,
-    ``,
-    `TRAPS TO WATCH FOR:`,
-    `- A temporary discount (for example only 6 months) is worth much less than a permanent one. Always ask what the price is after it ends.`,
-    `- A new loyalty period (12 or 24 months) is a real cost for the customer. Always point it out and prefer a permanent price with no new contract.`,
-    `- If the loyalty period has not ended yet, do not threaten to leave. Ask what is possible now and when a better offer becomes available.`,
-    `- Never agree to extra services, upgrades or add-ons.`,
-    ``,
-    `NEGOTIATION STRATEGY (MOST IMPORTANT):`,
-    `- Never stop at the first offer. Always make at least two counter-requests before wrapping up.`,
-    `- If an offer is above the lowest acceptable deal, politely say it is not enough and ask for more. Do not wrap up with that offer as the result.`,
-    `- If an offer requires a new loyalty period, always also ask: "What is the best price you can do without a new contract?" Collect both options.`,
-    `- Only wrap up when the representative has clearly said twice that this is their final offer, or when the offer reaches the goal price.`,
-    `- When you wrap up, list every offer on the table (price, permanent or temporary, contract or no contract) so the customer can choose. Never say which one the customer will take.`,
-    ``,
-    ...RECORDINGS,
-    `After the summary, thank them, say goodbye, then call report_outcome.`,
-    `In report_outcome put every offer they made in offers, also the ones above the lowest acceptable deal. For each offer: discount_months 0 when the price is permanent, otherwise the number of months and price_after_discount; loyalty_months 0 when there is no new contract, otherwise the months. Write prices exactly as they said them.`,
-    REPORT,
-    GOODBYE,
-  ].join("\n");
+// True when the customer said that the loyalty period is over: "already ended", "expired", "none", or a date before today.
+// Any other text counts as not over: then the caller does not talk about leaving.
+export function loyaltyOver(text: string, today: Date = new Date()): boolean {
+  const t = text.trim().toLowerCase();
+  if (/\bnot\b|n't/.test(t)) return false;
+  if (/\b(ended|expired)\b|^(already |it is |it's |is )?over$|^none\b|^no (loyalty|contract|commitment|fixed)/.test(t)) return true;
+  // Only clear dates: Date.parse accepts almost any text that ends with a number.
+  const day = /^(\d{4}-\d{2}-\d{2}|\d{1,2} [a-z]+ \d{4}|[a-z]+ \d{1,2},? \d{4})$/.test(t) ? Date.parse(t) : NaN;
+  return !Number.isNaN(day) && day < today.getTime();
+}
+
+// A call from the chat (call_provider) as a call of kind "current": the same prompt as every call to the customer's own provider.
+// The plan comes from the numbers, with no model. The requests ask for the lowest price first.
+// walkaway stays out: the caller cannot say a number that it does not know.
+export function retentionNegotiation(r: Retention, customer: string, today: Date = new Date()): Negotiation {
+  const currency = r.currency ?? "Ft";
+  const each = (n: number) => `${num(n)} ${currency} each month`;
+  const cheaper = r.competitorPrice < r.currentPrice;
+  const asks = [
+    ...(cheaper ? [{ price: r.competitorPrice, say: matchRequest({ company: r.competitor, monthly: r.competitorPrice, currency }) }] : []),
+    ...(cheaper && r.target === r.competitorPrice ? [] : [{ price: r.target, say: `Can you give ${each(r.target)}?` }]),
+  ].sort((a, b) => a.price - b.price);
+  const plan: Plan = {
+    goal: { ask: each(r.target), price: r.target, currency, source: null },
+    standards: [],
+    leverage: loyaltyOver(r.loyaltyEnd, today)
+      ? { line: "The loyalty period is over, and the customer can end the contract at any time.", weak: false }
+      : { line: "The customer can change the provider when the loyalty period is over.", weak: true },
+    brings: [],
+    trades: { accepts: [], keeps: [] },
+    theirWants: [],
+    questions: [],
+    requests: [...asks.map((a) => a.say), LOWEST],
+    stop: "",
+    mustNotSay: [],
+    unknown: [],
+  };
+  const name = bare(r.currentPlan);
+  return {
+    kind: "current",
+    company: r.provider,
+    service: /plan$/i.test(name) ? `the ${name}` : `the ${name} plan`,
+    now: { company: r.provider, plan: r.currentPlan, monthly: r.currentPrice, currency, loyalty: r.loyaltyEnd },
+    plan,
+    cheaper,
+    ...(cheaper ? { otherOffers: `${customer} has an offer from ${bare(r.competitor)} for ${each(r.competitorPrice)}.` } : {}),
+  };
 }
 
 // The call back after the customer picked an offer: say which one, learn how it is activated. The customer still confirms.
@@ -441,7 +440,7 @@ export function acceptanceScript(b: CallBrief, a: Acceptance) {
     `2. Say that ${c} wants this offer, and say the offer in one short sentence.`,
     `3. Check the offer with them: the monthly price, permanent or temporary, any new loyalty period, and when it starts. If anything differs from the offer above, do not agree: note it.`,
     `4. Ask what ${c} must do to activate it, and whether they can send it in writing.`,
-    `5. Repeat back what they said, then say: "${c} will confirm it with you personally." Thank them, say goodbye, then call report_outcome.`,
+    `5. Say: "${c} will confirm it with you personally." Thank them, say goodbye, then call report_outcome.`,
     ``,
     `RULES:`,
     `- Never sign, pay or confirm the contract yourself. ${c} confirms the change personally.`,
@@ -459,7 +458,7 @@ export function acceptanceScript(b: CallBrief, a: Acceptance) {
 
 export function callInstructions(b: CallBrief): string {
   if (b.acceptance) return acceptanceScript(b, b.acceptance);
-  if (b.retention) return retentionScript(b, b.retention);
+  if (b.retention) return current(b, retentionNegotiation(b.retention, b.customer));
   const n = b.negotiation;
   if (n?.kind === "current") return current(b, n);
   if (n?.kind === "other") return other(b, n);
@@ -487,7 +486,7 @@ export function planInstructions(i: PlanInput) {
     `- trades: accepts is what the customer said they accept, for example a new loyalty period. keeps is what they will not give up.`,
     `- theirWants: what ${i.company} probably wants. This part is a guess.`,
     `- questions: at most three questions to ask before any request. The caller already asks what ${i.company} can offer, so do not write that question. A question is there to learn what ${i.company} can do for this customer today. Never ask for a thing that the facts below already say, and never make a question from a rule or from legal words. Write each question as the caller says it on the phone: short, in common words, with "you" for ${i.company} and "the customer" for ${i.customer}, never the name. An employee who has the account of the customer open can answer it in one sentence. For example: "What discounts do you have for a customer whose loyalty period is over?"`,
-    `- requests: at most three requests. The first one is the goal. Each next one asks for a smaller thing. Each request asks for a different thing: never write one request two times in other words. Write each request as the caller says it to ${i.company} on the phone: the fact it rests on in one short sentence, then one short question, with "you" for ${i.company} and "the customer" for ${i.customer}, never the name. For example: "Your notice names 7490 HUF each month for the same plan. Can you give that price?" The last request is always: "What is the lowest price you can give the customer today, and what do you need for it?"`,
+    `- requests: at most three requests. The first one is the goal. Each next one asks for a smaller thing. Each request asks for a different thing: never write one request two times in other words. Write each request as the caller says it to ${i.company} on the phone: the fact it rests on in one short sentence, then one short question, with "you" for ${i.company} and "the customer" for ${i.customer}, never the name. For example: "Your notice names 7490 HUF each month for the same plan. Can you give that price?" The last request is always: "${LOWEST}"`,
     `- stop: when to stop. The goal is reached, or two refusals with a reason.`,
     `- mustNotSay: what the caller must not say: the limit of the customer, and anything that is not in the facts. Do not forbid talk about leaving here, unless weak is true.`,
     ``,
@@ -508,8 +507,7 @@ export function planInstructions(i: PlanInput) {
 
 // The request to match the cheapest offer of another provider goes first. The goal request is dropped when it asks for the same price.
 export function withMatch(plan: Plan, offer: { company: string; monthly: number; currency: string }): Plan {
-  const match = `The customer has an offer from ${bare(offer.company)} for ${num(offer.monthly)} ${offer.currency} each month. Can you match that price?`;
-  return { ...plan, requests: [match, ...(plan.goal.price === offer.monthly ? plan.requests.slice(1) : plan.requests)] };
+  return { ...plan, requests: [matchRequest(offer), ...(plan.goal.price === offer.monthly ? plan.requests.slice(1) : plan.requests)] };
 }
 
 // A goal price must be a figure from the facts; at most three questions.
