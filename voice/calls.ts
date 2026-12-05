@@ -63,6 +63,27 @@ export function callStore(dir: string) {
       await db.execute({ sql: "UPDATE calls SET audio_path = ? WHERE id = ?", args: [`${id}.${ext}`, id] });
       return true;
     },
+    // Every call since a time: the owner's pulse (admin page). No transcripts.
+    async since(ms: number): Promise<{ kind: string; direction: string; started_at: number; duration_s: number }[]> {
+      await ready;
+      const { rows } = await db.execute({ sql: "SELECT kind, direction, started_at, duration_s FROM calls WHERE started_at >= ?1 OR id IN (SELECT id FROM calls c WHERE started_at = (SELECT MAX(started_at) FROM calls WHERE kind = c.kind))", args: [ms] });
+      return rows.map((r: any) => ({ kind: String(r.kind), direction: String(r.direction), started_at: Number(r.started_at), duration_s: Number(r.duration_s) }));
+    },
+    // Our own signup numbers: when each chat started and whether Google is connected (the chat memory's threads).
+    // WhatsApp chats are `chat-<number>`; website visitors have a key that starts with 0.
+    async chats(): Promise<{ at: number; whatsapp: boolean; google: boolean }[]> {
+      await ready;
+      try {
+        const { rows } = await db.execute("SELECT id, createdAt, metadata FROM mastra_threads WHERE id LIKE 'chat-%'");
+        return rows.map((r: any) => {
+          let m: any = {};
+          try { m = JSON.parse(String(r.metadata ?? "{}")); } catch {}
+          return { at: Date.parse(String(r.createdAt)) || Number(r.createdAt) || 0, whatsapp: /^chat-[1-9]/.test(String(r.id)), google: !!m.google };
+        });
+      } catch {
+        return []; // no chats yet: the memory's table does not exist
+      }
+    },
     async list(owner: string): Promise<Call[]> {
       await ready;
       const { rows } = await db.execute({ sql: "SELECT * FROM calls WHERE owner = ? ORDER BY started_at DESC LIMIT 200", args: [digits(owner)] });
