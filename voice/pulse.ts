@@ -76,13 +76,13 @@ async function cloudflare(env: Env, now: number) {
   const to = new Date(now).toISOString().slice(0, 10);
   const since = new Date(now - 7 * 86400_000).toISOString();
   const zone = { zoneTag: env.CF_ZONE_ID };
-  const top = (dim: string) =>
-    gql(t, `query($zoneTag:String!,$since:Time!){viewer{zones(filter:{zoneTag:$zoneTag}){g:httpRequestsAdaptiveGroups(limit:8,filter:{datetime_geq:$since,requestSource:"eyeball"},orderBy:[count_DESC]){count dimensions{${dim}}}}}}`, { ...zone, since }).then((d) => (d.viewer.zones[0]?.g ?? []).map((r: any) => ({ name: r.dimensions[dim] || "(none)", requests: r.count })));
+  const top = (dim: string, only = "") =>
+    gql(t, `query($zoneTag:String!,$since:Time!){viewer{zones(filter:{zoneTag:$zoneTag}){g:httpRequestsAdaptiveGroups(limit:8,filter:{datetime_geq:$since,requestSource:"eyeball"${only}},orderBy:[count_DESC]){count dimensions{${dim}}}}}}`, { ...zone, since }).then((d) => (d.viewer.zones[0]?.g ?? []).map((r: any) => ({ name: r.dimensions[dim] || "(none)", requests: r.count })));
   const [days, paths, countries, referrers, worker] = await Promise.allSettled([
     gql(t, `query($zoneTag:String!,$from:Date!,$to:Date!){viewer{zones(filter:{zoneTag:$zoneTag}){d:httpRequests1dGroups(limit:7,filter:{date_geq:$from,date_leq:$to},orderBy:[date_ASC]){dimensions{date} sum{requests pageViews} uniq{uniques}}}}}`, { ...zone, from, to }).then((d) =>
       (d.viewer.zones[0]?.d ?? []).map((r: any) => ({ date: r.dimensions.date, visitors: r.uniq.uniques, pageViews: r.sum.pageViews, requests: r.sum.requests })),
     ),
-    top("clientRequestPath"),
+    top("clientRequestPath", `,edgeResponseContentTypeName:"html"`), // pages, not scripts and fonts
     top("clientCountryName"),
     top("clientRefererHost"),
     env.CF_ACCOUNT_ID
