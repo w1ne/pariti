@@ -73,7 +73,10 @@ export type Retention = {
   currency?: string; // default "Ft"
 };
 
-export type CallBrief = { customer: string; job: string; language: string; email?: string; bestOffer?: string; asks?: string[]; negotiation?: Negotiation; retention?: Retention };
+// A call back to accept an offer that the customer picked with a tap. offer: the offer in words, written by code.
+export type Acceptance = { provider: string; offer: string };
+
+export type CallBrief = { customer: string; job: string; language: string; email?: string; bestOffer?: string; asks?: string[]; negotiation?: Negotiation; retention?: Retention; acceptance?: Acceptance };
 
 // 9990 -> "9 990". No rounding: prices are shown as given.
 export const num = (n: number) => {
@@ -425,7 +428,37 @@ export function retentionScript(b: CallBrief, r: Retention) {
   ].join("\n");
 }
 
+// The call back after the customer picked an offer: say which one, learn how it is activated. The customer still confirms.
+export function acceptanceScript(b: CallBrief, a: Acceptance) {
+  const c = b.customer;
+  return [
+    `You are Pariti, an AI assistant making a phone call on behalf of ${c}, a customer of ${a.provider}. You call back about an offer that ${a.provider} made to ${c} on an earlier call.`,
+    language(b.language),
+    ``,
+    `The offer ${c} picked: ${bare(a.offer)}.`,
+    ``,
+    `1. Say you are an AI assistant calling for ${c}, about the offer from the earlier call. Ask if you're speaking to the right department for plan changes.`,
+    `2. Say that ${c} wants this offer, and say the offer in one short sentence.`,
+    `3. Check the offer with them: the monthly price, permanent or temporary, any new loyalty period, and when it starts. If anything differs from the offer above, do not agree: note it.`,
+    `4. Ask what ${c} must do to activate it, and whether they can send it in writing.`,
+    `5. Repeat back what they said, then say: "${c} will confirm it with you personally." Thank them, say goodbye, then call report_outcome.`,
+    ``,
+    `RULES:`,
+    `- Never sign, pay or confirm the contract yourself. ${c} confirms the change personally.`,
+    `- If they ask for passwords, ID numbers, PINs, codes or bank details, say ${c} will confirm their identity personally. Never make these up.`,
+    `- Never agree to extra services, upgrades or add-ons, or to a different price.`,
+    `- If they won't talk to an AI, ask how ${c} can activate the offer, thank them and end the call.`,
+    `- Keep each reply short: 1–2 sentences.`,
+    ``,
+    ...RECORDINGS,
+    `In report_outcome put the offer as they confirmed it in offers, and in how_customer_can_do_it what ${c} must do to activate it.`,
+    REPORT,
+    GOODBYE,
+  ].join("\n");
+}
+
 export function callInstructions(b: CallBrief): string {
+  if (b.acceptance) return acceptanceScript(b, b.acceptance);
   if (b.retention) return retentionScript(b, b.retention);
   const n = b.negotiation;
   if (n?.kind === "current") return current(b, n);

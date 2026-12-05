@@ -40,7 +40,8 @@ type Pending =
   | { kind: "draft"; deal?: number; text: string; version: number; at: number }
   | { kind: "offer"; deal?: number; offers: OfferIn[]; at: number }
   | { kind: "call"; deal: number; to: string; customer: string; at: number }
-  | { kind: "retention"; brief: RetentionCall; at: number };
+  | { kind: "retention"; brief: RetentionCall; at: number; deal?: number }
+  | { kind: "accept"; deal: number; offer: string; to: string; at: number };
 // A retention script call (call_provider in agent.ts), waiting for the person's tap. Never dialed without it.
 export type RetentionCall = { to: string; customer: string; job: string; language?: string; retention: Retention };
 // An offer as the agent or a call reports it. Amounts come from the other side, never from the model's sums.
@@ -141,6 +142,17 @@ const T = {
     lockShort: (m: number) => `${m}-month commitment`,
     tempShort: "temporary price",
     doneText: (o: string) => `Done: you have a new price with ${o}. Keep their written confirmation.`,
+    secOffers: "Offers waiting",
+    secContracts: "Your contracts",
+    secWon: "Won",
+    dashRow: "🌐 Open dashboard",
+    dashDesc: "pariti.co: every deal, offer and call",
+    seeOffers: "See offers",
+    offersLine: (n: number, best: string) => `Offers: ${n}, best ${best}`,
+    wonLine: (before: string, after: string) => `Won: ${before} → ${after}`,
+    acceptHow: (l: string, o: string) => `How should I tell ${o} that you want *${l}*? Nothing is accepted until you confirm it with them yourself.`,
+    callBack: "📞 Call back",
+    noOffers: "There are no open offers for this deal any more.",
   },
   Hungarian: {
     dealsBody: "A szerződéseid. Válassz egyet, és megmutatom, mit tehetünk vele.",
@@ -212,6 +224,17 @@ const T = {
     lockShort: (m: number) => `${m} hónap hűségidő`,
     tempShort: "ideiglenes ár",
     doneText: (o: string) => `Kész: új árad van itt: ${o}. Őrizd meg az írásos visszaigazolást.`,
+    secOffers: "Várakozó ajánlatok",
+    secContracts: "A szerződéseid",
+    secWon: "Megnyert",
+    dashRow: "🌐 Irányítópult",
+    dashDesc: "pariti.co: minden szerződés, ajánlat és hívás",
+    seeOffers: "Ajánlatok",
+    offersLine: (n: number, best: string) => `Ajánlatok: ${n}, legjobb ${best}`,
+    wonLine: (before: string, after: string) => `Megnyerve: ${before} → ${after}`,
+    acceptHow: (l: string, o: string) => `Hogyan mondjam meg ${o} felé, hogy a *${l}* ajánlatot kéred? Semmi sincs elfogadva, amíg te magad meg nem erősíted náluk.`,
+    callBack: "📞 Visszahívás",
+    noOffers: "Ehhez a szerződéshez már nincs nyitott ajánlat.",
   },
 };
 export const text = (l: Lang) => T[l];
@@ -313,24 +336,41 @@ export function numbered(state: RichState | undefined, body: string) {
 
 const demoMark = (d: Deal, l: Lang) => (d.demo ? `${T[l].demo} · ` : "");
 
+// Open offers: offers kept on a deal that is not agreed, lost or dropped.
+export const openOffers = (d: Deal) => (["agreed", "no_deal", "dropped"].includes(d.status) ? [] : (d.offers ?? []));
+const bestOffer = (d: Deal) => openOffers(d).filter((o) => o.amount != null).sort((a, b) => a.amount! - b.amount!)[0];
+
+// Three sections, newest first: offers waiting for a choice, contracts, and deals won; then the dashboard link.
 export function dealsList(deals: Deal[], l: Lang, question?: string): Rich | string {
   const t = T[l];
   if (!deals.length) return t.dealsEmpty;
-  const shown = deals.slice(-LIMITS.rows);
+  const row = (d: Deal): Row => {
+    const best = bestOffer(d);
+    const won = d.status === "agreed" && d.newAmount != null;
+    const line = won ? price(d.newAmount!, d.currency, l) : best ? t.offersLine(openOffers(d).length, price(best.amount!, d.currency, l)) : [dealCost(d, l), statusText(d, l)].filter(Boolean).join(" · ");
+    return { id: `d:${d.id}`, title: cut(d.other ? `${d.other} ${d.what}` : d.what, LIMITS.rowTitle), description: cut(demoMark(d, l) + line, LIMITS.rowDescription) };
+  };
+  const newest = [...deals].reverse();
+  const groups: [string, Deal[]][] = [
+    [t.secOffers, newest.filter((d) => openOffers(d).length)],
+    [t.secContracts, newest.filter((d) => !openOffers(d).length && d.status !== "agreed")],
+    [t.secWon, newest.filter((d) => d.status === "agreed")],
+  ];
+  let room = LIMITS.rows - 1; // one row stays for the dashboard
+  const sections = groups
+    .map(([title, ds]) => {
+      const rows = ds.slice(0, room).map(row);
+      room -= rows.length;
+      return { title: cut(title, LIMITS.sectionTitle), rows };
+    })
+    .filter((s) => s.rows.length);
+  sections.push({ title: "pariti.co", rows: [{ id: "web", title: t.dashRow, description: t.dashDesc }] });
   return {
     kind: "list",
     header: deals.some((d) => d.demo) ? `${t.dealsHeader} (${t.demo})` : t.dealsHeader,
     body: question || t.dealsBody,
     button: t.dealsButton,
-    sections: [
-      {
-        rows: shown.map((d) => ({
-          id: `d:${d.id}`,
-          title: d.other ? `${d.other} ${d.what}` : d.what,
-          description: demoMark(d, l) + [dealCost(d, l), statusText(d, l)].filter(Boolean).join(" · "),
-        })),
-      },
-    ],
+    sections,
   };
 }
 
@@ -343,14 +383,16 @@ export function dealCard(d: Deal, l: Lang): Rich {
     d.goal && t.goal[d.goal],
     d.maxPrice != null && `${t.maxPrice}: ${price(d.maxPrice, d.currency, l)}`,
     `${t.status}: ${statusText(d, l)}`,
+    bestOffer(d) && t.offersLine(openOffers(d).length, price(bestOffer(d)!.amount!, d.currency, l)),
+    d.status === "agreed" && d.amount != null && d.newAmount != null && t.wonLine(price(d.amount, d.currency, l), price(d.newAmount, d.currency, l)),
   ];
   return {
     kind: "buttons",
     header: d.demo ? t.demo : undefined,
     body: lines.filter(Boolean).join("\n"),
     buttons: [
-      { id: `n:${d.id}`, title: t.negotiate },
-      { id: `r:${d.id}`, title: t.remind },
+      openOffers(d).length ? { id: `o:${d.id}`, title: t.seeOffers } : { id: `n:${d.id}`, title: t.negotiate },
+      d.status === "agreed" ? { id: "web", title: cut(t.dashRow, LIMITS.buttonTitle) } : { id: `r:${d.id}`, title: t.remind },
       { id: "x", title: t.notNow },
     ],
   };
@@ -499,7 +541,7 @@ export async function callResult(d: Deal, text: string, outcome: any, c: TapCtx)
   const raw: any[] = Array.isArray(outcome?.offers) ? outcome.offers : [];
   const offers: OfferIn[] = raw
     .filter((o) => Number.isFinite(Number(o?.monthly_price)) && Number(o.monthly_price) > 0)
-    .filter((o) => !o.currency || !d.currency || String(o.currency).toUpperCase() === d.currency) // other currencies cannot be compared
+    .filter((o) => !o.currency || !d.currency || sameCurrency(String(o.currency), d.currency)) // other currencies cannot be compared
     .slice(0, 3)
     .map((o) => {
       const lock = Number(o.loyalty_months) > 0 ? Number(o.loyalty_months) : null;
@@ -515,17 +557,36 @@ export async function callResult(d: Deal, text: string, outcome: any, c: TapCtx)
         detail: [after, once, o.changes ? String(o.changes) : ""].filter(Boolean).join(" · ").slice(0, 80) || undefined,
       };
     });
-  if (offers.length < 2) return void (await c.send(c.from, text));
+  if (!offers.length) {
+    await c.send(c.from, text.slice(0, 1500));
+    await c.agent(`[The call to ${d.other ?? d.what} for deal #${d.id} ended with no offer; the person has the summary above. Update the deal with track_deal and suggest one next step.]`);
+    return;
+  }
   await c.send(c.from, `${t.callEnded} ${outcome?.summary ?? ""}`.trim());
   await c.setDeal(d.id, { status: "negotiating" });
   await showOffers(c, d, t.offersAsk(d.other ?? d.what), offers);
 }
 
 const cap = (x: string) => x.charAt(0).toUpperCase() + x.slice(1);
+// "Ft", "forint" and "HUF" are one currency.
+export const sameCurrency = (a: string, b: string) => {
+  const iso = (x: string) => (/^(ft|huf|forints?|forint)$/i.test(x.trim()) ? "HUF" : x.trim().toUpperCase());
+  return iso(a) === iso(b);
+};
+
+// The offers stay on the deal, so the list and the deal card can show them again later.
+async function keepOffers(from: string, dealId: number, offers: OfferIn[]) {
+  const all = await A.dealsOf(from);
+  const d = all.find((x) => x.id === dealId);
+  if (!d) return;
+  d.offers = offers.map((o) => ({ label: o.label, amount: o.amount, detail: o.detail, lockInMonths: o.lockInMonths ?? null, permanent: o.permanent, at: Date.now() }));
+  await A.saveDeals(from, all);
+}
 
 // The offers card, then the choice: buttons for two offers, a list for three.
 export async function showOffers(c: { from: string; lang: Lang; state: RichState; send: Send }, d: Deal | undefined, question: string, offers: OfferIn[]) {
   const t = T[c.lang];
+  if (d) await keepOffers(c.from, d.id, offers);
   const priced = offers.every((o) => o.amount != null);
   const pictured =
     !!d && priced && (await sendCard(c.from, { kind: "offers", ...base(d, c.lang), amount: d.amount, offers: offers.map((o): CardOffer => ({ label: cut(o.label, 24), amount: o.amount!, detail: o.detail, lockInMonths: o.lockInMonths ?? null, permanent: o.permanent })) }, c.send));
@@ -603,7 +664,7 @@ export function offerChoice(s: RichState, l: Lang, a: { deal?: Deal; question: s
 }
 
 // The card to approve a retention script call: number, provider and the numbers, with [Approve call] [Cancel].
-export async function askRetentionCall(from: string, send: Send, brief: RetentionCall) {
+export async function askRetentionCall(from: string, send: Send, brief: RetentionCall, deal?: number) {
   const m = await A.meta(from);
   const state: RichState = m.rich ?? {};
   const l = langOf(from, m.settings?.language);
@@ -611,7 +672,7 @@ export async function askRetentionCall(from: string, send: Send, brief: Retentio
   prune(state);
   for (const [k, p] of Object.entries(state.pending ?? {})) if (p.kind === "retention") delete state.pending![k];
   const n = nonce();
-  (state.pending ??= {})[n] = { kind: "retention", brief, at: Date.now() };
+  (state.pending ??= {})[n] = { kind: "retention", brief, at: Date.now(), deal };
   const r = brief.retention;
   // The number to dial comes first and is on the button, set by code. Each text field is one short plain line,
   // so it cannot push the number out of view or fake a line of the card.
@@ -652,6 +713,18 @@ export async function tap(id: string, c: TapCtx): Promise<boolean | string> {
   const deal = (n: string) => c.deals.find((d) => d.id === Number(n));
   const [kind, a, b] = id.split(":");
   if (kind === "x") return void (await c.send(c.from, t.ok)), true;
+  if (kind === "web") {
+    const link = await A.dashboardLink(c.from).catch(() => "");
+    await c.send(c.from, link ? `${t.dashRow}: ${link}` : t.expired);
+    return true;
+  }
+  if (kind === "o") {
+    const d = deal(a);
+    const offers = d ? openOffers(d) : [];
+    if (!d || !offers.length) return void (await c.send(c.from, t.noOffers)), true;
+    await showOffers(c, d, t.offersAsk(d.other ?? d.what), offers.slice(0, 3));
+    return true;
+  }
   if (kind === "d") {
     const d = deal(a);
     if (!d) return void (await c.send(c.from, t.expired)), true;
@@ -708,6 +781,26 @@ export async function tap(id: string, c: TapCtx): Promise<boolean | string> {
     await c.send(c.from, t.cancelled);
     return true;
   }
+  if (p.kind === "accept") {
+    if (b !== "call") return void (await c.send(c.from, t.cancelled)), true;
+    const d = c.deals.find((x) => x.id === p.deal);
+    // Only the number shown on the button, and only while the deal still has that number.
+    const to = callableNumber(p.to);
+    if (!d || !to || !inCallCountry(to) || !d.otherPhone || callableNumber(d.otherPhone) !== to) return void (await c.send(c.from, t.expired)), true;
+    if (!c.phone) return void (await c.send(c.from, t.noPhoneLine)), true;
+    if (!callAllowed(c.from)) return void (await c.send(c.from, t.tooManyCalls)), true;
+    const who = d.other ?? d.what;
+    await c.send(c.from, t.calling(who));
+    try {
+      await c.phone.callOtherSide(
+        { to, customer: c.name ?? "the customer", job: `the offer for ${d.what}`, asks: [], for: c.from.replace(/\D/g, ""), acceptance: { provider: who, offer: p.offer }, anyNumber: true },
+        (text, outcome) => void A.otherSideEnded(c.from, text, outcome).catch((e) => console.error("call result:", e)),
+      );
+    } catch (e) {
+      await c.send(c.from, t.callFailed(e instanceof Error ? e.message : "unknown error"));
+    }
+    return true;
+  }
   if (p.kind === "retention") {
     if (b !== "call") return void (await c.send(c.from, t.cancelled)), true;
     const to = callableNumber(p.brief.to);
@@ -717,9 +810,11 @@ export async function tap(id: string, c: TapCtx): Promise<boolean | string> {
     await c.send(c.from, t.calling(p.brief.retention.provider));
     try {
       // The person approved this exact number and brief: only now may it pass the test lock (anyNumber).
+      const dealId = p.deal;
       const result = await c.phone.callOtherSide({ ...p.brief, to, asks: [], for: c.from.replace(/\D/g, ""), anyNumber: true }, (text, outcome) =>
-        void A.otherSideEnded(c.from, text, outcome).catch((e) => console.error("call result:", e)),
+        void (dealId != null ? reportedCall(c.from, dealId, text, outcome, c.send, c.phone) : A.otherSideEnded(c.from, text, outcome)).catch((e) => console.error("call result:", e)),
       );
+      if (dealId != null) await c.setDeal(dealId, { status: "negotiating" });
       console.log(`retention call approved for …${c.from.slice(-4)}: ${result}`);
     } catch (e) {
       await c.send(c.from, t.callFailed(e instanceof Error ? e.message : "unknown error"));
@@ -770,6 +865,17 @@ export async function tap(id: string, c: TapCtx): Promise<boolean | string> {
   if (p.deal) {
     await c.setDeal(p.deal, { status: "negotiating" });
     c.state.accepting = { deal: p.deal, amount: o.amount, label: name, at: Date.now() };
+  }
+  // With a number to call: ask how to tell them, a call back or a message. The call back says only the offer, in code's words.
+  const callable = d?.otherPhone ? callableNumber(d.otherPhone) : null;
+  if (d && callable && inCallCountry(callable) && c.phone) {
+    const offer = [o.amount != null ? `${price(o.amount, d.currency, c.lang)} ${t.perMonth}` : cut(o.label, 40), (o.lockInMonths ?? 0) > 0 ? t.lockShort(o.lockInMonths!) : t.noLock, o.permanent === false ? t.tempShort : ""].filter(Boolean).join(", ");
+    const n = nonce();
+    (c.state.pending ??= {})[n] = { kind: "accept", deal: d.id, offer, to: callable, at: Date.now() };
+    // The number is on the button: the tap approves exactly this number.
+    await sendRich(c.from, { kind: "buttons", body: `${t.acceptHow(name, d.other ?? d.what)}
+📞 ${callable}`, buttons: [{ id: `a:${n}:call`, title: cut(`📞 ${callable}`, LIMITS.buttonTitle) }, { id: `w:${d.id}`, title: t.writeThem }, { id: "x", title: t.notNow }] }, c.send, c.state, c.lang);
+    return true;
   }
   await c.agent(`[They picked offer ${name}${o.detail ? ` (${o.detail})` : ""}${p.deal ? ` for deal #${p.deal}` : ""}. Write the short message to ${d?.other ?? "the other side"} accepting exactly this offer, in their language, and show it with approve_draft. Nothing is accepted until they approve.]`);
   return true;
@@ -869,10 +975,10 @@ export async function richAct(name: string, a: any, c: { from: string; lang: Lan
 // Tools that put buttons or a list in front of the person: after them the agent's turn ends.
 export const HANDS_OVER = new Set(["show_deals", "approve_draft", "offer_choice", "askWithButtons"]);
 
-export const RICH_PROMPT = `Buttons and lists: show_deals shows their deals as a tappable list (also to ask which one to work on). Every message meant for the other side goes through approve_draft, written in the other side's language (Hungarian for Hungarian companies), with a translation when that is not the person's chat language: they approve it with a tap, never by typing yes, and nothing reaches the other side before that. When there are two options, use offer_choice. A note like [Tapped …] means they tapped a button; act on it. Hungarian mobile operators are Yettel, Telekom and One (One is the former Vodafone Hungary: never call it Vodafone).`;
+export const RICH_PROMPT = `Buttons and lists: show_deals shows their deals as a tappable list (also to ask which one to work on): offers waiting, contracts, deals won, and a row that opens their pariti.co dashboard. Use it whenever they ask to see their contracts, deals, offers or bills. Every message meant for the other side goes through approve_draft, written in the other side's language (Hungarian for Hungarian companies), with a translation when that is not the person's chat language: they approve it with a tap, never by typing yes, and nothing reaches the other side before that. When there are two options, use offer_choice. A note like [Tapped …] means they tapped a button; act on it. Hungarian mobile operators are Yettel, Telekom and One (One is the former Vodafone Hungary: never call it Vodafone).`;
 
 // Typed commands that show the deals list.
-export const DEALS_COMMAND = /^(my deals|deals|my contracts|szerződéseim|szerződések|előfizetéseim)[.!]?$/i;
+export const DEALS_COMMAND = /^((show( me)?( all)?( my)? )?(deals|contracts|offers|bills)|my (deals|contracts|offers|bills)|show|menu|mutasd|menü|ajánlatok|szerződéseim|szerződések|előfizetéseim)[.!]?$/i;
 
 // --- Demo deals: "demo" loads five clearly labelled DEMO deals into the person's own list, "demo off" removes only them.
 // Only with DEMO_COMMAND=1 (the dev server), so testers have deals to show without real contracts.

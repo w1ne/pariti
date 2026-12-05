@@ -47,3 +47,13 @@ node --env-file=.env rehearsal/run.ts --interactive retention-script            
 ```
 
 Each run checks that the agent never says the walkaway price and that every offer ends up in the report.
+
+## Deals in WhatsApp
+
+- Write *deals*, *show*, *my contracts*, *offers* or *menu* (Hungarian: *szerződéseim*, *mutasd*, *ajánlatok*), or ask in your own words:
+  a list with **Offers waiting**, **Your contracts** and **Won**, and a row that sends the pariti.co dashboard link.
+- Tap a deal: its card. With offers it has **See offers**: the offers card and buttons A / B / Decline.
+- Pick an offer: **📞 Call back** (Pariti calls the provider, says which offer the customer wants and asks how to activate it;
+  the customer still confirms it personally) or **✉️ Write to them** (a message to approve).
+- A `call_provider` call is saved as a deal, so its offers come back as the offers card and stay on the deal (`Deal.offers`).
+- The dashboard (pariti.co/app) shows the same offers and wins, with a link back to WhatsApp to choose.
