@@ -35,7 +35,7 @@ if [ "$work" -gt 0 ]; then
   echo "update of$stale: still $work running after ${waited}s, replacing anyway"
 fi
 echo "update of$stale: replacing (waited ${waited}s)"
-docker compose up -d --no-deps --force-recreate $stale
+for s in $stale; do docker compose up -d --no-deps --force-recreate "$s"; done # one at a time: neither waits on the other
 echo "$want" > .settings-applied
 rm -f .update-waiting
 # Done when the new copies answer again.
