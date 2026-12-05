@@ -613,15 +613,18 @@ export async function askRetentionCall(from: string, send: Send, brief: Retentio
   const n = nonce();
   (state.pending ??= {})[n] = { kind: "retention", brief, at: Date.now() };
   const r = brief.retention;
-  const ft = r.currency ?? "Ft";
+  // The number to dial comes first and is on the button, set by code. Each text field is one short plain line,
+  // so it cannot push the number out of view or fake a line of the card.
+  const plain = (x: string) => cut(String(x ?? "").replace(/[\r\n\t*_~`]+/g, " ").replace(/\s+/g, " "), 40);
+  const ft = plain(r.currency ?? "Ft");
   const body = [
-    `*${r.provider}* · ${brief.to}`,
-    `${r.currentPlan}: ${num(r.currentPrice)} ${ft} → goal ${num(r.target)} ${ft}`,
-    `${r.competitor}: ${num(r.competitorPrice)} ${ft} · loyalty: ${r.loyaltyEnd}`,
+    `📞 ${brief.to}`,
+    `${plain(r.provider)}: ${plain(r.currentPlan)}, ${num(r.currentPrice)} ${ft} → goal ${num(r.target)} ${ft}`,
+    `${plain(r.competitor)}: ${num(r.competitorPrice)} ${ft} · loyalty: ${plain(r.loyaltyEnd)}`,
     `Your limit (never said): ${num(r.walkaway)} ${ft}`,
-    `Calling for ${brief.customer}. Nothing is accepted for you.`,
+    `Calling for ${plain(brief.customer)}. Nothing is accepted for you.`,
   ].join("\n");
-  await sendRich(from, { kind: "buttons", header: t.callHeader, body: cut(body, LIMITS.buttonBody), buttons: [{ id: `a:${n}:call`, title: t.approveCall }, { id: `a:${n}:no`, title: t.cancel }] }, send, state, l);
+  await sendRich(from, { kind: "buttons", header: t.callHeader, body: cut(body, LIMITS.buttonBody), buttons: [{ id: `a:${n}:call`, title: cut(`📞 ${brief.to}`, LIMITS.buttonTitle) }, { id: `a:${n}:no`, title: t.cancel }] }, send, state, l);
   await A.setMeta(from, { rich: state });
 }
 
