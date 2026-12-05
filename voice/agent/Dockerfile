@@ -5,4 +5,6 @@ WORKDIR /app
 COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-dev
 COPY bot.py phone.py recording.py ./
+ARG GIT_SHA=unknown
+ENV GIT_SHA=$GIT_SHA
 CMD ["uv", "run", "--no-sync", "bot.py"]
