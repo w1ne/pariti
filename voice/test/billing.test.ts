@@ -66,6 +66,28 @@ test("monthly plan: first charge at once, one more each month, none twice, ends 
   assert.equal(v.plans[0].totalSaved, 5297 * 3);
 });
 
+test("a deleted account: plans end with their words cleared, unpaid charges and the Stripe link go, paid charges stay", async () => {
+  const s = store();
+  const start = Date.UTC(2026, 0, 5);
+  await s.createPlan("3600000006", 1, plan({ amount: 100, newAmount: 80, currency: "EUR" }, T)!, "yes, take it", start);
+  await s.accrue(Date.UTC(2026, 1, 6));
+  const [feb, jan] = await s.charges("3600000006");
+  await s.setCharge(jan.id, { status: "paid" });
+  await s.setCustomer("3600000006", "cus_test", "pm_test");
+  await s.createPlan("3600000007", 1, plan({ amount: 100, newAmount: 80, currency: "EUR" }, T)!, "ok", start); // someone else
+  assert.equal(await s.forget("3600000006"), "cus_test");
+  assert.deepEqual((await s.charges("3600000006")).map((c) => [c.id, c.status]), [[jan.id, "paid"]]);
+  assert.ok(feb.status === "pending");
+  assert.equal(await s.customer("3600000006"), null);
+  const [p] = await s.plans("3600000006");
+  assert.equal(p.active, false);
+  assert.equal(p.evidence, "");
+  await s.accrue(Date.UTC(2026, 6, 6));
+  assert.equal((await s.charges("3600000006")).length, 1);
+  assert.equal((await s.plans("3600000007"))[0].active, true);
+  assert.equal(await s.forget("3600000006"), null);
+});
+
 test("upfront plan is one charge; an ended plan makes no more", async () => {
   const s = store();
   const start = Date.UTC(2026, 0, 1);

@@ -16,6 +16,15 @@ test("a short link stands for its owner for 7 days, and nothing else opens", asy
   assert.equal(await s.owner("' OR 1=1 --", now), null);
 });
 
+test("a deleted account's links stop working; other people's stay", async () => {
+  const s = linkStore(mkdtempSync(join(tmpdir(), "links-")));
+  const mine = await s.create("36201234567");
+  const theirs = await s.create("36209876543");
+  await s.removeOwner("36201234567");
+  assert.equal(await s.owner(mine), null);
+  assert.equal(await s.owner(theirs), "36209876543");
+});
+
 test("a code also tells when it expires, for the website's cookie", async () => {
   const s = linkStore(mkdtempSync(join(tmpdir(), "links-")));
   const now = Date.UTC(2026, 11, 5);

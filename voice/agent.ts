@@ -15,7 +15,7 @@ import { linkStore } from "./links.ts";
 import { callStore } from "./calls.ts";
 import { documentStore, renderPdf } from "./documents.ts";
 import { billingStore, feeTerms, plan as feePlan, roundMoney } from "./billing.ts";
-import { checkoutLink } from "./stripe.ts";
+import { checkoutLink, deleteCustomer } from "./stripe.ts";
 import { Memory } from "@mastra/memory";
 import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import * as G from "./google.ts";
@@ -1073,6 +1073,10 @@ export async function changeAccount(from: string, a: { settings?: Settings; forg
     await memory.deleteThread(threadOf(from));
     await calls.removeAll(from);
     await documents.removeAll(from);
+    // Billing ends: no more charges, the card and the Stripe customer go (paid charges stay, for the accounts).
+    const customer = await billing.forget(digits(from));
+    if (customer) await deleteCustomer(customer).catch((e) => console.error("stripe delete customer:", e.message));
+    await links.removeOwner(digits(from));
     return;
   }
   if (a.settings) {

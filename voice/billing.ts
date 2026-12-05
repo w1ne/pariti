@@ -100,6 +100,15 @@ export function billingStore(dir: string) {
     async endPlan(owner: string, dealId: number) {
       await q("UPDATE fee_plans SET active = 0 WHERE owner = ? AND deal_id = ?", [owner, dealId]);
     },
+    // They deleted their account: plans end (their accepting words cleared), unpaid charges and the Stripe link go.
+    // Paid charges stay, for the accounts. Returns their Stripe customer, for stripe.ts to delete.
+    async forget(owner: string) {
+      const cust = await s.customer(owner);
+      await q("UPDATE fee_plans SET active = 0, evidence = '' WHERE owner = ?", [owner]);
+      await q("DELETE FROM charges WHERE owner = ? AND status != 'paid'", [owner]);
+      await q("DELETE FROM stripe_customers WHERE owner = ?", [owner]);
+      return cust?.customer ?? null;
+    },
     // Creates every charge that has come due: monthly plans one per month from acceptance (the first at once), upfront plans one.
     async accrue(now = Date.now()) {
       for (const p of (await s.plans()).filter((x) => x.active)) {
