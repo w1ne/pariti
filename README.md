@@ -41,6 +41,7 @@ Details: [docs/system.md](docs/system.md).
 
 | Read | For |
 |---|---|
+| [docs/features.md](docs/features.md) | every feature with pictures, and where it lives in the code |
 | [docs/system.md](docs/system.md) | every part, how a message or call flows, where data lives |
 | [docs/development.md](docs/development.md) | running it locally, the dev copy, tests, keys |
 | [docs/operations.md](docs/operations.md) | deploying, backups and restore, monitoring, fixing problems |
