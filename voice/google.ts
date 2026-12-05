@@ -93,15 +93,22 @@ export const hasGmail = async (owner: string) => grantsGmail((await store.get(ow
 export const connected = async (owner: string) => !!(await email(owner));
 
 // A fresh access token (about an hour), or null when they have not connected or took the access back.
+// Kept in memory until 5 minutes before it runs out, so a burst of calls does not refresh it each time.
+const tokens = new Map<string, { token: string; until: number }>();
 export async function accessToken(owner: string) {
+  const hit = tokens.get(owner);
+  if (hit && hit.until > Date.now()) return hit.token;
   const row = await store.get(owner);
   if (!row) return null;
   const c = client();
   c.setCredentials({ refresh_token: row.refresh });
   try {
-    return (await c.getAccessToken()).token ?? null;
+    const token = (await c.getAccessToken()).token ?? null;
+    if (token) tokens.set(owner, { token, until: (c.credentials.expiry_date ?? Date.now() + 3600_000) - 300_000 });
+    return token;
   } catch (e) {
     if (!/invalid_grant/.test(String((e as Error).message))) throw e;
+    tokens.delete(owner);
     await store.remove(owner); // taken back at Google
     return null;
   }
@@ -109,13 +116,26 @@ export async function accessToken(owner: string) {
 export async function disconnect(owner: string) {
   const row = await store.get(owner);
   if (row) await client().revokeToken(row.refresh).catch(() => {});
+  tokens.delete(owner);
   await store.remove(owner);
 }
 
+// Runs f over the items, n at a time, keeping their order.
+export async function inBatches<T, R>(items: T[], n: number, f: (x: T) => Promise<R>) {
+  const out: R[] = [];
+  for (let i = 0; i < items.length; i += n) out.push(...(await Promise.all(items.slice(i, i + n).map(f))));
+  return out;
+}
 async function api(owner: string, url: string, init?: RequestInit) {
   const token = await accessToken(owner);
   if (!token) throw new Error("Google is not connected.");
-  const res = await fetch(url, { ...init, headers: { ...init?.headers, authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(30_000) });
+  let res!: Response;
+  // Gmail allows only a few requests at a time per person: on 429 wait and try again (1 s, 2 s, 4 s).
+  for (let i = 0; i < 4; i++) {
+    res = await fetch(url, { ...init, headers: { ...init?.headers, authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(30_000) });
+    if (res.status !== 429 || i === 3) break;
+    await new Promise((r) => setTimeout(r, 1000 * 2 ** i));
+  }
   if (!res.ok) throw new Error(`Google answered ${res.status}: ${(await res.text()).slice(0, 200)}`);
   return res;
 }
@@ -147,11 +167,11 @@ const b64 = (d: string) => Buffer.from(d, "base64url");
 export async function searchMessages(owner: string, q: string, max = 10): Promise<{ id: string; threadId: string; messageId: string; from: string; subject: string; date: string }[]> {
   const list = new URLSearchParams({ q, maxResults: String(Math.min(max, 50)) });
   const { messages = [] } = (await (await api(owner, `${GMAIL}/messages?${list}`)).json()) as { messages?: { id: string; threadId: string }[] };
-  return Promise.all(
-    messages.map(async ({ id, threadId }) => {
+  return inBatches(
+    messages, 5, async ({ id, threadId }) => {
       const m = (await (await api(owner, `${GMAIL}/messages/${id}?format=metadata&metadataHeaders=From&metadataHeaders=Subject&metadataHeaders=Date&metadataHeaders=Message-ID`)).json()) as Msg;
       return { id, threadId, messageId: header(m, "message-id"), from: header(m, "from"), subject: header(m, "subject"), date: header(m, "date") };
-    }),
+    },
   );
 }
 // The messages of one thread (to look for a provider's answer to an email Pariti sent).
