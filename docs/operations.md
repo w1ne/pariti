@@ -1,6 +1,6 @@
 # Operations
 
-Running Pariti in production: what runs where, how changes ship, how data is backed up and restored, and what to do when something breaks. The keys and the server's folders, ports and timers are in [development.md](development.md#keys); how the system is built is in [architecture.md](architecture.md).
+Running Pariti in production: what runs where, how changes ship, how data is backed up and restored, and what to do when something breaks. The keys and the server's folders, ports and timers are in [development.md](development.md#keys); how the system is built is in [system.md](system.md).
 
 ## What runs where
 

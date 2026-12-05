@@ -35,13 +35,13 @@ One agent sits behind every channel: WhatsApp chat and calls, phone calls, forwa
 | Voice agent | `voice/agent/bot.py`, Docker | Pipecat, Gemini Live |
 | Data | one SQLite file on the server, streamed to R2 | Litestream, rclone |
 
-Details: [docs/architecture.md](docs/architecture.md).
+Details: [docs/system.md](docs/system.md).
 
 ## Documentation
 
 | Read | For |
 |---|---|
-| [docs/architecture.md](docs/architecture.md) | every part, how a message or call flows, where data lives |
+| [docs/system.md](docs/system.md) | every part, how a message or call flows, where data lives |
 | [docs/development.md](docs/development.md) | running it locally, the dev copy, tests, keys |
 | [docs/operations.md](docs/operations.md) | deploying, backups and restore, monitoring, fixing problems |
 | [docs/product.md](docs/product.md) | product direction, research and the staged plan |
