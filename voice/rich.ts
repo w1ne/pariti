@@ -103,9 +103,9 @@ const T = {
     expired: "That button has expired or was already used. Write *deals* to start again.",
     offerHeader: "Pick one",
     offerFooter: "Your tap is only your choice. Nothing is accepted for you.",
-    decline: "Decline both",
+    decline: "Decline",
     chose: (l: string) => `Noted: you picked *${l}*. Nothing is accepted yet: I'll write it up for you to approve.`,
-    declined: "Noted: you declined both. Nothing was sent to them.",
+    declined: "Noted: you declined. Nothing was sent to them.",
     replyNumber: "Reply with a number.",
     demoOn: "DEMO DATA: I added five demo deals to your list, clearly marked. Write *demo off* to remove only them.",
     demoOff: "The demo deals are gone. Your own deals are untouched.",
@@ -936,7 +936,7 @@ export async function tap(id: string, c: TapCtx): Promise<boolean | string> {
     try {
       await c.phone.callOtherSide(
         { to, customer: c.name ?? "the customer", job: `the offer for ${d.what}`, asks: [], for: c.from.replace(/\D/g, ""), acceptance: { provider: who, offer: p.offer }, anyNumber: true, deal: d.id },
-        (text, outcome) => void A.otherSideEnded(c.from, text, outcome).catch((e) => console.error("call result:", e)),
+        (text, outcome) => void A.acceptCallEnded(c.from, who, p.offer, text, outcome).catch((e) => console.error("call result:", e)),
       );
     } catch (e) {
       await c.send(c.from, t.callFailed(e instanceof Error ? e.message : "unknown error"));
@@ -995,7 +995,7 @@ export async function tap(id: string, c: TapCtx): Promise<boolean | string> {
   if (b === "no") {
     await c.send(c.from, t.declined);
     if (p.deal) await c.setDeal(p.deal, { status: "negotiating" });
-    await c.agent(`[They declined both offers${p.deal ? ` for deal #${p.deal}` : ""}. Ask briefly what they want instead.]`);
+    await c.agent(`[They declined the offers${p.deal ? ` for deal #${p.deal}` : ""}. Ask briefly what they want instead.]`);
     return true;
   }
   const o = p.offers["ABC".indexOf(b)];
