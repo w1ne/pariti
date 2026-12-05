@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 import { callAgent } from "@/lib/agent";
 import { clerkServerOn } from "@/lib/clerk";
 import { who, whoQuery } from "@/lib/who";
+import { SiteLook } from "../site-look";
 import { WithClerk } from "../with-clerk";
 import { Dashboard } from "./dashboard";
 import { WhatsappFirst } from "./whatsapp-first";
@@ -24,7 +25,13 @@ export default async function AppPage() {
   }
   const res = await callAgent(`/account?${whoQuery(w)}`);
   const body = await res.json();
-  const dashboard = <Dashboard initial={res.ok ? body : null} initialError={res.ok ? "" : (body.error ?? "Failed.")} />;
+  // The conversation is not shown on the dashboard: not sent either.
+  if (res.ok) delete body.chat;
+  const dashboard = (
+    <SiteLook>
+      <Dashboard initial={res.ok ? body : null} initialError={res.ok ? "" : (body.error ?? "Failed.")} />
+    </SiteLook>
+  );
   // Opened from the WhatsApp link (a cookie): no Clerk on the page at all.
   return "owner" in w ? dashboard : <WithClerk>{dashboard}</WithClerk>;
 }

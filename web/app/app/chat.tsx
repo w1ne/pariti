@@ -1,12 +1,11 @@
 "use client";
 
-// Chatting with Pariti on the website: the same agent and memory as on WhatsApp.
+// Chatting with Pariti on the website (chat-panel.tsx): the same agent, memory and conversation as on WhatsApp.
 // useChat (AI SDK) keeps the messages on screen; Pariti keeps the conversation itself, so only the newest message is sent.
 // Each message Pariti sends is a text part of its answer; reply buttons come as a `data-buttons` part.
 import { useChat } from "@ai-sdk/react";
 import { DefaultChatTransport, type UIMessage } from "ai";
 import { useEffect, useMemo, useRef, useState } from "react";
-import Talk from "../talk";
 
 const transport = new DefaultChatTransport({
   api: "/api/chat",
@@ -65,7 +64,7 @@ export function Chat({ history, web = false }: { history: Said[]; web?: boolean 
   };
 
   return (
-    <section className="card flex h-[70vh] flex-col p-0">
+    <section className="flex min-h-0 flex-1 flex-col">
       {web && notify === "off" && (
         <div className="flex items-center justify-between gap-3 border-b border-line px-5 py-3 text-sm">
           <span className="text-muted">Get a notification when Pariti writes to you.</span>
@@ -74,7 +73,6 @@ export function Chat({ history, web = false }: { history: Said[]; web?: boolean 
           </button>
         </div>
       )}
-      <Talk mine />
       <div className="flex-1 space-y-2 overflow-y-auto p-5">
         {messages.length === 0 && <p className="text-sm text-muted">Say hi, tell Pariti what you pay for, or attach a bill or contract.</p>}
         {messages.map((m, mi) =>
@@ -115,7 +113,7 @@ export function Chat({ history, web = false }: { history: Said[]; web?: boolean 
         <div ref={end} />
       </div>
       <form
-        className="flex items-end gap-2 border-t border-line p-3"
+        className="flex items-end gap-2 border-t border-(--border) p-3"
         onSubmit={(e) => {
           e.preventDefault();
           send(text);

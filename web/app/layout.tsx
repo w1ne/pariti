@@ -6,6 +6,7 @@ const inter = Inter({
   variable: "--font-inter",
   subsets: ["latin", "latin-ext"],
   display: "swap",
+  preload: false, // the app's pages swap it in; the dashboard preloads its own (site-look.tsx)
 });
 
 const fraunces = Fraunces({

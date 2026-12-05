@@ -45,3 +45,15 @@ body {
   .danger { @apply text-faint hover:text-rust; }
   .field { @apply mt-2 w-full rounded-xl border-[1.5px] border-line bg-paper px-3 py-2 text-ink outline-none focus:border-ink; }
 }
+
+/* site-look.tsx: the home page's palette and brand mark (values from app/(site)/site.css) for the app's own pages,
+   without site.css itself, whose scoped reset would override these pages' spacing. */
+.site-look {
+  --background: oklch(98.7% .004 155); --foreground: oklch(22% .035 163); --card: oklch(100% 0 0); --border: oklch(90% .017 155);
+  --muted: oklch(96.2% .009 155); --muted-foreground: oklch(49% .025 160); --primary: oklch(25% .048 164); --primary-foreground: oklch(98% .01 150);
+  --secondary: oklch(95.1% .024 153); --accent: oklch(92% .12 126); --lime: oklch(90% .195 124);
+  background: var(--background); color: var(--foreground); font-family: var(--font-sans);
+}
+.site-look .font-display { font-family: var(--font-display); }
+.site-look .text-lime { color: var(--lime); }
+.site-look .brand-mark { display: inline-flex; width: 30px; height: 30px; align-items: center; justify-content: center; border-radius: 50%; background: var(--primary); color: var(--lime); font-size: 26px; font-weight: 700; line-height: 1; }

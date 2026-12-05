@@ -15,8 +15,11 @@ const b64 = (bytes: Uint8Array) => {
   return btoa(s);
 };
 
-export default function Talk({ context = "", mine = false }: { context?: string; mine?: boolean }) {
+// `inline`: the buttons in place (the dashboard's chat panel), not floating at the bottom of the page; with mute.
+export default function Talk({ context = "", mine = false, inline = false }: { context?: string; mine?: boolean; inline?: boolean }) {
   const [state, setState] = useState<"idle" | "starting" | "live">("idle");
+  const [muted, setMuted] = useState(false);
+  const mute = useRef(false);
   const [lines, setLines] = useState<Line[]>([]);
   const [error, setError] = useState("");
   const stop = useRef<() => void>(() => {});
@@ -50,6 +53,8 @@ export default function Talk({ context = "", mine = false }: { context?: string;
       session?.close();
       session = undefined;
       setState("idle");
+      mute.current = false;
+      setMuted(false);
       // The visitor may have given their WhatsApp number: then Pariti keeps the conversation for that chat.
       const t = said.current.map((l) => `${l.who === "you" ? "Them" : "Pariti"}: ${l.text}`).join("\n");
       said.current = [];
@@ -129,6 +134,7 @@ export default function Talk({ context = "", mine = false }: { context?: string;
       input = new AudioContext({ sampleRate: 16000 });
       const node = input.createScriptProcessor(2048, 1, 1);
       node.onaudioprocess = (e) => {
+        if (mute.current) return;
         const f = e.inputBuffer.getChannelData(0);
         const pcm = new Int16Array(f.length);
         for (let i = 0; i < f.length; i++) pcm[i] = Math.max(-1, Math.min(1, f[i])) * 32767;
@@ -144,6 +150,37 @@ export default function Talk({ context = "", mine = false }: { context?: string;
       setError(e instanceof Error ? e.message : "Could not start voice.");
     }
   }
+
+  if (inline)
+    return (
+      <div className="space-y-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            onClick={() => (state === "idle" ? start() : stop.current())}
+            disabled={state === "starting"}
+            className="inline-flex h-10 items-center rounded-md bg-(--primary) px-4 text-sm font-medium text-(--primary-foreground) disabled:opacity-50"
+          >
+            {state === "idle" ? "Voice call" : state === "starting" ? "Connecting…" : "End call"}
+          </button>
+          {state === "live" && (
+            <button onClick={() => setMuted((mute.current = !mute.current))} className="inline-flex h-10 items-center rounded-md border border-(--border) px-4 text-sm font-medium">
+              {muted ? "Unmute" : "Mute"}
+            </button>
+          )}
+        </div>
+        {state === "live" && <p className="text-xs text-(--muted-foreground)">In your browser. Not recorded; what you say goes into this chat.</p>}
+        {error && <p className="text-sm text-rust">{error}</p>}
+        {state === "live" && lines.length > 0 && (
+          <div className="max-h-32 overflow-y-auto text-sm">
+            {lines.slice(-4).map((l, i) => (
+              <p key={i} className={l.who === "you" ? "text-(--muted-foreground)" : ""}>
+                {l.text}
+              </p>
+            ))}
+          </div>
+        )}
+      </div>
+    );
 
   return (
     <div className="fixed bottom-5 right-5 z-50 flex max-w-sm flex-col items-end gap-3">

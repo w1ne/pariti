@@ -1,4 +1,4 @@
-// The website chat (app/app/chat.tsx). The browser's useChat (AI SDK) posts here; the person must be signed in (lib/who.ts).
+// The website chat (app/app/chat.tsx, in the dashboard's chat panel). The browser's useChat (AI SDK) posts here; the person must be signed in (lib/who.ts).
 // Only the newest message goes to the agent server: Pariti keeps the conversation itself (Mastra memory).
 // The server's answer is an AI SDK UI message stream, passed through unchanged.
 import type { UIMessage } from "ai";

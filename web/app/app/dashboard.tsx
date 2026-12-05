@@ -2,9 +2,9 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { AccountView, type Account } from "../settings/account";
-import { Chat } from "./chat";
+import { TalkButton } from "./talk-button";
 
-// The signed-in person's Pariti: the chat, then everything Pariti keeps for them.
+// The signed-in person's Pariti: everything Pariti keeps for them.
 // People who signed up here get a website account on the first visit; WhatsApp people see the same conversation as there.
 // `initial` is the account as the server rendered it (page.tsx); the page fetches it itself only when that failed.
 type Loaded = (Account & { linked: true }) | { linked: false };
@@ -37,9 +37,10 @@ export function Dashboard({ initial = null, initialError = "" }: { initial?: Loa
   if (!a) return <main className="page py-16 text-muted">Loading…</main>;
   // Everything was deleted (and the website account with it).
   if (!a.linked) return <main className="page py-16">Deleted. <a className="link" href="/">Back to Pariti</a></main>;
+  // No chat on the page itself: "Talk to Pariti" opens it, with the voice call (talk-button.tsx).
   return (
     <AccountView a={a} change={change} justConnected={justConnected} callMe={callMe} audioUrl={(id) => `/api/account/calls/${id}/audio`} docUrl={(id) => `/api/account/documents/${id}`}>
-      <Chat history={a.chat} web={a.web} />
+      <TalkButton callMe={callMe} web={a.web} />
     </AccountView>
   );
 }
