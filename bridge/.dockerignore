@@ -1,7 +1,0 @@
-# Build context is bridge/. Keep local build output and secrets out of the image.
-target/
-.env
-.env.*
-!.env.example
-deploy/
-.DS_Store
