@@ -12,4 +12,4 @@ for s in server agent; do
   [ "$running" = "$latest" ] || docker compose up -d --no-deps --force-recreate "$s"
 done
 # Backups to R2 (compose.yml): started once the keys are in .env, and kept running.
-if grep -q "^BACKUP_NAME=" .env; then docker compose up -d backup recordings; fi
+if grep -q "^BACKUP_NAME=" .env; then docker compose up -d backup files; fi
