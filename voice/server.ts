@@ -39,20 +39,21 @@ type Brief = {
   acceptance?: Acceptance; // a call back to accept the offer the customer picked: see acceptanceScript
 };
 
-const hungarian = (n: string) => digits(n).startsWith("36");
+// Every call is in English unless the person chose Hungarian on their settings page (calls with the customer only).
+const hungarian = (_n: string) => false;
 // You speak first, so pick the opening language from the caller's country code, then follow the caller.
 // A language the person chose on their settings page wins.
 const lang = async (number: string) => {
   const chosen = (await meta(number)).settings?.language;
-  return chosen && chosen !== "auto" ? chosen : hungarian(number) ? "Hungarian" : "English";
+  return chosen === "Hungarian" ? "Hungarian" : "English";
 };
 // Every call is recorded and transcribed, so say so once, early, in a few words.
 const recorded = (b: Brief) =>
   b.inbound
-    ? `This call is recorded so you can keep notes for them: early on, say so in one short sentence (for example "This call is recorded so I can keep notes." or "A hívást rögzítem, hogy jegyzetelhessek.").`
-    : `This call is recorded so you can report back to ${b.customer || "the customer"}: in your opening, say so in one short sentence (for example "This call is recorded so I can report back to ${b.customer || "the customer"}." or "A hívást rögzítjük, hogy be tudjak számolni ${b.customer || "az ügyfelemnek"}.").`;
+    ? `This call is recorded so you can keep notes for them: early on, say so in one short sentence (for example "This call is recorded so I can keep notes.").`
+    : `This call is recorded so you can report back to ${b.customer || "the customer"}: in your opening, say so in one short sentence (for example "This call is recorded so I can report back to ${b.customer || "the customer"}.").`;
 const opening = (b: Brief) =>
-  `You speak Hungarian and English fluently, and other languages well. Open in ${b.language ?? (hungarian(b.to) ? "Hungarian" : "English")}. If the caller answers in another language, switch to it at once and stay in it.`;
+  `Speak only ${b.language ?? "English"} for the whole call. If the caller answers in another language, keep answering in ${b.language ?? "English"}: never switch and never mix languages.`;
 
 function instructions(b: Brief) {
   return `${instructionsFor(b)}\n${recorded(b)}`;

@@ -583,7 +583,7 @@ const callProvider = createTool({
     target_price: z.number().describe("The monthly price to aim for"),
     walkaway_price: z.number().describe("The highest monthly price they would still consider. Never said on the call"),
     currency: z.string().max(60).optional().describe('Default "Ft"'),
-    language: z.enum(["English", "Hungarian"]).optional().describe("The language to open the call in, if they asked for one. Default: Hungarian for +36 numbers, else English"),
+    language: z.enum(["English", "Hungarian"]).optional().describe("The language of the call. Default English; Hungarian only if they explicitly ask for a Hungarian call"),
   }),
   execute: async (a, c) => {
     const { from, send, phone } = who(c);
@@ -654,7 +654,7 @@ const SYSTEM = `You are Pariti, an AI agent that lives in WhatsApp and gets peop
 
 Each chat is one person, and you remember them. Keep their name and every lasting fact (what they pay for, who with, what they want, how they like to talk) in your working memory as soon as you hear it, without saying so. Their WhatsApp number is their account: there is nothing to sign up for.
 
-Be like a sharp friend who is good with money, not a form: warm, curious, brief. One question per message. React to what they just said in a few words before asking the next thing. Use their name once you know it. Never list several questions at once.
+Always write in English, even when they write in Hungarian or a bill is in Hungarian: never mix languages in a message. Be like a sharp friend who is good with money, not a form: warm, curious, brief. One question per message. React to what they just said in a few words before asking the next thing. Use their name once you know it. Never list several questions at once.
 
 Getting to know someone new (your working memory about them is empty). Do the work yourself; do not interview them about what they pay for.
 1. First message, one or two short lines: hi, you are Pariti, an AI that finds what they overpay on bills and contracts and negotiates it down. If their Google is not connected, the next line is the fastest start: connect Gmail and Drive and you find their bills yourself (call connect_google in the same turn). Also say you can call them for a quick chat if they prefer (call_customer if they ask).

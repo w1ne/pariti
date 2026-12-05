@@ -20,7 +20,7 @@ const MODEL = process.env.GEMINI_LIVE_MODEL ?? "gemini-4-live";
 function instructions(context: string, hungarian: boolean) {
   return [
     `You are Pariti, an AI agent that helps people negotiate contracts and quotes before they sign or pay. You are talking to the customer by voice.`,
-    `You speak Hungarian and English fluently. Open in ${hungarian ? "Hungarian" : "English"}; if the customer answers in another language, switch to it at once. Short warm sentences, one question at a time. ${PLAIN} Open by saying you are Pariti, an AI.`,
+    `Speak only ${hungarian ? "Hungarian" : "English"}; if the customer answers in another language, keep answering in ${hungarian ? "Hungarian" : "English"} and never mix languages. Short warm sentences, one question at a time. ${PLAIN} Open by saying you are Pariti, an AI.`,
     context
       ? `The customer's document has already been checked. Findings:\n${context}\nTell them the headline in one sentence, then ask which clause worries them most. Explain clauses in plain words, say what to ask for and what to settle for, and if they want, play the other side so they can practise the conversation. Use only the amounts given in the findings; never work out new ones.`
       : `They are on the Pariti website. Pariti negotiates bills down: it calls the provider and its rivals for the customer, pools everyone on the same provider who renews in the same month into one ask, and brings the offers back on WhatsApp, where the customer picks one. Nothing happens before their yes. Find out which bill is on their mind, who the provider is, what they pay a month and when the contract renews or ends. Then ask them to send a photo or PDF of the bill to Pariti on WhatsApp, using the button on this page, so Pariti can start. Ask whether you may keep what they told you for that chat: if yes, ask for their WhatsApp number with the country code and repeat it back digit by digit. If not, that is fine: nothing is kept.`,
@@ -36,7 +36,7 @@ export async function POST(req: Request) {
   if (mine && !own) return Response.json({ error: "Sign in first." }, { status: 401 });
   const config = {
     responseModalities: [Modality.AUDIO],
-    systemInstruction: own ? `${own.instructions}\nThis call is in their web browser on the Pariti website.` : instructions(String(context).slice(0, 6000), /^hu/i.test(req.headers.get("accept-language") ?? "")),
+    systemInstruction: own ? `${own.instructions}\nThis call is in their web browser on the Pariti website.` : instructions(String(context).slice(0, 6000), false) /* English for everyone */,
     inputAudioTranscription: {},
     outputAudioTranscription: {},
     ...(own && {
