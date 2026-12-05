@@ -732,7 +732,17 @@ async def main():
             t.add_done_callback(calls.discard)
         return web.json_response({"ok": True})
 
+    async def busy(req: web.Request):
+        # Deploys wait while a call runs (update.sh): calls in progress and calls we placed that are still ringing.
+        if req.headers.get("x-voice-secret") != SECRET["x-voice-secret"]:
+            return web.json_response({}, status=401)
+        live = sum(1 for t in calls if t is not listener)
+        rings = sum(1 for _, brief in ringing.values() if not brief.get("answered"))
+        return web.json_response({"busy": live + rings, "calls": live, "ringing": rings})
+
+    listener = None
     app = web.Application()
+    app.router.add_get("/busy", busy)
     app.router.add_post("/call", webhook)
     app.router.add_post("/dial", dial)
     app.router.add_post("/daily/dialin", daily_dialin)

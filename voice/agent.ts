@@ -966,6 +966,7 @@ export const channel = () => io;
 // --- One turn of the agent for one person: what they wrote, or a follow-up that fell due. ---
 const queue = new Map<string, Promise<unknown>>();
 export const busy = (from: string) => queue.has(digits(from));
+export const turns = () => queue.size; // turns running or waiting, for deploys (server.ts /busy)
 export function turn(from: string, text: string, send = io!.send, phone = io?.phone, trust: Trust = "user") {
   const k = digits(from);
   const run = (queue.get(k) ?? Promise.resolve()).catch(() => {}).then(() => think(from, text, send, phone, trust));

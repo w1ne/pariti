@@ -20,7 +20,7 @@ import { runBilling, stripeEvent, stripeOn, verifyStripe } from "./stripe.ts";
 import { mockPersona, mockTarget } from "./mock.ts";
 import { callableNumber, callMeLimit, inCallCountry } from "./numbers.ts";
 import { checkTalkCall, talkCalls } from "./talk-calls.ts";
-import { VOICES, billing, prices, calls, documents, dashboardOwner, openLink, profile, otherSideEnded, account, isWeb, keyOf, openWebChat, callEnded, webCallEnded, changeAccount, digits, disconnectGoogle, googleOn, googleToken, pickerToken, reviewPicked, meta, memoryOf, phoneOf, start, voiceAct, voiceContext, voiceTools, type Phone } from "./agent.ts";
+import { VOICES, billing, prices, calls, documents, dashboardOwner, openLink, profile, otherSideEnded, account, isWeb, keyOf, openWebChat, callEnded, webCallEnded, turns, changeAccount, digits, disconnectGoogle, googleOn, googleToken, pickerToken, reviewPicked, meta, memoryOf, phoneOf, start, voiceAct, voiceContext, voiceTools, type Phone } from "./agent.ts";
 import { deployStatus, version } from "./deploy.ts";
 import { emailIn, googleConnectUrl, googleFinish, googleStartUrl, graph, linkOwner, metaCallReplies, metaFailures, metaMessages, metaSend, metaSigned, sendFile, token, transcribe, whatsapp } from "./whatsapp.ts";
 
@@ -266,6 +266,18 @@ async function change(who: string, body: any) {
 }
 
 const app = new Hono();
+// Deploys wait while work runs here (update.sh asks GET /busy): open requests and turns of the agent.
+let requests = 0;
+app.use("*", async (c, next) => {
+  if (c.req.path === "/busy" || c.req.path === "/health") return next();
+  requests++;
+  try {
+    await next();
+  } finally {
+    requests--;
+  }
+});
+app.get("/busy", (c) => (SECRET && c.req.header("x-voice-secret") === SECRET ? c.json({ busy: requests + turns(), requests, turns: turns() }) : c.json({}, 401)));
 const body = (c: { req: { json(): Promise<any> } }) => c.req.json().catch(() => ({}) as any);
 const secret: MiddlewareHandler = async (c, next) => (SECRET && c.req.header("x-voice-secret") === SECRET ? next() : c.json({ error: "Wrong or missing secret." }, 401));
 for (const path of ["/settings", "/account", "/account/*", "/link/*", "/web/*", "/voice/*", "/call-me", "/talk/*", "/email", "/admin/*"]) app.use(path, secret);
@@ -710,4 +722,11 @@ app.notFound((c) => c.json({}, 404));
 app.onError((e, c) => c.json({ error: e instanceof Error ? e.message : "Failed." }, 500));
 
 const PORT = Number(env("PORT", "8787"));
-serve({ fetch: app.fetch, port: PORT }, () => console.log(`agent server on :${PORT}, phone line ${SIP ? "SIP" : ""}${SIP && DAILY ? " + " : ""}${DAILY ? "Daily" : ""}${PHONE ? "" : "off"}, WhatsApp ${env("META_PHONE_ID") ? "on" : "off"}`));
+const server = serve({ fetch: app.fetch, port: PORT }, () => console.log(`agent server on :${PORT}, phone line ${SIP ? "SIP" : ""}${SIP && DAILY ? " + " : ""}${DAILY ? "Daily" : ""}${PHONE ? "" : "off"}, WhatsApp ${env("META_PHONE_ID") ? "on" : "off"}`));
+// Stopped for a deploy (compose.yml stop_grace_period): take no new requests, let the open ones finish, then exit.
+for (const sig of ["SIGTERM", "SIGINT"] as const)
+  process.on(sig, () => {
+    console.log(`${sig}: finishing open requests`);
+    server.close(() => process.exit(0));
+    setTimeout(() => process.exit(0), 25_000).unref();
+  });
