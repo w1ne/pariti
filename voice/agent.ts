@@ -37,7 +37,7 @@ export type Send = ((to: string, body: string, buttons?: string[]) => Promise<un
 };
 // What the agent may do on the phone. The server supplies it.
 export type Phone = {
-  callCustomer(to: string): Promise<string>;
+  callCustomer(to: string, o?: { fresh?: boolean }): Promise<string>; // fresh: a new person, without their memory or document
   callOtherSide(brief: { to: string; customer: string; job: string; asks: string[]; for?: string; language?: string; negotiation?: Negotiation; retention?: Retention; acceptance?: Acceptance; anyNumber?: boolean; deal?: number }, report: (text: string, outcome?: any) => void): Promise<string>;
 };
 

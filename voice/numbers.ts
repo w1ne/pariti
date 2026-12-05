@@ -27,6 +27,16 @@ export function inCallCountry(n: string, env: Record<string, string | undefined>
   return codes.some((c) => n.startsWith("+" + c));
 }
 
+// "Call me" from the website (server.ts /call-me), over the calls placed on request in the last day: one call to a number
+// in 10 minutes and three a day, and at most 30 calls an hour in all. The reason it may not ring now, or null.
+export function callMeLimit(rang: { to: string; at: number }[], to: string, now: number): string | null {
+  const same = rang.filter((r) => r.to === to && now - r.at < 86400_000);
+  if (same.some((r) => now - r.at < 600_000)) return "We just called that number. Try again in ten minutes.";
+  if (same.length >= 3) return "We called that number three times today. Try again tomorrow.";
+  if (rang.filter((r) => now - r.at < 3600_000).length >= 30) return "Too many calls right now. Try again later.";
+  return null;
+}
+
 // A goal as the person types it, worked out in code: "6500", "6 500 Ft", "-20%", "+8%", "8% more", "6500, max 7990".
 // A percent needs the current amount. Without a sign, a percent lowers a bill and raises income.
 // The second number is the limit: the most they would pay, or for income the least they would accept.

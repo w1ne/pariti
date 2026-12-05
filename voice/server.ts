@@ -16,6 +16,7 @@ import { cachedPulse, recordErrors } from "./pulse.ts";
 import { health } from "./health.ts";
 import { runBilling, stripeEvent, stripeOn, verifyStripe } from "./stripe.ts";
 import { mockPersona, mockTarget } from "./mock.ts";
+import { callableNumber, callMeLimit, inCallCountry } from "./numbers.ts";
 import { checkTalkCall, talkCalls } from "./talk-calls.ts";
 import { VOICES, billing, prices, calls, documents, dashboardOwner, openLink, profile, otherSideEnded, account, isWeb, keyOf, openWebChat, callEnded, webCallEnded, changeAccount, digits, disconnectGoogle, googleOn, googleToken, pickerToken, reviewPicked, meta, memoryOf, phoneOf, start, voiceAct, voiceContext, voiceTools, type Phone } from "./agent.ts";
 import { emailIn, googleConnectUrl, googleFinish, googleStartUrl, graph, linkOwner, metaCallReplies, metaFailures, metaMessages, metaSend, metaSigned, sendFile, token, transcribe, whatsapp } from "./whatsapp.ts";
@@ -206,8 +207,8 @@ async function providerOf(b: { to: string; job: string; for?: string; negotiatio
 }
 // What the chat agent may do on the phone.
 const phone: Phone = {
-  async callCustomer(to) {
-    const brief: Brief = { to, customer: "", job: "", inbound: true, context: await voiceContext(to), memory: await memoryOf(to), language: await lang(to) };
+  async callCustomer(to, o = {}) {
+    const brief: Brief = { to, customer: "", job: "", inbound: true, context: o.fresh ? "" : await voiceContext(to), memory: o.fresh ? "" : await memoryOf(to), language: await lang(to) };
     const p: Placed = { customer: true, report: (t) => void metaSend(digits(to), `I tried to call you: ${t} Reply *call me* to try again.`) };
     // WhatsApp first: free, works in any country and shows Pariti's own number. The phone line is the fallback.
     // META_CALLING=0: the WhatsApp number has no calling (Meta refuses it for some numbers), so use the phone line.
@@ -621,22 +622,27 @@ app.post("/voice/web", async (c) => {
 });
 
 // "Call me": from the dashboard (the signed-in person's linked number) or a number typed on the site.
-const rang: { to: string; at: number }[] = []; // calls placed on request in the last hour
+// A typed number is rung only if it is callable and in a country we call, and the call knows that number's memory only
+// when the person signed in on the site (`by`, from the website's who()) is the one it belongs to.
+const rang: { to: string; at: number }[] = []; // calls placed on request in the last day
 app.post("/call-me", async (c) => {
   const b = await body(c);
   const signedIn = !!(b.clerk || b.owner);
   const linked = signedIn ? await known(b) : null;
   if (signedIn && !linked) return c.json({ error: "Message Pariti on WhatsApp first." }, 400);
   if (linked && isWeb(linked)) return c.json({ error: "Pariti has no phone number for you. Talk to it by voice at pariti.co/talk." }, 400);
-  const to = linked ? `+${linked}` : String(b.to ?? "");
-  if (!/^\+[1-9]\d{7,14}$/.test(to)) return c.json({ error: "Enter the number with its country code, like +36 20 123 4567." }, 400);
+  const typed = linked ? null : callableNumber(String(b.to ?? ""));
+  if (!linked && (!typed || !inCallCountry(typed))) return c.json({ error: "Enter the number with its country code, like +36 20 123 4567. Pariti does not call premium-rate numbers or numbers in some countries." }, 400);
+  const to = linked ? `+${linked}` : typed!;
+  const by = b.by ? await known(b.by) : null;
+  const theirs = !!linked || by === digits(to);
   const now = Date.now();
-  while (rang.length && now - rang[0].at > 3600_000) rang.shift();
-  if (rang.some((r) => r.to === to && now - r.at < 120_000)) return c.json({ error: "We just called that number. Try again in two minutes." }, 429);
-  if (rang.length >= 30) return c.json({ error: "Too many calls right now. Try again later." }, 429);
+  while (rang.length && now - rang[0].at > 86400_000) rang.shift();
+  const limit = callMeLimit(rang, to, now);
+  if (limit) return c.json({ error: limit }, 429);
   rang.push({ to, at: now });
   try {
-    return c.json({ ok: true, message: await phone.callCustomer(to) });
+    return c.json({ ok: true, message: await phone.callCustomer(to, { fresh: !theirs }) });
   } catch (e) {
     console.error("call-me:", e instanceof Error ? e.message : e);
     return c.json({ error: e instanceof Error ? e.message : "The call could not start." }, 503);
