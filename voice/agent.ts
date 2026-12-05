@@ -669,6 +669,8 @@ export function turn(from: string, text: string, send = io!.send, phone = io?.ph
   queue.set(k, run);
   return run.finally(() => queue.get(k) === run && queue.delete(k));
 }
+// Gemini thinks less on chat turns: about 2 s a model call instead of 6, and a turn is several calls.
+const THINKING = { google: { thinkingConfig: { thinkingLevel: env("GEMINI_THINKING", "low") } } } as any;
 async function think(from: string, text: string, send: Send, phone?: Phone) {
   await thread(from);
   const requestContext = new RequestContext();
@@ -677,6 +679,7 @@ async function think(from: string, text: string, send: Send, phone?: Phone) {
   const limit = AbortSignal.timeout(Number(env("TURN_TIMEOUT_MS", "240000")));
   await agent.generate(text, {
     abortSignal: limit,
+    providerOptions: THINKING,
     memory: { thread: threadOf(from), resource: digits(from) },
     requestContext,
     maxSteps: 12,
