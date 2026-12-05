@@ -5,7 +5,7 @@ An AI agent that negotiates your bills, contracts and quotes. Message or call it
 Hackathon project (AI Builders Hackathon, Budapest, Dec 2026).
 
 - Website and web chat: https://pariti.co (sign in on https://pariti.co/app)
-- WhatsApp: +1 555 653 0920 (Meta test number; replies only reach phones on its allowed list. +1 209 593 2469 is registered but waits for Meta verification and calling)
+- WhatsApp: +44 7458 164100 (Pariti's own number; calls go over the phone line from the same number until Meta allows WhatsApp calling).
 
 ## How it works
 

@@ -2,7 +2,7 @@
 
 Pariti is an AI agent on WhatsApp. It keeps a list of your bills and contracts, phones providers to get a lower price (or a client to get a raise), and brings the offers back to WhatsApp. Nothing is agreed without your tap.
 
-- WhatsApp: **+1 555 653 0920**
+- WhatsApp: **+44 7458 164100**
 - Website: **https://pariti.co** (your dashboard: write `dashboard` in WhatsApp)
 - Language: Pariti writes in the language you write in. Before you write, it uses the language of your number's country (Hungarian for +36, else English). Messages written by code and buttons exist in English and Hungarian.
 
