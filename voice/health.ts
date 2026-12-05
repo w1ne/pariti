@@ -15,8 +15,8 @@ export async function backupHealth(env: Record<string, string | undefined> = pro
   if (!text) return { ok: false, detail: "Litestream is not running" };
   const read = [metric(text, "litestream_shadow_wal_index"), metric(text, "litestream_shadow_wal_size")];
   const sent = [metric(text, "litestream_replica_wal_index"), metric(text, "litestream_replica_wal_offset")];
-  if ([...read, ...sent].some(Number.isNaN)) return { ok: false, detail: "Litestream has not replicated yet" };
-  const behind = sent[0] < read[0] || (sent[0] === read[0] && sent[1] < read[1]);
+  // Right after a start Litestream has no position yet; the server writes every few seconds, so that soon changes.
+  const behind = [...read, ...sent].some(Number.isNaN) || sent[0] < read[0] || (sent[0] === read[0] && sent[1] < read[1]);
   behindSince = behind ? (behindSince ?? now) : null;
   const lag = behindSince ? now - behindSince : 0;
   return lag > LAG_LIMIT
