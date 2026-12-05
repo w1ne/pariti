@@ -11,10 +11,12 @@ import { PLAIN } from "./plain.ts";
 import { dailySigned, dialinSecret } from "./daily.ts";
 import { NEGOTIATION_OUTCOME, callInstructions, type Negotiation, type Retention } from "../web/lib/negotiator.ts";
 import { ownerOf } from "./calls.ts";
+import { cachedPulse, recordErrors } from "./pulse.ts";
 import { mockPersona, mockTarget } from "./mock.ts";
 import { VOICES, calls, profile, otherSideEnded, account, isWeb, keyOf, openWebChat, callEnded, composioEvent, verifyComposio, webCallEnded, changeAccount, digits, disconnectGoogle, googleOn, meta, memoryOf, phoneOf, start, voiceAct, voiceContext, voiceTools, type Phone } from "./agent.ts";
 import { emailIn, googleConnectUrl, googleFinish, googleStartUrl, graph, linkOwner, metaCallReplies, metaFailures, metaMessages, metaSend, metaSigned, token, whatsapp } from "./whatsapp.ts";
 
+recordErrors(); // keeps the last error lines for /admin/pulse
 const env = (k: string, d = "") => process.env[k] || d;
 const SECRET = env("VOICE_SECRET"); // the website and the voice agent send it as x-voice-secret
 const AGENT = env("AGENT_URL", "http://127.0.0.1:8788"); // the voice agent
@@ -241,7 +243,7 @@ async function change(who: string, body: any) {
 const app = new Hono();
 const body = (c: { req: { json(): Promise<any> } }) => c.req.json().catch(() => ({}) as any);
 const secret: MiddlewareHandler = async (c, next) => (SECRET && c.req.header("x-voice-secret") === SECRET ? next() : c.json({ error: "Wrong or missing secret." }, 401));
-for (const path of ["/settings", "/account", "/account/*", "/web/*", "/voice/*", "/call-me", "/email"]) app.use(path, secret);
+for (const path of ["/settings", "/account", "/account/*", "/web/*", "/voice/*", "/call-me", "/email", "/admin/*"]) app.use(path, secret);
 
 // Dev shares production's WhatsApp number: a webhook whose senders are all listed in DEV_NUMBERS goes to DEV_URL.
 const DEV_NUMBERS = env("DEV_NUMBERS").split(",").map((n) => digits(n)).filter(Boolean);
@@ -531,6 +533,9 @@ app.post("/composio", async (c) => {
   } else composioEvent(e).catch((err) => console.error("composio event:", err.message));
   return c.json({ ok: true });
 });
+
+// The owner's pulse for the website's /admin page (the site has checked who is signed in).
+app.get("/admin/pulse", async (c) => c.json(await cachedPulse(process.env, () => calls.since(Date.now() - 7 * 86400_000), () => calls.chats())));
 
 app.notFound((c) => c.json({}, 404));
 app.onError((e, c) => c.json({ error: e instanceof Error ? e.message : "Failed." }, 500));
