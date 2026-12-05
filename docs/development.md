@@ -79,7 +79,9 @@ GitHub never shows a secret's value, not even to the team. To change one: `gh se
 | `GEMINI_API_KEY` | chat, document checks and calls |
 | `VOICE_SECRET` | the website talking to the agent server |
 | `COMPOSIO_API_KEY` | Gmail, Drive and Calendar |
-| `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY` | website login |
+| `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY` | website login: Clerk's development instance (dev, local) |
+| `CLERK_LIVE_PUBLISHABLE_KEY`, `CLERK_LIVE_SECRET_KEY` | website login on pariti.co: Clerk's production instance; the server's `CLERK_SECRET_KEY` is the live one |
+| `R2_ACCOUNT_ID`, `LITESTREAM_ACCESS_KEY_ID`, `LITESTREAM_SECRET_ACCESS_KEY`, `BACKUP_NAME` | backups to R2, server `.env` only ([operations.md](operations.md#backups-and-restore)) |
 | `META_TOKEN`, `META_PHONE_ID`, `META_VERIFY_TOKEN` | WhatsApp (production only) |
 | `SIP_USER`, `SIP_PASSWORD`, `SIP_DOMAIN` | the Zadarma phone line (production only) |
 | `DAILY_API_KEY`, `DAILY_PHONE_NUMBER` | the Daily phone number, calls in and out (`CALL_VIA=daily` makes calls out use it even when SIP is set) |
