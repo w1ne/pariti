@@ -244,6 +244,5 @@ Free unless Pariti saves money; then a share of the saving for a fixed time.
 - Pressing keys in phone menus (IVR): no DTMF code found; only a "menu" blocker in rehearsal scenarios.
 - Stripe card payment in production: the code is complete; whether the keys are set was not checked.
 - The `calendar.events` scope was left out (needs Google app verification).
-- `docs/system.md` still says the Gmail bill scan runs in the weekly check-in; the code runs it daily (`SCAN_HOURS`).
 - The WhatsApp number is a Meta test number; calling on the second number waits for Meta verification.
 - `bridge/` (Rust phone bridge for Twilio) is not used.
