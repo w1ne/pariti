@@ -554,7 +554,7 @@ async def mock_provider(url: str, token: str, mock: dict, language: str, done: a
     )
     context = LLMContext([{"role": "user", "content": "You just picked up the phone. Wait for the caller to speak, then answer."}])
     pair = LLMContextAggregatorPair(context)
-    task = PipelineTask(Pipeline([transport.input(), pair.user(), llm, transport.output(), pair.assistant()]))
+    task = PipelineTask(Pipeline([transport.input(), pair.user(), llm, transport.output(), pair.assistant()]), enable_rtvi=False)  # no RTVI chatter to Pariti
 
     @transport.event_handler("on_client_connected")
     async def connected(_t, _c):
