@@ -59,7 +59,7 @@ Restore drill (dev, 2026-12-05): 127 messages, 20 threads, 16 calls and 17 recor
 
 ## Watching it
 
-- Health check: `GET <agent server>/health` answers 200 when the database answers and the backups keep up, 503 otherwise, with the reason (`voice/health.ts`). Backups count as stopped when Litestream is not running or its uploads trail the database for more than 5 minutes.
+- Health check: `GET <agent server>/health` answers 200 when the database answers and the backups keep up, 503 otherwise, with the reason (`voice/health.ts`). Backups count as stopped when Litestream is not running, or when the database keeps changing but the upload position has not moved for more than 5 minutes. If the backup container stops, `update.sh` starts it again within a minute.
 - Alerts: the production Worker checks production's `/health` every 5 minutes from Cloudflare (`web/worker.ts` `scheduled`, cron in `wrangler.jsonc`), so it also notices when the whole server is gone. On a problem it emails `ALERT_EMAIL` (a Worker secret: `npx wrangler secret put ALERT_EMAIL`) from hello@pariti.co, again every hour while it lasts, and once more when it is fixed. Each check is in the Worker's logs.
 - Pulse, `https://pariti.co/admin` (owner only): phone lines and balances, WhatsApp number quality, sign-ups, site traffic, recent call health, with alerts at the top.
 - `docker compose logs -f server` on the server for the agent.
