@@ -84,7 +84,7 @@ export function Chat({ history, web = false }: { history: Said[]; web?: boolean 
             if (p.type === "text" && p.text)
               return (
                 <div key={`${m.id}-${i}`} className={bubble}>
-                  <p className="whitespace-pre-wrap text-sm">{p.text.replace(/\*([^*\n]+)\*/g, "$1")}</p>
+                  <p className="whitespace-pre-wrap text-sm [overflow-wrap:anywhere]">{p.text.replace(/\*([^*\n]+)\*/g, "$1")}</p>
                 </div>
               );
             if (p.type === "file" && !mine && p.mediaType.startsWith("image/"))

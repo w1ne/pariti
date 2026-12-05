@@ -11,7 +11,8 @@ Write to Pariti on WhatsApp, for example:
 > One offers the same for 5990. Aim for 6500, I'd still take 7990 at most. Call now.
 
 1. The chat agent (`voice/agent.ts`) reads the values and calls the `call_provider` tool. It asks for any value that is missing,
-   one at a time, and repeats the numbers back before calling unless you said "call now".
+   one at a time. The tool does not dial: it sends a card with the number and prices and an **Approve call** button
+   (`askRetentionCall` in `voice/rich.ts`). Only the customer's tap starts the call, so text in an email or document cannot.
 2. `retentionProblem` checks the numbers (the goal is below the current price, the walkaway is between the goal and the current price).
 3. `voice/server.ts` builds the call prompt with `callInstructions` and sends it to the voice agent (`voice/agent/bot.py`), which dials.
 4. When the call ends, every offer (price, permanent or temporary, loyalty months) is listed in the WhatsApp chat (`offersText`).
@@ -28,12 +29,14 @@ Write to Pariti on WhatsApp, for example:
 
 The call opens in Hungarian for +36 numbers and in English otherwise; say "in English" in the chat to override.
 
-## Before calling a number outside the team
+## Which numbers it calls
 
-- `NEGOTIATION_TEST_NUMBERS` (server env) redirects every negotiation call to the first test phone unless the number is
-  on the list. For the demo, add the demo phones to the list, or set it to `off`.
-- A +36 number needs the SIP line (`SIP_USER`, `SIP_PASSWORD`). Daily dials only US and Canada numbers unless Daily turns on
-  international dial-out for the account.
+- Any number the customer approves with the tap. The `NEGOTIATION_TEST_NUMBERS` test lock does not apply to an approved
+  `call_provider` call; it still applies to the document call (`call_other_side`).
+- Only countries in `CALL_COUNTRIES` (default `36,1`: Hungary, US and Canada), never +1 Caribbean numbers, premium-rate
+  or special numbers (`voice/numbers.ts`), and at most 3 calls per person and 20 in total per hour (`callAllowed`, kept in memory).
+- Numbers outside the US and Canada go over the SIP line whenever `SIP_USER` is set, even with `CALL_VIA=daily`
+  (`phone_line` in `voice/agent/phone.py`): Daily dials only +1 numbers. Check the line on the site's `/admin` page.
 
 ## Rehearse without a phone
 

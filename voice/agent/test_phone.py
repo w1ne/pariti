@@ -24,6 +24,12 @@ class PhoneLine(unittest.TestCase):
         self.assertEqual(phone_line({**both, "CALL_VIA": "Daily "}), "daily")
         self.assertEqual(phone_line({**both, "CALL_VIA": "sip"}), "sip")
 
+    def test_non_us_numbers_use_sip_even_when_daily_is_asked(self):
+        both = {"DAILY_API_KEY": "k", "SIP_USER": "1", "CALL_VIA": "daily"}
+        self.assertEqual(phone_line(both, "+36201234567"), "sip")
+        self.assertEqual(phone_line(both, "12095550100"), "daily")
+        self.assertEqual(phone_line({"DAILY_API_KEY": "k"}, "+36201234567"), "daily")  # no SIP: Daily tries, and reports a refusal
+
 
 class DialinWebhook(unittest.TestCase):
     def test_real_call(self):
