@@ -1,5 +1,5 @@
 // The clearly labelled DEMO person for scripts/fake-meta.ts. Its five deals are rich.ts DEMO_DEALS, the same
-// ones the "demo" command loads (DEMO_COMMAND=1), each marked demo: true and shown as DEMO DATA everywhere.
+// ones the "demo" command loads (on unless DEMO_COMMAND=0), each marked demo: true and shown as DEMO DATA everywhere.
 //
 // Imported before the agent starts, so it only names things; seed() loads the agent when it runs.
 
