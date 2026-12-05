@@ -4,6 +4,8 @@ import { useRef, useState } from "react";
 import { GoogleGenAI, type LiveServerMessage, type Session } from "@google/genai";
 
 // A voice conversation with the agent: microphone in, speech out, straight from the browser.
+// `mine`: the signed-in person's own call (on /app), with their memory and Pariti's tools; the agent server runs each
+// tool call (/api/talk/tool), and the transcript goes into their chat when the call ends.
 
 type Line = { who: "you" | "pariti"; text: string };
 
@@ -13,7 +15,7 @@ const b64 = (bytes: Uint8Array) => {
   return btoa(s);
 };
 
-export default function Talk({ context = "" }: { context?: string }) {
+export default function Talk({ context = "", mine = false }: { context?: string; mine?: boolean }) {
   const [state, setState] = useState<"idle" | "starting" | "live">("idle");
   const [lines, setLines] = useState<Line[]>([]);
   const [error, setError] = useState("");
@@ -29,6 +31,9 @@ export default function Talk({ context = "" }: { context?: string }) {
     const r = await res.json().catch(() => ({ error: "Failed." }));
     setNote(r.error ?? "Your phone will ring in a few seconds.");
   }
+
+  const tool = async (name: string, args: object) =>
+    (await (await fetch("/api/talk/tool", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name, args }) })).json()) as { result: string; hangup?: boolean };
 
   async function start() {
     setState("starting");
@@ -48,13 +53,15 @@ export default function Talk({ context = "" }: { context?: string }) {
       // The visitor may have given their WhatsApp number: then Pariti keeps the conversation for that chat.
       const t = said.current.map((l) => `${l.who === "you" ? "Them" : "Pariti"}: ${l.text}`).join("\n");
       said.current = [];
-      if (/\d|plus|twenty|thirty|harminc|húsz/i.test(t))
+      if (mine) {
+        if (t) tool("call_ended", { transcript: t }).catch(() => {});
+      } else if (/\d|plus|twenty|thirty|harminc|húsz/i.test(t))
         fetch("/api/talk/end", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ transcript: t }) }).catch(() => {});
     };
     stop.current = end;
     try {
       mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
-      const res = await fetch("/api/voice", { method: "POST", body: JSON.stringify({ context }) });
+      const res = await fetch("/api/voice", { method: "POST", body: JSON.stringify({ context, mine }) });
       const pass = await res.json();
       if (pass.error) throw new Error(pass.error);
 
@@ -100,6 +107,16 @@ export default function Talk({ context = "" }: { context?: string }) {
               if (!p.inlineData?.data) continue;
               const raw = Uint8Array.from(atob(p.inlineData.data), (ch) => ch.charCodeAt(0));
               play(new Int16Array(raw.buffer, 0, raw.length >> 1));
+            }
+            // Pariti's tools: run by the agent server, the answers go back into the call. report_outcome hangs up.
+            if (m.toolCall?.functionCalls?.length) {
+              const calls = m.toolCall.functionCalls;
+              Promise.all(calls.map((f) => tool(f.name ?? "", f.args ?? {}).catch(() => ({ result: "Failed.", hangup: false }))))
+                .then((out) => {
+                  session?.sendToolResponse({ functionResponses: calls.map((f, i) => ({ id: f.id, name: f.name, response: { result: out[i].result } })) });
+                  if (out.some((o) => o.hangup)) setTimeout(() => stop.current(), 4000); // let the goodbye finish
+                })
+                .catch(() => {});
             }
             if (c?.inputTranscription?.text) say("you", c.inputTranscription.text);
             if (c?.outputTranscription?.text) say("pariti", c.outputTranscription.text);
@@ -159,7 +176,7 @@ export default function Talk({ context = "" }: { context?: string }) {
           {note && <p className="text-sm text-muted">{note}</p>}
         </form>
       )}
-      {state === "idle" && (
+      {state === "idle" && !mine && (
         <button onClick={() => setAsking(!asking)} className="rounded-full bg-cream/90 px-2 text-sm text-ink underline-offset-4 hover:underline">
           or get a phone call
         </button>
