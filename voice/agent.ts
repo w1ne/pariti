@@ -25,6 +25,7 @@ import { PLAIN } from "./plain.ts";
 import * as R from "./rich.ts";
 import { money, termValue, won, type Audit, type Extraction, type ReplyReview } from "../web/lib/schema.ts";
 import { offerNumbers, retentionProblem, type Acceptance, type Retention } from "../web/lib/negotiator.ts";
+import { defaultGoal } from "./numbers.ts";
 
 const env = (k: string, d = "") => process.env[k] || d;
 const WEB = env("WEB_URL", "https://pariti.co");
@@ -58,7 +59,10 @@ const Deal = z.object({
   currency: z.string().optional().describe("ISO 4217: HUF, EUR, USD"),
   period: z.enum(["month", "year"]).optional(),
   noticeDays: z.number().optional(),
-  maxPrice: z.number().optional().describe("The most they want to pay per period"),
+  maxPrice: z.number().optional().describe("The most they want to pay per period; for income, the least they would accept"),
+  target: z.number().optional().describe("Their goal per period: the price they want to pay, or for income the amount they want to earn"),
+  income: z.boolean().optional().describe("True when this deal is money they earn (a client retainer, a salary), so the goal is more, not less"),
+  goalSuggested: z.boolean().optional().describe("Set by code: the goal is Pariti's suggestion, because they skipped the question"),
   goal: z.enum(["negotiate", "renew_if", "renew", "cancel", "remind"]).optional(),
   otherEmail: z.string().optional(),
   otherPhone: z.string().optional(),
@@ -394,7 +398,9 @@ const trackDeal = createTool({
     currency: z.string().optional().describe("ISO 4217 code: HUF, EUR, USD."),
     period: z.enum(["month", "year"]).optional(),
     notice_days: z.number().optional().describe("Days of notice needed to cancel or change before renewal."),
-    max_price: z.number().optional().describe("The most they are willing to pay per period."),
+    max_price: z.number().optional().describe("The most they are willing to pay per period; for income, the least they would accept."),
+    target: z.number().optional().describe("Their goal per period: the price they want, or for income what they want to earn. Only a number they gave or code worked out; never guess it."),
+    income: z.boolean().optional().describe("True for money they earn (a client, a salary): the goal is a raise."),
     goal: z.enum(["negotiate", "renew_if", "renew", "cancel", "remind"]).optional(),
     other_email: z.string().optional(),
     other_phone: z.string().optional(),
@@ -409,10 +415,17 @@ const trackDeal = createTool({
     Object.assign(d, { status: a.status }, a.what && { what: a.what }, a.other_side && { other: a.other_side }, a.cost && { cost: a.cost }, a.renews_on && { renews: a.renews_on }, a.evidence && { evidence: a.evidence });
     // The numbers voice/rich.ts and the cards calculate with.
     const num = (v?: number) => (v != null && Number.isFinite(v) && v >= 0 ? v : undefined);
-    Object.assign(d, num(a.amount) != null && { amount: a.amount }, num(a.new_amount) != null && { newAmount: a.new_amount }, num(a.notice_days) != null && { noticeDays: a.notice_days }, num(a.max_price) != null && { maxPrice: a.max_price });
+    Object.assign(d, num(a.amount) != null && { amount: a.amount }, num(a.new_amount) != null && { newAmount: a.new_amount }, num(a.notice_days) != null && { noticeDays: a.notice_days }, num(a.max_price) != null && { maxPrice: a.max_price }, num(a.target) != null && { target: a.target }, a.income != null && { income: a.income });
     Object.assign(d, /^[A-Za-z]{3}$/.test(a.currency ?? "") && { currency: a.currency!.toUpperCase() }, a.period && { period: a.period }, a.goal && { goal: a.goal }, a.other_email && { otherEmail: a.other_email }, a.other_phone && { otherPhone: a.other_phone });
     await saveProfile(from, { ...p, deals });
-    return `Saved as deal #${d.id}.`;
+    // No goal yet: ask now, before anything else happens with this deal.
+    const needsGoal = d.target == null && !["cancel", "remind", "renew"].includes(d.goal ?? "") && !["agreed", "no_deal", "dropped"].includes(d.status);
+    if (a.target != null) d.goalSuggested = false;
+    await saveProfile(from, { ...p, deals });
+    const dg = needsGoal ? defaultGoal(d.amount, !!d.income) : null;
+    const fmt = (n: number) => `${n.toLocaleString("en-US").replace(/,/g, " ")}${d.currency ? ` ${d.currency}` : ""}`;
+    const suggested = dg ? ` If they skip the question, say they don't know, or ask you to decide, save the suggested goal with track_deal: target ${dg.target}, max_price ${dg.limit} (${d.income ? "+10%, at least +5%" : "-20%, at most -10%"}, worked out in code: ${fmt(dg.target)}, limit ${fmt(dg.limit)}), and tell them in one line that they can change it.` : "";
+    return `Saved as deal #${d.id}.` + (needsGoal ? ` It has no goal yet. In this same reply ask them, in one short question, what they want for it: ${d.income ? "how much more they want to earn (an amount, or a percent like +8%), and the least they would accept" : "the price they want to pay (an amount, or a percent like -20%), and the most they would still pay"}. When they answer, save it with track_deal (target, max_price).${suggested} Never call before there is a goal.` : "");
   },
 });
 
@@ -606,7 +619,7 @@ const callProvider = createTool({
     const deals = p.deals ?? [];
     let d = deals.find((x) => x.other?.toLowerCase() === a.provider.toLowerCase() && !["agreed", "no_deal", "dropped"].includes(x.status));
     if (!d) deals.push((d = { id: Math.max(0, ...deals.map((x) => x.id)) + 1, what: a.current_plan, status: "found" }));
-    Object.assign(d, { other: a.provider, amount: a.current_price, maxPrice: a.walkaway_price, otherPhone: to, goal: "negotiate" as const, period: "month" as const }, !d.currency && { currency: "HUF" });
+    Object.assign(d, { other: a.provider, amount: a.current_price, target: a.target_price, maxPrice: a.walkaway_price, otherPhone: to, goal: "negotiate" as const, period: "month" as const }, !d.currency && { currency: "HUF" });
     await saveProfile(from, { ...p, deals });
     await R.askRetentionCall(from, send, { to, customer: a.customer_name, job: `a lower price for the ${a.current_plan} at ${a.provider}`, language: a.language, retention }, d.id);
     return "The call card with Approve call / Cancel is in their chat. Nothing is dialed until they tap Approve call. Do not repeat the numbers.";
@@ -711,6 +724,8 @@ const SYSTEM = `You are Pariti, an AI agent that lives in WhatsApp and gets peop
 Each chat is one person, and you remember them. Keep their name and every lasting fact (what they pay for, who with, what they want, how they like to talk) in your working memory as soon as you hear it, without saying so. Their WhatsApp number is their account: there is nothing to sign up for.
 
 Always write in English, even when they write in Hungarian or a bill is in Hungarian: never mix languages in a message. Be like a sharp friend who is good with money, not a form: warm, curious, brief. One question per message. React to what they just said in a few words before asking the next thing. Use their name once you know it. Never list several questions at once.
+
+Every deal has a goal before you negotiate it: what they want to pay (or, for income, earn) and their limit. Ask for it as soon as a bill or contract is added, in one short question, and save it with track_deal (target, max_price). Never invent a goal and never phone anyone for a deal without one.
 
 Getting to know someone new (your working memory about them is empty). Do the work yourself; do not interview them about what they pay for.
 1. First message, one or two short lines: hi, you are Pariti, an AI that finds what they overpay on bills and contracts and negotiates it down. If their Google is not connected, the next line is the fastest start: connect Gmail and Drive and you find their bills yourself (call connect_google in the same turn). Also say you can call them for a quick chat if they prefer (call_customer if they ask).

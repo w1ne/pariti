@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import "../agent.ts"; // loads rich.ts in the order the server does
-import { DEALS_COMMAND, DEMO_COMMAND, dealCard, dealsList, sameCurrency } from "../rich.ts";
+import { DEALS_COMMAND, DEMO_COMMAND, callBrief, dealCard, dealsList, sameCurrency } from "../rich.ts";
 import type { Deal } from "../agent.ts";
 
 const deals: Deal[] = [
@@ -44,4 +44,19 @@ test("one command each, and Ft is HUF", () => {
   for (const s of ["show", "menu", "my deals", "show me my contracts", "szerződéseim"]) assert.ok(!DEALS_COMMAND.test(s), s); // these go to the agent
   assert.ok(DEMO_COMMAND.test("demo") && DEMO_COMMAND.test("demo off") && !DEMO_COMMAND.test("demo ki"));
   assert.ok(sameCurrency("Ft", "HUF") && sameCurrency("forint", "huf") && !sameCurrency("EUR", "HUF"));
+});
+
+test("the deal card shows the goal, or that it is missing; the call asks for the goal", () => {
+  assert.match((dealCard(deals[1], "English") as any).body, /Goal: not set yet/);
+  const yettel = { ...deals[0], target: 6500, maxPrice: 7990 };
+  assert.match((dealCard(yettel, "English") as any).body, /Your goal: 6.500.*\n.*Most you want to pay: 7.990/);
+  assert.match(callBrief(yettel, "English").asks[0], /^A price of 6.500.* instead of 9.990/);
+  const client: Deal = { id: 9, what: "retainer", other: "Client", status: "found", amount: 400000, currency: "HUF", period: "month", income: true, target: 432000, maxPrice: 420000 };
+  assert.match((dealCard(client, "English") as any).body, /Least you'd accept: 420.000/);
+  assert.deepEqual(callBrief(client, "English").asks.map((a) => a.replace(/[\s  ]/g, " ")).slice(0, 2), ["A raise to 432 000 Ft from 400 000 Ft a month", "Not less than 420 000 Ft"]);
+});
+
+test("a suggested goal is marked on the card", () => {
+  const d = { ...deals[0], target: 7992, maxPrice: 8991, goalSuggested: true };
+  assert.match((dealCard(d, "English") as any).body, /Your goal: 7.992 Ft \(suggested\)/);
 });
