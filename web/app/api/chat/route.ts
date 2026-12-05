@@ -1,13 +1,12 @@
-// The website chat (app/app/chat.tsx). The browser's useChat (AI SDK) posts here; the person must be signed in.
+// The website chat (app/app/chat.tsx). The browser's useChat (AI SDK) posts here; the person must be signed in (lib/who.ts).
 // Only the newest message goes to the agent server: Pariti keeps the conversation itself (Mastra memory).
 // The server's answer is an AI SDK UI message stream, passed through unchanged.
-import { auth } from "@clerk/nextjs/server";
 import type { UIMessage } from "ai";
-import { clerkServerOn } from "@/lib/clerk";
+import { signedOut, who } from "@/lib/who";
 
 export async function POST(req: Request) {
-  const userId = clerkServerOn() ? (await auth()).userId : null;
-  if (!userId) return Response.json({ error: "Sign in first." }, { status: 401 });
+  const w = await who(req);
+  if (!w) return signedOut();
   const base = process.env.VOICE_URL;
   const secret = process.env.VOICE_SECRET;
   if (!base || !secret) return Response.json({ error: "The chat is not switched on yet." }, { status: 503 });
@@ -21,7 +20,7 @@ export async function POST(req: Request) {
   const res = await fetch(`${base}/web/chat`, {
     method: "POST",
     headers: { "Content-Type": "application/json", "x-voice-secret": secret },
-    body: JSON.stringify({ clerk: userId, text, files }),
+    body: JSON.stringify({ ...w, text, files }),
   }).catch(() => null);
   if (!res?.ok || !res.body) return Response.json({ error: "Pariti is not reachable right now." }, { status: 502 });
   return new Response(res.body, { headers: { "Content-Type": res.headers.get("Content-Type") ?? "text/event-stream", "x-vercel-ai-ui-message-stream": "v1", "Cache-Control": "no-cache" } });

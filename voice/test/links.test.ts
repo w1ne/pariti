@@ -15,3 +15,11 @@ test("a short link stands for its owner for 7 days, and nothing else opens", asy
   assert.equal(await s.owner("nope", now), null);
   assert.equal(await s.owner("' OR 1=1 --", now), null);
 });
+
+test("a code also tells when it expires, for the website's cookie", async () => {
+  const s = linkStore(mkdtempSync(join(tmpdir(), "links-")));
+  const now = Date.UTC(2026, 11, 5);
+  const code = await s.create("36201234567", now);
+  assert.deepEqual(await s.get(code, now), { owner: "36201234567", expires: now + 7 * 86400_000 });
+  assert.equal(await s.get(code, now + 8 * 86400_000), null);
+});

@@ -3,11 +3,19 @@
 // What Pariti keeps about one person, and their settings. Shown on the settings page (WhatsApp link)
 // and on the dashboard (/app, signed in on the website).
 
-import { useState, type ReactNode } from "react";
+import { useState, useSyncExternalStore, type ReactNode } from "react";
 
 export type DealFee = { currency: string; percent: number; months: number; mode: string; savingsMonth: number; feeMonth: number; upfront: number; monthsLeft: number; totalSaved: number };
 const money = (n: number, cur: string) => `${n.toLocaleString("en-GB")} ${cur}`;
-const when = (ms: number) => new Date(ms).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+// Dates in the reader's own time zone and format, which the server does not know: the server-rendered page (and the
+// hydration that follows it) shows UTC, then the browser's own right after.
+const noop = () => () => {};
+const useInBrowser = () => useSyncExternalStore(noop, () => true, () => false);
+function When({ ms, date = false }: { ms: number; date?: boolean }) {
+  const local = useInBrowser();
+  const o: Intl.DateTimeFormatOptions = date ? { dateStyle: "medium" } : { dateStyle: "medium", timeStyle: "short" };
+  return <>{local ? new Date(ms).toLocaleString(undefined, o) : `${new Date(ms).toLocaleString("en-GB", { ...o, timeZone: "UTC" })}${date ? "" : " UTC"}`}</>;
+}
 type CallRow = NonNullable<Account["calls"]>[number];
 
 // One call: who, when, how long and the summary; opened, the recording and the transcript.
@@ -17,7 +25,7 @@ function CallItem({ c, audioUrl, change }: { c: CallRow; audioUrl?: (id: string)
       <summary className="cursor-pointer">
         <span className="text-ink">{c.with || (c.counterpart ? `+${c.counterpart}` : "Unknown number")}</span>
         <span className="text-sm text-muted">
-          {" "}· {c.direction === "in" ? "incoming" : "outgoing"} · {when(c.started_at)} · {Math.floor(c.duration_s / 60)}:{String(c.duration_s % 60).padStart(2, "0")}
+          {" "}· {c.direction === "in" ? "incoming" : "outgoing"} · <When ms={c.started_at} /> · {Math.floor(c.duration_s / 60)}:{String(c.duration_s % 60).padStart(2, "0")}
         </span>
         {c.summary && <span className="block text-sm text-muted">{c.summary}</span>}
       </summary>
@@ -212,7 +220,7 @@ export function AccountView({ a, change, justConnected, callMe, audioUrl, childr
                       </div>
                     ) : null}
                     {d.evidence && <p>Their words: “{d.evidence}”</p>}
-                    {d.at && <p className="text-muted">Next, {when(d.at)}: {d.next}</p>}
+                    {d.at && <p className="text-muted">Next, <When ms={d.at} />: {d.next}</p>}
                     {dealCalls.length > 0 && (
                       <ul className="space-y-2">
                         {dealCalls.map((c) => (
@@ -232,7 +240,7 @@ export function AccountView({ a, change, justConnected, callMe, audioUrl, childr
             );
           })}
         </ul>
-        {a.checkIn && <p className="mt-3 text-sm text-muted">Weekly check-in {a.web ? "in the chat" : "on WhatsApp"}: next on {new Date(a.checkIn).toLocaleDateString(undefined, { dateStyle: "medium" })}.</p>}
+        {a.checkIn && <p className="mt-3 text-sm text-muted">Weekly check-in {a.web ? "in the chat" : "on WhatsApp"}: next on <When ms={a.checkIn} date />.</p>}
       </section>
 
       <section className={card}>

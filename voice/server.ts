@@ -15,7 +15,7 @@ import { cachedPulse, recordErrors } from "./pulse.ts";
 import { health } from "./health.ts";
 import { runBilling, stripeEvent, stripeOn, verifyStripe } from "./stripe.ts";
 import { mockPersona, mockTarget } from "./mock.ts";
-import { VOICES, billing, calls, openLink, profile, otherSideEnded, account, isWeb, keyOf, openWebChat, callEnded, composioEvent, verifyComposio, webCallEnded, changeAccount, digits, disconnectGoogle, googleOn, meta, memoryOf, phoneOf, start, voiceAct, voiceContext, voiceTools, type Phone } from "./agent.ts";
+import { VOICES, billing, calls, dashboardOwner, openLink, profile, otherSideEnded, account, isWeb, keyOf, openWebChat, callEnded, composioEvent, verifyComposio, webCallEnded, changeAccount, digits, disconnectGoogle, googleOn, meta, memoryOf, phoneOf, start, voiceAct, voiceContext, voiceTools, type Phone } from "./agent.ts";
 import { emailIn, googleConnectUrl, googleFinish, googleStartUrl, graph, linkOwner, metaCallReplies, metaFailures, metaMessages, metaSend, metaSigned, sendFile, token, transcribe, whatsapp } from "./whatsapp.ts";
 
 recordErrors(); // keeps the last error lines for /admin/pulse
@@ -328,6 +328,17 @@ app.get("/google/callback", async (c) => {
   }
 });
 
+// Who the website says is asking (web/lib/who.ts): `owner`, the number of a dashboard link's cookie, or `clerk`, a Clerk
+// user id. keyOf gives someone who signed up on the website a web key; known() never makes one.
+const linkedOwner = (b: any) => (/^\d{8,15}$/.test(String(b.owner ?? "")) ? String(b.owner) : null);
+async function asker(b: any) {
+  return linkedOwner(b) ?? (b.clerk ? await keyOf(String(b.clerk)) : null);
+}
+async function known(b: any) {
+  return linkedOwner(b) ?? (b.clerk ? await phoneOf(String(b.clerk)) : null);
+}
+const askerOf = (c: any, b: any) => ({ owner: b.owner ?? c.req.query("owner"), clerk: b.clerk ?? c.req.query("clerk") });
+
 // The settings page (web/app/settings), through the website with the shared secret.
 app.on(["GET", "POST"], "/settings", async (c) => {
   const b = c.req.method === "POST" ? await body(c) : {};
@@ -338,13 +349,13 @@ app.on(["GET", "POST"], "/settings", async (c) => {
   return c.json(await settingsPage(who, googleConnectUrl(t)));
 });
 
-// The website dashboard (web/app/app). The website checks the Clerk sign-in and sends the Clerk user id;
+// The website dashboard (web/app/app). The website checks who is asking (web/lib/who.ts) and sends owner or clerk;
 // the Clerk user's external_id is the WhatsApp number it was made for, or the web key of someone who signed up there.
 app.on(["GET", "POST"], "/account", async (c) => {
   const b = c.req.method === "POST" ? await body(c) : {};
-  const clerk = String(b.clerk ?? c.req.query("clerk") ?? "");
-  if (!clerk) return c.json({ error: "Need clerk." }, 400);
-  const who = await keyOf(clerk);
+  const a = askerOf(c, b);
+  if (!a.owner && !a.clerk) return c.json({ error: "Need owner or clerk." }, 400);
+  const who = await asker(a);
   if (!who) return c.json({ linked: false });
   if (c.req.method === "POST") await change(who, b);
   if (b.erase) return c.json({ linked: false });
@@ -357,8 +368,8 @@ app.on(["GET", "POST"], "/account", async (c) => {
 // and reply buttons as a data part. Files come as data URLs.
 app.post("/web/chat", async (c) => {
   const b = await body(c);
-  if (!b.clerk) return c.json({ error: "Need clerk." }, 400);
-  const who = await keyOf(String(b.clerk));
+  const who = await asker(b);
+  if (!who) return c.json({ error: "Need owner or clerk." }, 400);
   const files = (Array.isArray(b.files) ? b.files : [])
     .map((f: any) => String(f?.url ?? "").match(/^data:([^;,]+);base64,(.*)$/))
     .filter(Boolean)
@@ -389,21 +400,24 @@ app.post("/web/chat", async (c) => {
 app.get("/web/push", (c) => c.json({ key: pushKey() }));
 app.post("/web/push", async (c) => {
   const b = await body(c);
-  if (!b.clerk) return c.json({ error: "Need clerk." }, 400);
-  await subscribe(await keyOf(String(b.clerk)), b.subscription);
+  const who = await asker(b);
+  if (!who) return c.json({ error: "Need owner or clerk." }, 400);
+  await subscribe(who, b.subscription);
   return c.json({ ok: true });
 });
 // A voice call in the browser for someone signed in on the website (web/app/talk.tsx with `mine`):
 // the same brief and tools as a phone call, and the tool calls come back through /web/tool.
 app.post("/web/brief", async (c) => {
   const b = await body(c);
-  if (!b.clerk) return c.json({ error: "Need clerk." }, 400);
-  return c.json(await brief(await keyOf(String(b.clerk))));
+  const who = await asker(b);
+  if (!who) return c.json({ error: "Need owner or clerk." }, 400);
+  return c.json(await brief(who));
 });
 app.post("/web/tool", async (c) => {
   const b = await body(c);
-  if (!b.clerk) return c.json({ error: "Need clerk." }, 400);
-  return c.json(await voiceTool(await keyOf(String(b.clerk)), String(b.name ?? ""), b.args ?? {}, ""));
+  const who = await asker(b);
+  if (!who) return c.json({ error: "Need owner or clerk." }, 400);
+  return c.json(await voiceTool(who, String(b.name ?? ""), b.args ?? {}, ""));
 });
 
 // The voice agent asks what to say to a caller, and hands back every tool call.
@@ -486,7 +500,12 @@ app.post("/voice/recording", async (c) => {
   if (call) fillTranscript(call).then(sendCallFiles).catch((e) => console.error("call files:", e.message));
   return call ? c.json({ ok: true }) : c.json({ error: "No such call." }, 404);
 });
-// A short dashboard link (links.ts): where it goes, for the website's /l/<code> to redirect to.
+// A short dashboard link (links.ts): whose it is and until when, for the website's /l/<code> to sign into its cookie.
+app.get("/link/:code/owner", async (c) => {
+  const l = await dashboardOwner(c.req.param("code"));
+  return l ? c.json(l, 200, { "cache-control": "no-store" }) : c.json({ error: "This link has expired." }, 404);
+});
+// The same, signed in with Clerk (the website before the link cookie): where it goes, for the website's /l/<code> to redirect to.
 app.get("/link/:code", async (c) => {
   const url = await openLink(c.req.param("code")).catch((e) => (console.error("link:", e.message), null));
   return url ? c.json({ url }) : c.json({ error: "This link has expired." }, 404);
@@ -519,8 +538,8 @@ async function sendCallFiles(c: Call) {
 }
 // A call's audio, for its owner only (the website's route has checked the Clerk sign-in).
 app.get("/account/calls/:id/audio", async (c) => {
-  const clerk = c.req.query("clerk") ?? "";
-  const a = clerk ? await calls.audio(c.req.param("id"), (await phoneOf(clerk)) ?? "") : null;
+  const owner = await known(askerOf(c, {}));
+  const a = owner ? await calls.audio(c.req.param("id"), owner) : null;
   return a ? c.body(new Uint8Array(a.data), 200, { "content-type": a.type, "cache-control": "private, no-store" }) : c.json({}, 404);
 });
 
@@ -534,8 +553,9 @@ app.post("/voice/web", async (c) => {
 const rang: { to: string; at: number }[] = []; // calls placed on request in the last hour
 app.post("/call-me", async (c) => {
   const b = await body(c);
-  const linked = b.clerk ? await phoneOf(String(b.clerk)) : null;
-  if (b.clerk && !linked) return c.json({ error: "Message Pariti on WhatsApp first." }, 400);
+  const signedIn = !!(b.clerk || b.owner);
+  const linked = signedIn ? await known(b) : null;
+  if (signedIn && !linked) return c.json({ error: "Message Pariti on WhatsApp first." }, 400);
   if (linked && isWeb(linked)) return c.json({ error: "Pariti has no phone number for you. Talk to it by voice at pariti.co/talk." }, 400);
   const to = linked ? `+${linked}` : String(b.to ?? "");
   if (!/^\+[1-9]\d{7,14}$/.test(to)) return c.json({ error: "Enter the number with its country code, like +36 20 123 4567." }, 400);

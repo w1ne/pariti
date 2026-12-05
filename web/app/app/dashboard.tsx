@@ -6,9 +6,11 @@ import { Chat } from "./chat";
 
 // The signed-in person's Pariti: the chat, then everything Pariti keeps for them.
 // People who signed up here get a website account on the first visit; WhatsApp people see the same conversation as there.
-export function Dashboard() {
-  const [a, setA] = useState<(Account & { linked: true }) | { linked: false } | null>(null);
-  const [error, setError] = useState("");
+// `initial` is the account as the server rendered it (page.tsx); the page fetches it itself only when that failed.
+type Loaded = (Account & { linked: true }) | { linked: false };
+export function Dashboard({ initial = null, initialError = "" }: { initial?: Loaded | null; initialError?: string }) {
+  const [a, setA] = useState<Loaded | null>(initial);
+  const [error, setError] = useState(initialError);
   const [justConnected, setJustConnected] = useState(false);
 
   const load = useCallback(async (res: Promise<Response>) => {
@@ -20,8 +22,8 @@ export function Dashboard() {
   }, []);
   useEffect(() => {
     setJustConnected(new URLSearchParams(location.search).get("google") === "connected");
-    load(fetch("/api/account"));
-  }, [load]);
+    if (!initial) load(fetch("/api/account"));
+  }, [load, initial]);
 
   const change = (body: object) =>
     load(fetch("/api/account", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }));

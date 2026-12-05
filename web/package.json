@@ -5,7 +5,8 @@
   "scripts": {
     "dev": "next dev",
     "build": "next build",
-    "start": "next start"
+    "start": "next start",
+    "test": "node --test lib/"
   },
   "dependencies": {
     "@ai-sdk/react": "^3.0.346",

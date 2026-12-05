@@ -1,24 +1,21 @@
-// The dashboard's data (/app), for the person signed in with Clerk.
-// The agent server finds their WhatsApp number from the Clerk user id.
-import { auth } from "@clerk/nextjs/server";
+// The dashboard's data (/app), for whoever lib/who.ts finds: the dashboard link's cookie or a Clerk sign-in.
 import { callAgent } from "@/lib/agent";
-import { clerkServerOn } from "@/lib/clerk";
+import { clearSessionCookie } from "@/lib/session";
+import { signedOut, who, whoQuery } from "@/lib/who";
 
-async function userId() {
-  if (!clerkServerOn()) return null;
-  return (await auth()).userId;
-}
-const signedOut = () => Response.json({ error: "Sign in first." }, { status: 401 });
-
-export async function GET() {
-  const id = await userId();
-  if (!id) return signedOut();
-  return callAgent(`/account?clerk=${encodeURIComponent(id)}`);
+export async function GET(req: Request) {
+  const w = await who(req);
+  if (!w) return signedOut();
+  return callAgent(`/account?${whoQuery(w)}`);
 }
 
 export async function POST(req: Request) {
-  const id = await userId();
-  if (!id) return signedOut();
-  const body = await req.json().catch(() => ({}));
-  return callAgent("/account", { method: "POST", body: JSON.stringify({ ...body, clerk: id }) });
+  const w = await who(req);
+  if (!w) return signedOut();
+  // Identity comes only from who(): an owner or clerk in the body is dropped.
+  const { owner: _o, clerk: _c, ...body } = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+  const res = await callAgent("/account", { method: "POST", body: JSON.stringify({ ...body, ...w }) });
+  // Everything was deleted: the link's cookie goes with it.
+  if ("owner" in w && body.erase) res.headers.append("set-cookie", clearSessionCookie());
+  return res;
 }

@@ -1,14 +1,13 @@
 import { PLAIN } from "@/lib/plain";
 import { GoogleGenAI, Modality } from "@google/genai";
-import { auth } from "@clerk/nextjs/server";
-import { clerkServerOn } from "@/lib/clerk";
+import { who } from "@/lib/who";
 
 // A signed-in person's own call (`mine`): the agent server's brief for them, with their memory and the same tools as a
 // phone call. The browser hands each tool call back through /api/talk/tool.
-async function ownBrief() {
-  const userId = clerkServerOn() ? (await auth()).userId : null;
-  if (!userId || !process.env.VOICE_URL || !process.env.VOICE_SECRET) return null;
-  const res = await fetch(`${process.env.VOICE_URL}/web/brief`, { method: "POST", headers: { "Content-Type": "application/json", "x-voice-secret": process.env.VOICE_SECRET }, body: JSON.stringify({ clerk: userId }) }).catch(() => null);
+async function ownBrief(req: Request) {
+  const w = await who(req);
+  if (!w || !process.env.VOICE_URL || !process.env.VOICE_SECRET) return null;
+  const res = await fetch(`${process.env.VOICE_URL}/web/brief`, { method: "POST", headers: { "Content-Type": "application/json", "x-voice-secret": process.env.VOICE_SECRET }, body: JSON.stringify(w) }).catch(() => null);
   return res?.ok ? ((await res.json()) as { instructions: string; voice: string; tools: { name: string; description: string; parameters: object }[] }) : null;
 }
 
@@ -32,7 +31,7 @@ export async function POST(req: Request) {
   const key = process.env.GEMINI_API_KEY;
   if (!key) return Response.json({ error: "Voice is not set up on this server." }, { status: 500 });
   const { context = "", mine = false } = (await req.json().catch(() => ({}))) as { context?: string; mine?: boolean };
-  const own = mine ? await ownBrief() : null;
+  const own = mine ? await ownBrief(req) : null;
   if (mine && !own) return Response.json({ error: "Sign in first." }, { status: 401 });
   const config = {
     responseModalities: [Modality.AUDIO],

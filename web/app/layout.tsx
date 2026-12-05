@@ -1,24 +1,26 @@
 import type { Metadata } from "next";
 import { Fraunces, Geist_Mono, Inter } from "next/font/google";
-import { ClerkProvider } from "@clerk/nextjs";
-import { AccountBar } from "./account-bar";
-import { clerkOn } from "@/lib/clerk";
 import "./globals.css";
 
 const inter = Inter({
   variable: "--font-inter",
   subsets: ["latin", "latin-ext"],
+  display: "swap",
 });
 
 const fraunces = Fraunces({
   variable: "--font-fraunces",
   subsets: ["latin", "latin-ext"],
   style: ["normal", "italic"],
+  display: "swap",
+  preload: false, // headings only: the page shows with the fallback, then swaps
 });
 
 const geistMono = Geist_Mono({
   variable: "--font-geist-mono",
   subsets: ["latin"],
+  display: "swap",
+  preload: false,
 });
 
 export const metadata: Metadata = {
@@ -34,19 +36,9 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       className={`${inter.variable} ${fraunces.variable} ${geistMono.variable} h-full antialiased`}
     >
       <body className="min-h-full flex flex-col">
-        {/* Sign-in only when Clerk keys are set; without them the pages are exactly as before. */}
-        {clerkOn() ? (
-          <ClerkProvider
-            appearance={{
-              variables: { colorPrimary: "#d9663f", colorPrimaryForeground: "#faf5ec", colorForeground: "#1f3d36", colorMutedForeground: "#4f625c", colorBackground: "#fffdf8", colorInput: "#fffdf8", colorBorder: "#e3d8c3", fontFamily: "var(--font-inter), system-ui, sans-serif", borderRadius: "1rem" },
-            }}
-          >
-            <AccountBar />
-            {children}
-          </ClerkProvider>
-        ) : (
-          children
-        )}
+        {/* Sign-in (Clerk) is added by the pages that use it (with-clerk.tsx), so the dashboard opened from the
+            WhatsApp link loads no Clerk script. */}
+        {children}
       </body>
     </html>
   );

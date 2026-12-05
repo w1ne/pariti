@@ -954,10 +954,11 @@ export async function clerkUser(from: string): Promise<string> {
 // A short link that signs this person straight into their dashboard, for 7 days (links.ts).
 const links = linkStore(DATA);
 export async function dashboardLink(from: string) {
-  if (!clerkOn()) throw new Error("Website sign-in is not set up on this server (CLERK_SECRET_KEY).");
   return `${env("APP_URL", WEB)}/l/${await links.create(digits(from))}`;
 }
-// Where a short link goes: the dashboard, signed in with a fresh one-use token. null when the code is unknown or old.
+// Whose a short link is and until when (the website signs it into a cookie). null when the code is unknown or old.
+export const dashboardOwner = (code: string) => links.get(code);
+// Where a short link goes (the website before the link cookie): the dashboard, signed in with a fresh one-use token. null when the code is unknown or old.
 export async function openLink(code: string) {
   const owner = await links.owner(code);
   if (!owner) return null;
