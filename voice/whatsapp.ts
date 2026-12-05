@@ -9,7 +9,6 @@ import * as A from "./agent.ts";
 import * as R from "./rich.ts";
 import { authUrl, finish as finishGoogle, googleOn, hasGmail } from "./google.ts";
 import { languageOf } from "./language.ts";
-import { withVoice } from "./speak.ts";
 import { batcher, type SentDoc } from "./batch.ts";
 import * as P from "./path-run.ts";
 import type { Phone, Send } from "./agent.ts";
@@ -139,6 +138,9 @@ export async function sendFile(to: string, file: { data: Buffer; mime: string; n
   const media = file.kind === "audio" ? { id: up.id, ...(file.voice && { voice: true }) } : { id: up.id, filename: file.name, ...(file.caption && { caption: file.caption }) };
   await graph("messages", { recipient_type: "individual", to: n, type: file.kind, [file.kind]: media });
 }
+
+// A voice note: Pariti's spoken reply (voice/speak.ts).
+metaSend.voice = (to, ogg) => sendFile(to, { data: ogg, mime: "audio/ogg", name: "pariti.ogg", kind: "audio", voice: true });
 
 // A card picture, drawn by the website at `url`: shown in the website chat, uploaded to WhatsApp otherwise.
 metaSend.card = async (to, url) => {
@@ -309,8 +311,7 @@ export async function whatsapp(p: Record<string, string>, send: Send, phone?: Ph
     // A voice note: Gemini writes it down, and the agent reads it like a typed message.
     if (n > 0 && type.startsWith("audio/")) {
       text = `(voice message) ${await transcribe((await file(0)).data, type)}`;
-      // Spoken to, Pariti speaks back: each reply comes as a voice note too (voice/speak.ts). VOICE_REPLIES=0 turns it off.
-      if (!A.isWeb(from) && env("VOICE_REPLIES") !== "0") send = withVoice(send, (to, ogg) => sendFile(to, { data: ogg, mime: "audio/ogg", name: "pariti.ogg", kind: "audio", voice: true }));
+      await A.setMeta(from, { voice: true }); // spoken to, Pariti speaks back (agent.ts think), until they type again
     }
     else if (n > 0) {
       const files = [];
@@ -318,6 +319,7 @@ export async function whatsapp(p: Record<string, string>, send: Send, phone?: Ph
       A.setDocument(from, { files });
       text = `[The customer attached ${n} file(s): ${files.map((f) => f.type).join(", ")}]\n${text}`;
     } else if (text.length > 300 && !text.startsWith("[")) A.setDocument(from, { pasted: text }); // a [Tapped …] note is not a document
+    if (!type.startsWith("audio/") && typed && !typed.startsWith("[")) await A.setMeta(from, { voice: false });
     if (/^dashboard[.!]?$/i.test(text)) {
       if (A.clerkOn()) {
         const link = await A.dashboardLink(from).catch((e) => (console.error("dashboard link:", e.message), ""));

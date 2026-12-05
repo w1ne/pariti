@@ -49,10 +49,10 @@ export async function speak(text: string) {
   return opus(Buffer.from(part.inlineData.data, "base64"), rate);
 }
 
-type Voice = (to: string, data: Buffer) => Promise<unknown>;
-
-// `send`, but each reply is first said as a voice note. If speaking fails, the text still goes.
-export function withVoice(send: Send, voice: Voice): Send {
+// `send`, but each message is first said as a voice note (send.voice). If speaking fails, the text still goes.
+export function withVoice(send: Send): Send {
+  const voice = send.voice;
+  if (!voice) return send;
   const out = (async (to: string, body: string, buttons?: string[]) => {
     const words = spoken(body);
     if (words) await speak(words).then((ogg) => voice(to, ogg)).catch((e) => console.error("voice reply:", e.message));

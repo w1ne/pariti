@@ -29,6 +29,7 @@ import { priceStore, lines as priceLines } from "./prices.ts";
 import type { Lang } from "./language.ts";
 import { mayFindPrice, type PathState } from "./path.ts";
 import * as P from "./path-run.ts";
+import { withVoice } from "./speak.ts";
 
 const env = (k: string, d = "") => process.env[k] || d;
 const WEB = env("WEB_URL", "https://pariti.co");
@@ -37,6 +38,7 @@ const WEB = env("WEB_URL", "https://pariti.co");
 export type Send = ((to: string, body: string, buttons?: string[]) => Promise<unknown>) & {
   rich?: (to: string, interactive: object) => Promise<unknown>; // a list or bound reply buttons (voice/rich.ts), Meta only
   card?: (to: string, url: string) => Promise<unknown>; // a card picture (voice/rich.ts), drawn by the website at `url`
+  voice?: (to: string, ogg: Buffer) => Promise<unknown>; // a voice note (Ogg/Opus), WhatsApp only
 };
 // What the agent may do on the phone. The server supplies it.
 export type Phone = {
@@ -114,7 +116,7 @@ const where = (from: string) => ({ threadId: threadOf(from), resourceId: digits(
 
 // Per-person data that is not for the model: settings, the document being negotiated, Google email, bills address id.
 // path: the price runs (path.ts). lastLang: the language of their last message that could be told (language.ts).
-type Meta = { push?: object[]; mailed?: number; emailsSent?: number[]; trustedTo?: string[]; rich?: R.RichState; settings?: Settings; doc?: { extraction: Extraction; audit: Audit; sent?: string; review?: ReplyReview }; google?: string; lastHeard?: number; mail?: string; path?: PathState; lastLang?: Lang };
+type Meta = { push?: object[]; mailed?: number; emailsSent?: number[]; trustedTo?: string[]; rich?: R.RichState; settings?: Settings; doc?: { extraction: Extraction; audit: Audit; sent?: string; review?: ReplyReview }; google?: string; lastHeard?: number; voice?: boolean; mail?: string; path?: PathState; lastLang?: Lang };
 async function thread(from: string) {
   return (await memory.getThreadById({ threadId: threadOf(from) })) ?? (await memory.createThread({ ...where(from), title: digits(from) }));
 }
@@ -974,6 +976,8 @@ export function turn(from: string, text: string, send = io!.send, phone = io?.ph
 const THINKING = { google: { thinkingConfig: { thinkingLevel: env("GEMINI_THINKING", "low") } } } as any;
 async function think(from: string, text: string, send: Send, phone?: Phone, trust: Trust = "user") {
   await thread(from);
+  // They last talked to Pariti by voice: it talks back by voice, in replies and in its own check-ins (voice/speak.ts).
+  if (send.voice && env("VOICE_REPLIES") !== "0" && (await meta(from)).voice) send = withVoice(send);
   // Anything sent to them in this turn, by the agent's text or by a tool (buttons, a list, a link), is an answer.
   let said = false;
   const mark = <A extends unknown[]>(f?: (...a: A) => Promise<unknown>) => f && ((...a: A) => ((said = true), f(...a)));

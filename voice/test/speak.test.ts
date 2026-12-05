@@ -11,3 +11,9 @@ test("spoken skips what is better read than heard", () => {
   assert.equal(spoken("https://pariti.co/l/abc"), "");
   assert.equal(spoken("x".repeat(1000)), "");
 });
+
+test("withVoice leaves a send without voice notes (the website chat) as it is", async () => {
+  const { withVoice } = await import("../speak.ts");
+  const send = Object.assign(async () => "sent", { card: async () => "card" });
+  assert.equal(withVoice(send), send);
+});
