@@ -1,0 +1,226 @@
+// ALL the words, links and lists of the public site live in this file.
+// Edit text here; the markup is in web/app/(site)/blocks/. How-to: web/content/README.md.
+//
+// Home page = the ordered list `page` at the bottom. Reorder, remove or duplicate its entries to change the page.
+
+import type { IconName } from "@/app/(site)/blocks/icons";
+
+/** The WhatsApp start link used by every button on the site. */
+export const WA = "/wa?text=Hi+Pariti%2C+my+contract+is+ending.";
+
+// ---------------------------------------------------------------------------------------------
+// Shared chrome: the header menu and footer, on every public page (home, /privacy, /talk).
+// ---------------------------------------------------------------------------------------------
+
+export const header = {
+  logo: { label: "pariti", href: "/", ariaLabel: "Pariti home" },
+  /** Menu items, left to right. Use "/#id" for a block on the home page (works from every page). */
+  menu: [
+    { label: "How it works", href: "/#how-it-works" },
+    { label: "Why Pariti", href: "/#why-pariti" },
+  ],
+  cta: { label: "Let’s talk", href: WA },
+};
+
+export const footer = {
+  logo: header.logo,
+  /** {year} becomes the current year. */
+  copyright: "© {year} Pariti. A better deal starts with a conversation.",
+  link: { label: "Built on trust", href: "/#why-pariti" },
+};
+
+// ---------------------------------------------------------------------------------------------
+// Blocks
+// ---------------------------------------------------------------------------------------------
+
+export const hero = {
+  type: "hero" as const,
+  eyebrow: "Your bills have room to move",
+  title: ["Your bills.", "A better deal."], // second line is highlighted
+  lead: ["We negotiate with your provider and its rivals.", "You get better options. Without the hold music."],
+  pricing: "Free unless we save you money. Then we take 25% of what you save, for 12 months.",
+  form: {
+    label: "Let’s fix",
+    ariaLabel: "What bill would you like to lower?",
+    defaultValue: "my mobile plan",
+    button: "Lower my bill",
+    href: WA, // where the button goes
+  },
+  /** Chips under the input: clicking one fills the input with `value`. */
+  chips: [
+    { label: "Mobile plan", value: "my mobile plan", icon: "smartphone" },
+    { label: "Home internet", value: "my home internet", icon: "wifi" },
+    { label: "Price went up", value: "a bill that went up", icon: "trending-down" },
+    { label: "Renewing soon", value: "a contract that’s ending", icon: "calendar-days" },
+  ] as { label: string; value: string; icon: IconName }[],
+  note: "One chat on WhatsApp. You’re always in control.",
+};
+
+export const trust = {
+  type: "trust" as const,
+  items: ["No forms. No phone queues.", "Nothing without your yes", "Every call on record"],
+};
+
+export const chatDemo = {
+  type: "chatDemo" as const,
+  eyebrow: "Meet your bill’s new best friend",
+  title: ["One chat.", "Everything handled."],
+  text: "Send your bill. Say yes once. Pick from the offers we bring back. We handle the awkward conversations, so you don’t have to.",
+  features: [
+    { icon: "paperclip", text: "You send a bill. We read the small print." },
+    { icon: "audio-lines", text: "We call. We compare. We negotiate." },
+    { icon: "handshake", text: "You pick the deal that works for you." },
+  ] as { icon: IconName; text: string }[],
+  link: { label: "See it in action", href: "#how-it-works" },
+  window: {
+    name: "Pariti",
+    nameSuffix: "on WhatsApp",
+    tagline: "Your personal negotiator",
+    caption: "AN EXAMPLE CONVERSATION",
+    time: "10:42",
+    footer: "Your bill. Your choice. Your conversation.",
+    /** One tab per conversation. `user: true` = the customer's message. */
+    tabs: [
+      {
+        label: "Read my bill",
+        messages: [
+          { user: true, text: "Photo of my mobile bill" },
+          { text: "Got it. You pay €45 a month. Your contract ends 14 March 2027, and the last day to cancel is 14 February 2027." },
+          { text: "38 people on this provider renew in March too. Pooled together, we have more leverage. Want me to ask for a better price?" },
+        ],
+      },
+      {
+        label: "Negotiate for me",
+        messages: [
+          { user: true, text: "Yes, go ahead." },
+          { text: "I will call your provider and its rivals. I tell each one that I am an AI acting for you and that a written record is made. I won’t agree to a deal without your approval." },
+          { text: "Vodafone offered €32 a month for the same service. Three and eir made offers too. Here are your options." },
+        ],
+      },
+      {
+        label: "Pick my offer",
+        messages: [
+          { user: true, text: "I take the first one." },
+          { text: "Done. Your provider confirmed in writing. You have the call records and your receipt below." },
+        ],
+        receipt: { title: "Your receipt", lines: ["Before: €45 a month", "After: €32 a month", "You save €156 a year"] },
+      },
+    ],
+  },
+};
+
+/** "How Pariti works": the scroll story. Left = the steps, right = a phone that plays the chat. */
+export const howItWorks = {
+  type: "howItWorks" as const,
+  id: "how-it-works",
+  eyebrow: "Small effort. Better options.",
+  title: "How Pariti works",
+  /** `beat` = the chat message group shown when the step is active (see `story.groups`). */
+  steps: [
+    { title: "Send your bills", detail: "A file, a photo or a forwarded email", beat: 0 },
+    { title: "Say yes", detail: "Answer a few questions and give the go-ahead", beat: 1 },
+    { title: "We negotiate", detail: "Calls to your provider and its rivals", beat: 3 },
+    { title: "Compare offers", detail: "A page with price, coverage and contract length", beat: 4 },
+    { title: "You pick", detail: "You choose, and nothing binds before that", beat: 5 },
+  ],
+  phone: {
+    clock: "9:41",
+    status: "••• ▰",
+    name: "Pariti",
+    subtitle: "Business account",
+    emptyDraft: "Type a message",
+    sendLabel: "Next conversation step",
+    caption: "Example offers, not guaranteed savings.",
+  },
+  story: {
+    optionsButton: "Open my options",
+    backButton: "Back to chat",
+    optionsTitle: "Your options",
+    perMonth: "a month",
+    pickButton: "Pick this offer",
+    /** Money in the receipt: before (per month) minus the picked offer. */
+    before: 45,
+    offers: [
+      { name: "Stay with Vodafone", tag: "Easiest", monthlyPrice: 32, price: "€32", pros: "No switching, same number\nSame coverage\nStarts right away", cons: "12-month contract" },
+      { name: "Three", tag: "Lowest price", monthlyPrice: 29, price: "€29", pros: "Cheapest of the three\nUnlimited data", cons: "24-month contract\nWeaker coverage in your part of Wicklow" },
+      { name: "eir", tag: "Shortest contract", monthlyPrice: 30, price: "€30", pros: "Only 6 months\nUnlimited data", cons: "Set-up takes 3 working days" },
+    ],
+    /** Pariti's messages, one group per beat. {name} {price} {saved} = the picked offer. */
+    groups: [
+      [{ text: "Hi, I am Pariti. I lower your bills by negotiating with your provider and its rivals.\n\nSend me a photo or PDF of a bill or contract, or forward it by email, to start." }],
+      [
+        { text: "Got it. I read your bill." },
+        { title: "Your contract summary", text: "- Plan: Mobile, Vodafone\n- Price: €45 a month\n- Ends: 14 March 2027\n- Cancel by: 14 February 2027" },
+        { text: "To find you, Vodafone asks for your customer number. What must stay the same: your number, your data, anything else?" },
+      ],
+      [
+        { text: "Thank you. 38 people on Vodafone renew in March too, so I will ask for all of you at once." },
+        { title: "What I can try", text: "1. Ask Vodafone for a better price, same service.\n2. Ask two rivals for a better unlimited plan.\n\nI do nothing before your yes. Shall I go ahead?" },
+      ],
+      [{ text: "Thank you. I am calling now. On every call I say that I am an AI acting for you and that a written record is made. I won’t agree to a deal without your approval.\n\nI will message you when I have results." }],
+      [
+        { divider: "Two days later" },
+        { title: "Your options are ready", text: "The calls are done:\n- Vodafone: €32 a month\n- Three: €29 a month\n- eir: €30 a month\n\nEvery call is on record. Open the page to compare pros and cons.", options: true },
+      ],
+      [
+        { text: "Good choice. I’ll arrange the {name} offer. Nothing changes until you give your final confirmation." },
+        { title: "Your receipt", text: "Before: €45 a month\nAfter: {price} a month\nYou save €{saved} a year" },
+      ],
+    ] as StoryMessage[][],
+    /** The customer's reply that follows each beat (also what the composer shows before sending). */
+    replies: {
+      0: { file: true, text: "Vodafone — November mobile bill.pdf" },
+      1: { text: "10482736. Keep my data and number." },
+      2: { text: "Yes, go ahead." },
+      4: { text: "I pick: {name}" },
+    } as Record<number, { file?: boolean; text: string }>,
+  },
+};
+
+export type StoryMessage = { text?: string; title?: string; divider?: string; options?: boolean };
+
+export const collective = {
+  type: "collective" as const,
+  eyebrow: "Better together",
+  title: ["More of us.", "Less on your bill."],
+  text: "One customer can ask. A group of customers can make providers listen. We pool people renewing with the same provider around the same time into one stronger ask.",
+  people: 24, // icons in the grid
+  caption: "A little collective power.",
+};
+
+export const whyPariti = {
+  type: "whyPariti" as const,
+  id: "why-pariti",
+  eyebrow: "Your deal. Your rules.",
+  title: "You stay in charge. Always.",
+  cards: [
+    { icon: "shield-check", title: "Nothing before your yes", text: "We only act with your permission. You choose the final option, and nothing binds you until you confirm." },
+    { icon: "audio-lines", title: "Every call on record", text: "Pariti says it’s AI on every call. A written record is made, and you get the transcript. No mystery negotiations." },
+    { icon: "handshake", title: "Honest, upfront pricing", text: "Free unless we save you money. Then 25% of what you save, for 12 months. No surprises in the small print." },
+  ] as { icon: IconName; title: string; text: string }[],
+};
+
+export const footerCta = {
+  type: "footerCta" as const,
+  eyebrow: "Let’s make your next bill a better one",
+  title: "Less bill.",
+  titleMuted: "More life.",
+  text: "Ask Pariti before you renew. We’ll take it from there.",
+  button: { label: "Start on WhatsApp", href: WA },
+  note: "Mobile and home internet first.",
+};
+
+// ---------------------------------------------------------------------------------------------
+// The home page: blocks from top to bottom. Reorder, delete or repeat entries freely.
+// ---------------------------------------------------------------------------------------------
+
+export type Block = typeof hero | typeof trust | typeof chatDemo | typeof howItWorks | typeof collective | typeof whyPariti | typeof footerCta;
+
+export const page: Block[] = [hero, trust, chatDemo, howItWorks, collective, whyPariti, footerCta];
+
+/** Page title, description and social tags of the home page. */
+export const meta = {
+  title: "Pariti — Your bills. A better deal.",
+  description: "Pariti negotiates your mobile and home internet bills. One WhatsApp chat, better offers, and you stay in control.",
+  ogDescription: "Less bill. More life. Let Pariti negotiate with your provider and its rivals, all through WhatsApp.",
+};

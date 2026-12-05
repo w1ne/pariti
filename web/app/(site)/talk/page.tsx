@@ -1,4 +1,4 @@
-import Talk from "../talk";
+import Talk from "../../talk";
 import ProviderCall from "./provider-call";
 
 // Talk to Pariti by voice in the browser (Gemini Live), or have it ring your phone.
