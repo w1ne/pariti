@@ -8,7 +8,23 @@ import bold from "./geist-bold";
 import regular from "./geist-regular";
 
 const SIZE = 1080;
-const C = { bg: "#09090b", panel: "#18181b", line: "#27272a", text: "#fafafa", muted: "#a1a1aa", dim: "#71717a", lime: "#bef264", amber: "#fcd34d", red: "#fca5a5" };
+// The pariti.co palette (web/app/globals.css): cream paper, deep green ink, clay for what matters, rust for warnings.
+// accent: the brand colour (big price, best offer); good: money saved; amber: a warning (lock-in, deadline); red: costs more.
+const C = {
+  bg: "#faf5ec", // cream
+  panel: "#fffdf8", // paper
+  line: "#e3d8c3",
+  text: "#1f3d36", // ink
+  muted: "#4f625c",
+  dim: "#6b7a75",
+  lime: "#d9663f", // clay: the accent
+  good: "#2f6b4f",
+  amber: "#a94a27", // rust
+  red: "#a94a27",
+  sand: "#f6e3b0",
+  bubble: "#d9f2d0",
+  cream: "#faf5ec",
+};
 const font = (b64: string) => Uint8Array.from(atob(b64), (ch) => ch.charCodeAt(0)).buffer;
 const FONTS = [
   { name: "Geist", data: font(regular), weight: 400 as const, style: "normal" as const },
@@ -98,7 +114,7 @@ function Clock({ size = 26, color = C.amber }: { size?: number; color?: string }
 
 function Tile({ k, v, sub, color }: { k: string; v: string; sub?: string; color?: string }) {
   return (
-    <div style={{ display: "flex", flexDirection: "column", flex: 1, background: C.panel, borderRadius: 24, padding: "22px 26px", border: `2px solid ${color === C.amber ? "#78350f" : C.panel}` }}>
+    <div style={{ display: "flex", flexDirection: "column", flex: 1, background: C.panel, borderRadius: 24, padding: "22px 26px", border: `2px solid ${color === C.amber ? "#e9b44c" : C.line}` }}>
       <div style={{ fontSize: 24, color: C.muted }}>{k}</div>
       <div style={{ fontSize: 36, fontWeight: 700, color: color ?? C.text, marginTop: 6, lineHeight: 1.15 }}>{v}</div>
       {sub ? <div style={{ fontSize: 24, color: color ?? C.muted, marginTop: 6 }}>{sub}</div> : null}
@@ -147,9 +163,9 @@ function Deal({ c }: { c: DealCard }) {
         </div>
       ) : null}
       {c.next ? (
-        <div style={{ display: "flex", alignItems: "center", gap: 16, background: "#1a2e05", borderRadius: 24, padding: "20px 26px", marginTop: 20 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 16, background: C.sand, borderRadius: 24, padding: "20px 26px", marginTop: 20 }}>
           <div style={{ width: 14, height: 14, borderRadius: 7, background: C.lime }} />
-          <div style={{ display: "flex", fontSize: 32, color: C.lime, fontWeight: 700 }}>{`${w.next}: ${c.next.text}${c.next.at ? ` · ${whenText(c.next.at, c.lang)}` : ""}`}</div>
+          <div style={{ display: "flex", fontSize: 32, color: C.text, fontWeight: 700 }}>{`${w.next}: ${c.next.text}${c.next.at ? ` · ${whenText(c.next.at, c.lang)}` : ""}`}</div>
         </div>
       ) : null}
       </div>
@@ -168,7 +184,7 @@ function Deal({ c }: { c: DealCard }) {
 
 function Box({ k, v, color }: { k: string; v: string; color?: string }) {
   return (
-    <div style={{ display: "flex", flexDirection: "column", flex: 1, background: C.panel, borderRadius: 24, padding: "24px 28px" }}>
+    <div style={{ display: "flex", flexDirection: "column", flex: 1, background: C.panel, borderRadius: 24, padding: "24px 28px", border: `2px solid ${C.line}` }}>
       <div style={{ fontSize: 26, color: C.muted }}>{k}</div>
       <div style={{ fontSize: 46, fontWeight: 700, letterSpacing: -1, color: color ?? C.text, marginTop: 6 }}>{v}</div>
     </div>
@@ -186,11 +202,11 @@ function Plan({ c }: { c: PlanCard }) {
         {c.target != null ? <Box k={w.aim} v={price(c.target, c.currency, c.lang)} color={C.lime} /> : null}
         {c.walkAway != null ? <Box k={w.walkAway} v={price(c.walkAway, c.currency, c.lang)} color={C.amber} /> : null}
       </div>
-      {save != null && save > 0 ? <div style={{ fontSize: 34, color: C.lime, marginTop: 22 }}>{w.ifAgreed(price(save, c.currency, c.lang))}</div> : null}
+      {save != null && save > 0 ? <div style={{ fontSize: 34, color: C.good, fontWeight: 700, marginTop: 22 }}>{w.ifAgreed(price(save, c.currency, c.lang))}</div> : null}
       <div style={{ display: "flex", flexDirection: "column", gap: 22, marginTop: 40 }}>
         {c.steps.map((s, i) => (
           <div key={i} style={{ display: "flex", alignItems: "flex-start", gap: 22 }}>
-            <div style={{ display: "flex", width: 52, height: 52, borderRadius: 26, background: C.panel, color: C.lime, fontSize: 28, fontWeight: 700, alignItems: "center", justifyContent: "center", flexShrink: 0 }}>{String(i + 1)}</div>
+            <div style={{ display: "flex", width: 52, height: 52, borderRadius: 26, background: C.sand, color: C.lime, fontSize: 28, fontWeight: 700, alignItems: "center", justifyContent: "center", flexShrink: 0 }}>{String(i + 1)}</div>
             <div style={{ display: "flex", fontSize: 32, lineHeight: 1.3, marginTop: 6, flex: 1 }}>{s}</div>
           </div>
         ))}
@@ -217,7 +233,7 @@ function Offers({ c }: { c: OffersCard }) {
           <div style={{ color: C.text, fontWeight: 700 }}>{`${price(c.amount, c.currency, c.lang)} ${per}`}</div>
         </div>
       ) : null}
-      {top.why ? <div style={{ display: "flex", fontSize: 28, color: C.lime, marginTop: 14 }}>{w.bestWhy[top.why]}</div> : null}
+      {top.why ? <div style={{ display: "flex", fontSize: 28, color: C.good, fontWeight: 700, marginTop: 14 }}>{w.bestWhy[top.why]}</div> : null}
       <div style={{ display: "flex", flexDirection: "column", gap: c.offers.length > 2 ? 10 : 18, marginTop: c.offers.length > 2 ? 12 : 18 }}>
         {c.offers.map((o, i) => {
           const y = c.amount != null ? yearlySaving(c.amount, o.amount, c.period) : null;
@@ -227,12 +243,12 @@ function Offers({ c }: { c: OffersCard }) {
           const lock = (o.lockInMonths ?? 0) > 0;
           const isBest = i === top.index;
           return (
-            <div key={i} style={{ display: "flex", flexDirection: "column", background: C.panel, borderRadius: 24, padding: c.offers.length > 2 ? "16px 30px" : "22px 30px", border: `3px solid ${isBest ? C.lime : C.panel}` }}>
+            <div key={i} style={{ display: "flex", flexDirection: "column", background: C.panel, borderRadius: 24, padding: c.offers.length > 2 ? "16px 30px" : "22px 30px", border: `3px solid ${isBest ? C.lime : C.line}` }}>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
                 <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
                   <div style={{ fontSize: 34, fontWeight: 700 }}>{`${"ABC"[i]}. ${o.label}`}</div>
-                  {isBest ? <Pill text={w.best} bg={C.lime} fg={C.bg} /> : null}
-                  {i === low ? <Pill text={w.cheapest} bg={C.line} fg={C.text} /> : null}
+                  {isBest ? <Pill text={w.best} bg={C.lime} fg={C.cream} /> : null}
+                  {i === low ? <Pill text={w.cheapest} bg={C.bubble} fg={C.text} /> : null}
                 </div>
                 <div style={{ fontSize: 40, fontWeight: 700 }}>{price(o.amount, c.currency, c.lang)}</div>
               </div>
@@ -245,7 +261,7 @@ function Offers({ c }: { c: OffersCard }) {
                 ) : (
                   <div style={{ fontSize: 28, color: C.muted }}>{w.noLockIn}</div>
                 )}
-                <div style={{ fontSize: 26, color: y == null || y === 0 ? C.muted : y > 0 ? C.lime : C.red }}>{delta}</div>
+                <div style={{ fontSize: 26, fontWeight: 700, color: y == null || y === 0 ? C.muted : y > 0 ? C.good : C.red }}>{delta}</div>
               </div>
               {o.detail ? <div style={{ display: "flex", fontSize: 25, color: C.muted, marginTop: 6 }}>{o.detail}</div> : null}
             </div>
@@ -262,14 +278,14 @@ function Done({ c }: { c: DoneCard }) {
   const per = c.period === "year" ? w.year : w.month;
   return (
     <div style={{ display: "flex", flexDirection: "column", flex: 1, alignItems: "center", justifyContent: "center", textAlign: "center" }}>
-      <div style={{ display: "flex", width: 150, height: 150, borderRadius: 75, background: C.lime, alignItems: "center", justifyContent: "center" }}>
+      <div style={{ display: "flex", width: 150, height: 150, borderRadius: 75, background: C.good, alignItems: "center", justifyContent: "center" }}>
         <svg width="84" height="84" viewBox="0 0 24 24">
-          <path d="M4.5 12.5l5 5L19.5 7" fill="none" stroke={C.bg} strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
+          <path d="M4.5 12.5l5 5L19.5 7" fill="none" stroke={C.cream} strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
         </svg>
       </div>
-      <div style={{ fontSize: 44, fontWeight: 700, color: C.lime, marginTop: 36 }}>{w.done}</div>
+      <div style={{ fontSize: 44, fontWeight: 700, color: C.good, marginTop: 36 }}>{w.done}</div>
       <div style={{ fontSize: 40, color: C.muted, marginTop: 28 }}>{w.saved}</div>
-      <div style={{ fontSize: 150, fontWeight: 700, letterSpacing: -5, lineHeight: 1.05 }}>{price(saved, c.currency, c.lang)}</div>
+      <div style={{ fontSize: 150, fontWeight: 700, letterSpacing: -5, lineHeight: 1.05, color: C.good }}>{price(saved, c.currency, c.lang)}</div>
       <div style={{ fontSize: 44, color: C.muted }}>{w.year}</div>
       <div style={{ display: "flex", fontSize: 32, marginTop: 44 }}>{`${c.other} · ${c.what}: ${w.from(price(c.before, c.currency, c.lang), price(c.after, c.currency, c.lang))} ${per}`}</div>
       <div style={{ fontSize: 28, color: C.dim, marginTop: 12 }}>{w.agreed(c.date)}</div>

@@ -69,3 +69,16 @@ Code answers these at once, one word each. Everything else is read by the AI.
 | `dashboard` | A private sign-in link to pariti.co (7 days) |
 | `demo` / `demo off` | Load or remove five clearly marked demo deals (Yettel, Telekom, n8n, Make.com, a client). Off on a server with `DEMO_COMMAND=0` |
 | `new` | Clear the conversation; deals and memory stay |
+
+## Goals
+
+Every deal has a goal before Pariti negotiates it: the price you want (or, for income, what you want to earn) and your limit.
+
+- When a bill or contract is added, Pariti asks for the goal at once (`track_deal` tells the agent when it is missing).
+- Before a call from the deal card, code asks for it if it is still missing. Answer with a price (`6500`), a percent
+  (`-20%`, or `+8%` for income) and optionally a limit (`6500, max 7990`, `+8%, at least 420000`). Percents are worked
+  out in code (`parseGoal` in `voice/numbers.ts`); a goal that goes the wrong way is refused.
+- The deal card shows "Your goal" and the limit, or "Goal: not set yet". The call asks for the goal price, never for "something lower".
+- Skipped: the goal question has a **Use -20%** button (income: **Use +10%**). If they ignore it and go to call again,
+  Pariti uses the suggested goal (`defaultGoal`: bills -20%, limit -10%; income +10%, at least +5%), says so, and the card
+  marks it "(suggested)". In the chat, the agent saves the same numbers when they skip the question or say they don't know.

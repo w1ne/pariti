@@ -26,3 +26,45 @@ export function inCallCountry(n: string, env: Record<string, string | undefined>
   if (NANP_ABROAD.test(n)) return false;
   return codes.some((c) => n.startsWith("+" + c));
 }
+
+// A goal as the person types it, worked out in code: "6500", "6 500 Ft", "-20%", "+8%", "8% more", "6500, max 7990".
+// A percent needs the current amount. Without a sign, a percent lowers a bill and raises income.
+// The second number is the limit: the most they would pay, or for income the least they would accept.
+export function parseGoal(text: string, amount?: number, income = false): { target: number; limit?: number } | null {
+  const t = text.replace(/(\d)[ .,  ](?=\d{3}(?!\d))/g, "$1");
+  const pct = /([+-]?)\s*(\d+(?:[.,]\d+)?)\s*%/.exec(t);
+  const rest = pct ? t.replace(pct[0], " ") : t;
+  const nums = [...rest.matchAll(/\d+(?:[.,]\d+)?/g)].map((m) => Number(m[0].replace(",", ".")));
+  let target: number | undefined;
+  if (pct) {
+    if (amount == null) return null;
+    const p = Number(pct[2].replace(",", ".")) / 100;
+    const up = pct[1] === "+" || (pct[1] !== "-" && (income || /\b(more|raise|increase|higher|up)\b/i.test(t)));
+    target = Math.round(amount * (up ? 1 + p : 1 - p));
+  } else target = nums.shift();
+  if (target == null || !(target > 0)) return null;
+  const limit = nums.find((n) => n > 0);
+  return limit != null ? { target, limit } : { target };
+}
+
+// What is wrong with a goal for a deal, or null. Bills go down, income goes up; the limit lies between the goal and today.
+export function goalProblem(g: { target: number; limit?: number }, amount?: number, income = false): string | null {
+  if (amount != null) {
+    if (!income && g.target >= amount) return "below";
+    if (income && g.target <= amount) return "above";
+  }
+  if (g.limit != null) {
+    if (!income && (g.limit < g.target || (amount != null && g.limit > amount))) return "limit";
+    if (income && (g.limit > g.target || (amount != null && g.limit < amount))) return "limit";
+  }
+  return null;
+}
+
+// The goal Pariti uses when the person skips the question: a bill 20% lower (limit 10% lower), income 10% higher
+// (at least 5% higher). Worked out in code from today's amount; null without one.
+export const DEFAULT_GOAL = { bill: { target: -20, limit: -10 }, income: { target: 10, limit: 5 } };
+export function defaultGoal(amount?: number, income = false): { target: number; limit: number } | null {
+  if (amount == null || !(amount > 0)) return null;
+  const g = income ? DEFAULT_GOAL.income : DEFAULT_GOAL.bill;
+  return { target: Math.round(amount * (1 + g.target / 100)), limit: Math.round(amount * (1 + g.limit / 100)) };
+}
