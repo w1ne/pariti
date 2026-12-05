@@ -16,7 +16,7 @@ import { cachedPulse, recordErrors } from "./pulse.ts";
 import { health } from "./health.ts";
 import { runBilling, stripeEvent, stripeOn, verifyStripe } from "./stripe.ts";
 import { mockPersona, mockTarget } from "./mock.ts";
-import { VOICES, billing, calls, documents, dashboardOwner, openLink, profile, otherSideEnded, account, isWeb, keyOf, openWebChat, callEnded, composioEvent, verifyComposio, webCallEnded, changeAccount, digits, disconnectGoogle, googleOn, meta, memoryOf, phoneOf, start, voiceAct, voiceContext, voiceTools, type Phone } from "./agent.ts";
+import { VOICES, billing, calls, documents, dashboardOwner, openLink, profile, otherSideEnded, account, isWeb, keyOf, openWebChat, callEnded, webCallEnded, changeAccount, digits, disconnectGoogle, googleOn, googleToken, reviewPicked, meta, memoryOf, phoneOf, start, voiceAct, voiceContext, voiceTools, type Phone } from "./agent.ts";
 import { emailIn, googleConnectUrl, googleFinish, googleStartUrl, graph, linkOwner, metaCallReplies, metaFailures, metaMessages, metaSend, metaSigned, sendFile, token, transcribe, whatsapp } from "./whatsapp.ts";
 
 recordErrors(); // keeps the last error lines for /admin/pulse
@@ -82,10 +82,10 @@ function instructionsFor(b: Brief) {
       b.memory
         ? `You know this person already. What you remember:\n${b.memory}\nGreet them as someone you know, do not ask again for what you know, and fill the gaps.`
         : `This person is new. Ask their first name.`,
-      `Ask what they pay for and who with, in one open question, and follow what they say; do not walk through a list of categories. If you can see their Gmail (GMAIL_FETCH_EMAILS), look up their bills yourself instead of asking, and tell them what you found.`,
+      `Ask what they pay for and who with, in one open question, and follow what they say; do not walk through a list of categories. `,
       `As soon as you know one, save it with track_deal, status found; update it by its id when you learn more. Keep their name and lasting facts with remember.`,
       `Then ask what they want most: pay less, better terms, less hassle, or a deadline to meet. Keep that with remember.`,
-      `Before you wrap up, offer the easy way to get their real bills: connecting their Gmail and Google Drive, so you find the bills yourself and come back with what you would negotiate. If they agree, call connect_google and tell them the link is waiting in their WhatsApp chat; you read only, and anything you write waits as a draft.`,
+      `Before you wrap up, offer the easy way to get their real bills: choosing bills from their Google Drive on their dashboard, so you check them and come back with what you would negotiate. If they agree, call connect_google and tell them the link is waiting in their WhatsApp chat; you see only the files they choose, never their email.`,
       `Never invent amounts, promise savings or give legal advice.`,
       `Keep the call under five minutes. At the end, repeat the list back in two sentences, say you will carry on in WhatsApp and they can send you bills there, say goodbye, then call report_outcome with reached_person true and a summary.`,
     ].join("\n");
@@ -237,7 +237,7 @@ async function settingsPage(who: string, googleConnect: string | null) {
       web
         ? { name: "WhatsApp", state: "waiting", detail: "You chat with Pariti here on the website." }
         : { name: "WhatsApp", state: "connected", detail: "Chat and calls with Pariti on this number." },
-      { name: "Google", state: a.google ? "connected" : "waiting", detail: googleOn() ? (a.google ? `Mail, Drive and calendar of ${a.google}. Pariti watches them for new bills and only writes drafts.` : "Lets Pariti find your bills in your mail and files, draft emails to providers, and add renewal dates to your calendar.") : "Google sign-in is being set up." },
+      { name: "Google", state: a.google ? "connected" : "waiting", detail: googleOn() ? (a.google ? `The Drive files you choose, of ${a.google}. Pariti only sees files you pick.` : "Lets you hand Pariti bills from Google Drive. Pariti only sees files you pick.") : "Google sign-in is being set up." },
       { name: "Phone calls", state: PHONE ? "connected" : "waiting", detail: PHONE ? "Pariti calls and answers from its own number." : "Pariti's own phone number is being set up." },
     ],
     googleConnect,
@@ -318,15 +318,14 @@ app.post("/daily/dialin", async (c) => {
   return c.json({ ok: !!r?.ok }, r?.ok ? 200 : 502);
 });
 
-// Google sign-in (Composio). The browser comes here directly; the signed token and state are the proof.
+// Google sign-in. The browser comes here directly; the signed token and state are the proof.
 app.get("/google/start", async (c) => {
   const to = await googleStartUrl(c.req.query("t") ?? "", c.req.query("back") ?? "").catch(() => null);
   return to ? c.redirect(to) : c.json({ error: "This link has expired, or Google is not set up. Send “dashboard” to Pariti on WhatsApp for a new one." }, 403);
 });
 app.get("/google/callback", async (c) => {
   try {
-    // Composio adds ?status=success (or failed) to our callback.
-    return c.redirect(await googleFinish(c.req.query("state") ?? "", c.req.query("status") ?? ""));
+    return c.redirect(await googleFinish(c.req.query("state") ?? "", c.req.query("error") ? "" : (c.req.query("code") ?? "")));
   } catch (e) {
     return c.json({ error: e instanceof Error ? e.message : "Google did not connect." }, 400);
   }
@@ -365,6 +364,21 @@ app.on(["GET", "POST"], "/account", async (c) => {
   if (b.erase) return c.json({ linked: false });
   // Google sign-in opens in the browser, so it gets a token of its own that works for one hour.
   return c.json({ linked: true, ...(await settingsPage(who, googleConnectUrl(token(who, 3600), "app"))) });
+});
+
+// Google Drive: a short-lived token for the Picker, and the files the person picked (checked like any bill).
+app.get("/account/google-token", async (c) => {
+  const who = await asker(askerOf(c, {}));
+  const token = who && (await googleToken(who).catch(() => null));
+  return token ? c.json({ token }) : c.json({ error: "Google is not connected." }, 404);
+});
+app.post("/account/google-files", async (c) => {
+  const b = await body(c);
+  const who = await asker(b);
+  const ids = Array.isArray(b.ids) ? b.ids.filter((x: unknown) => typeof x === "string").slice(0, 5) : [];
+  if (!who || !ids.length) return c.json({ error: "Nothing chosen." }, 400);
+  if (!(await googleToken(who).catch(() => null))) return c.json({ error: "Google is not connected." }, 404);
+  return c.json(await reviewPicked(who, ids).catch((e) => (console.error("google files:", e.message), { error: "Could not read those files." })));
 });
 
 // The website chat (web/app/app/chat.tsx, AI SDK useChat). One message in, the same handling as a WhatsApp message,
@@ -593,19 +607,6 @@ app.post("/call-me", async (c) => {
 app.post("/email", async (c) => {
   const r = await emailIn(await c.req.arrayBuffer(), c.req.header("x-to") ?? "", metaSend, phone);
   return c.json(r, r.ok ? 200 : 404);
-});
-
-// Composio trigger events (new bills in Gmail or Drive), signed with the project's webhook secret.
-// Like /meta, events of tester numbers go to the dev server unchanged.
-app.post("/composio", async (c) => {
-  const raw = await c.req.text();
-  const e = await verifyComposio(raw, (k) => c.req.header(k)).catch((err) => (console.error("composio webhook:", err.message), null));
-  if (!e) return c.json({}, 401);
-  if (env("DEV_URL") && DEV_NUMBERS.includes(digits(e.userId))) {
-    const headers = Object.fromEntries(["content-type", "webhook-id", "webhook-signature", "webhook-timestamp", "x-composio-webhook-version"].map((k) => [k, c.req.header(k) ?? ""]));
-    fetch(`${env("DEV_URL")}/composio`, { method: "POST", body: raw, headers, signal: AbortSignal.timeout(5000) }).catch((err) => console.error(`dev forward: ${err.message}`));
-  } else composioEvent(e).catch((err) => console.error("composio event:", err.message));
-  return c.json({ ok: true });
 });
 
 // Checked every 5 minutes from outside by the website Worker (web/worker.ts `scheduled`), which emails the owner when it fails.

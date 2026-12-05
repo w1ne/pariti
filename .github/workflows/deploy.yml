@@ -26,6 +26,9 @@ jobs:
           # Built into the page; without it the site has no sign-in (Clerk). main uses Clerk's production instance
           # (clerk.pariti.co) once both of its keys are set, dev its development instance.
           NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: ${{ github.ref_name == 'main' && secrets.CLERK_LIVE_SECRET_KEY != '' && secrets.CLERK_LIVE_PUBLISHABLE_KEY || secrets.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY }}
+          # The Google Drive Picker on the dashboard; hidden without the key.
+          NEXT_PUBLIC_GOOGLE_PICKER_KEY: ${{ secrets.NEXT_PUBLIC_GOOGLE_PICKER_KEY }}
+          NEXT_PUBLIC_GOOGLE_APP_ID: "256228356953"
       # dev: the test copy at https://dev.pariti.co (Worker pariti-dev), talking to the dev agent server.
       - if: github.ref_name == 'dev'
         run: |

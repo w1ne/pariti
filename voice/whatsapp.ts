@@ -7,6 +7,7 @@ import PostalMime from "postal-mime";
 import { notify } from "./push.ts";
 import * as A from "./agent.ts";
 import * as R from "./rich.ts";
+import { authUrl, finish as finishGoogle, googleOn } from "./google.ts";
 import type { Phone, Send } from "./agent.ts";
 
 const env = (k: string, d = "") => process.env[k] || d;
@@ -30,38 +31,29 @@ export function linkOwner(t: string) {
   return n;
 }
 
-// Google sign-in goes through Composio: one sign-in page per toolkit (Gmail, Drive, Calendar), one after the other.
-// The state travels through Composio's callback, signed like a settings link.
-// The state starts with "g" when the person came from the settings link, "ga" when from the website dashboard (/app).
-const callback = (state: string) => `${env("PUBLIC_URL")}/google/callback?${new URLSearchParams({ state })}`;
+// Google sign-in: one consent screen (voice/google.ts). The state is signed like a settings link and comes back in the callback.
+// It starts with "g" when the person came from the settings link, "ga" when from the website dashboard (/app).
 const doneUrl = (kind: string, n: string) => (kind === "ga" ? `${WEB}/app?google=connected` : `${settingsLink(n)}&google=connected`);
 export async function googleStartUrl(t: string, back = "") {
   const n = linkOwner(t);
-  if (!n || !A.googleOn()) return null;
+  if (!n || !googleOn()) return null;
   const kind = back === "app" ? "ga" : "g";
   const exp = Math.floor(Date.now() / 1000) + 600;
-  const have = await A.connections(n);
-  const next = A.TOOLKITS.find((t) => !have[t]);
-  if (!next) return doneUrl(kind, n); // all three are connected already
-  return A.connectLink(n, next, callback(`${kind}.${n}.${exp}.${sign(kind + n, exp)}`));
+  return authUrl(`${kind}.${n}.${exp}.${sign(kind + n, exp)}`);
 }
-// Back from Composio: check the state. If a toolkit is still missing, send them to its sign-in page;
-// when all three are connected, send them back to the page they came from.
-export async function googleFinish(state: string, status = "") {
+// Back from Google with a code: check the state, keep the tokens, and send them back to the page they came from.
+export async function googleFinish(state: string, code: string) {
   const [kind, n, e, sig] = String(state).split(".");
   const exp = Number(e);
   if ((kind !== "g" && kind !== "ga") || !n || !exp || exp < Date.now() / 1000 || !sig || sign(kind + n, exp) !== sig) throw new Error("This sign-in link is not valid or has expired.");
-  if (status && status !== "success") throw new Error("Google did not connect.");
-  const have = await A.connections(n);
-  const next = A.TOOLKITS.find((t) => !have[t]);
-  if (next) return A.connectLink(n, next, callback(state));
-  await A.setMeta(n, { google: undefined }); // read the address again
-  await A.googleEmail(n);
-  A.googleConnected(n).catch((e) => console.error("google connected:", e.message)); // starts looking for bills
+  if (!code) throw new Error("Google did not connect.");
+  const { email } = await finishGoogle(n, code);
+  await A.setMeta(n, { google: email });
+  A.googleConnected(n).catch((e) => console.error("google connected:", e.message));
   return doneUrl(kind, n);
 }
 export const googleConnectUrl = (t: string, back = "") =>
-  A.googleOn() ? `${env("PUBLIC_URL")}/google/start?${new URLSearchParams(back ? { t, back } : { t })}` : null;
+  googleOn() ? `${env("PUBLIC_URL")}/google/start?${new URLSearchParams(back ? { t, back } : { t })}` : null;
 
 // WhatsApp from Meta (Cloud API).
 const GRAPH = `https://graph.facebook.com${env("META_GRAPH_VERSION") && "/" + env("META_GRAPH_VERSION")}`;

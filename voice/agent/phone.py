@@ -45,7 +45,7 @@ def dialout_failure(to: str, error) -> str:
     return f"the phone line refused the call ({text or 'no reason given'})"
 
 
-# What Gemini Live accepts in a tool's JSON schema (google.genai.types.Schema). Tools from Composio bring
+# What Gemini Live accepts in a tool's JSON schema (google.genai.types.Schema). Some tool schemas bring
 # more, such as "examples", and one unknown key makes the whole session fail to start.
 SCHEMA_KEYS = {
     "type", "format", "description", "nullable", "enum", "items", "properties", "required", "title", "default",

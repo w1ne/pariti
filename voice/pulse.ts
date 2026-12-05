@@ -186,7 +186,6 @@ export async function pulse(env: Env, rows: CallRow[], chats: Chat[] = [], now =
     lines,
     other: [
       NO_API("Gemini", "chat, documents and call voice", !!env.GEMINI_API_KEY, "aistudio.google.com > billing"),
-      NO_API("Composio", "Gmail, Drive, Calendar", !!env.COMPOSIO_API_KEY, "platform.composio.dev > billing"),
     ],
     calls: callHealth(rows, now),
     errors: recentErrors().map((e) => ({ at: e.at, line: e.line })),

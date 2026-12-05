@@ -82,7 +82,7 @@ Agent, on a server with a public address:
 
 ```
 cd voice
-cp .env.example .env         # Meta, Gemini, SIP, Daily and Composio settings, PUBLIC_URL, VOICE_SECRET
+cp .env.example .env         # Meta, Gemini, SIP, Daily and Google settings, PUBLIC_URL, VOICE_SECRET
 docker compose up -d                    # images built from main by GitHub Actions
 docker compose --profile caddy up -d    # also serve HTTPS with Caddy: set PUBLIC_HOST, needs free ports 80/443
 ```

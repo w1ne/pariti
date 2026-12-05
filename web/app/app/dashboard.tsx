@@ -39,7 +39,7 @@ export function Dashboard({ initial = null, initialError = "" }: { initial?: Loa
   if (!a.linked) return <main className="page py-16">Deleted. <a className="link" href="/">Back to Pariti</a></main>;
   // No chat on the page itself: "Talk to Pariti" opens it, with the voice call (talk-button.tsx).
   return (
-    <AccountView a={a} change={change} justConnected={justConnected} callMe={callMe} audioUrl={(id) => `/api/account/calls/${id}/audio`} docUrl={(id) => `/api/account/documents/${id}`}>
+    <AccountView picker a={a} change={change} justConnected={justConnected} callMe={callMe} audioUrl={(id) => `/api/account/calls/${id}/audio`} docUrl={(id) => `/api/account/documents/${id}`}>
       <TalkButton callMe={callMe} web={a.web} />
     </AccountView>
   );

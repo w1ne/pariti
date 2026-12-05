@@ -23,19 +23,20 @@ setup() {
   # DEV_WHATSAPP=1, so a local server does not answer the live number.
   local k
   for k in $(grep -oE '^[A-Z_]+=' voice/.env.example | tr -d =); do
-    case "$k" in WEB_URL|PUBLIC_URL) continue ;; META_TOKEN|META_PHONE_ID|SIP_USER|SIP_PASSWORD) [ "${DEV_WHATSAPP:-}" = 1 ] || continue ;; esac
+    case "$k" in WEB_URL|PUBLIC_URL|APP_URL) continue ;; META_TOKEN|META_PHONE_ID|SIP_USER|SIP_PASSWORD) [ "${DEV_WHATSAPP:-}" = 1 ] || continue ;; esac
     if [ -n "${!k:-}" ]; then set_var voice/.env "$k" "${!k}"; fi
   done
   set_var voice/.env GEMINI_API_KEY "$key"
   set_var voice/.env VOICE_SECRET "$secret"
   set_var voice/.env WEB_URL http://localhost:3000
   set_var voice/.env PUBLIC_URL http://localhost:8787
+  set_var voice/.env APP_URL http://localhost:3000
   touch web/.env.local
   set_var web/.env.local GEMINI_API_KEY "$key"
   set_var web/.env.local VOICE_URL http://localhost:8787
   set_var web/.env.local VOICE_SECRET "$secret"
   # Website sign-in (Clerk): optional. Empty keys mean no sign-in button and no dashboard.
-  for k in NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY CLERK_SECRET_KEY; do
+  for k in NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY CLERK_SECRET_KEY NEXT_PUBLIC_GOOGLE_PICKER_KEY NEXT_PUBLIC_GOOGLE_APP_ID; do
     if [ -n "${!k:-}" ]; then set_var web/.env.local "$k" "${!k}"
     elif ! grep -q "^$k=" web/.env.local; then set_var web/.env.local "$k" ""; fi
   done

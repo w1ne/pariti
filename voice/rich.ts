@@ -746,7 +746,7 @@ export async function tap(id: string, c: TapCtx): Promise<boolean | string> {
     if (kind === "c") return void (await towardsCall(d, c)), true;
     return kind === "w"
       ? `[Tapped “${t.writeThem}” on deal #${d.id} (${d.what}${d.other ? `, ${d.other}` : ""}). In the same reply: two lines on how you would negotiate it, then approve_draft with the first message to ${d.other ?? "the other side"}, in the language they use. Use only facts from the deal and what they told you: do not say they are comparing other providers or have other offers unless they said so.]`
-      : `[Tapped “${t.remind}” on deal #${d.id} (${d.what}). Plan a reminder with follow_up before it renews or before the notice period starts, add it to their calendar if Google is connected, and tell them when.]`;
+      : `[Tapped “${t.remind}” on deal #${d.id} (${d.what}). Plan a reminder with follow_up before it renews or before the notice period starts, and tell them when.]`;
   }
   if (kind !== "a") return false;
   const p = c.state.pending?.[a];

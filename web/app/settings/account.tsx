@@ -262,7 +262,59 @@ function DealCard({ d, calls, charges, audioUrl, docUrl, change }: { d: Deal; ca
 
 // `callMe`: a button that has Pariti ring their linked number (dashboard). `audioUrl`, `docUrl`: where recordings and
 // documents come from (dashboard). `children`: the dashboard's "Talk to Pariti" (talk-button.tsx).
-export function AccountView({ a, change, justConnected, callMe, audioUrl, docUrl, children }: { a: Account; change: (body: object) => Promise<unknown>; justConnected: boolean; callMe?: () => Promise<string>; audioUrl?: (id: string) => string; docUrl?: (id: string) => string; children?: ReactNode }) {
+// Google Picker (Google's own script): the person chooses bills in their Drive; Pariti sees only those files.
+const PICKER_KEY = process.env.NEXT_PUBLIC_GOOGLE_PICKER_KEY;
+const PICKER_APP = process.env.NEXT_PUBLIC_GOOGLE_APP_ID;
+const loadPicker = () =>
+  new Promise<void>((resolve, reject) => {
+    const w = window as any;
+    const ready = () => w.gapi.load("picker", { callback: resolve, onerror: reject });
+    if (w.gapi) return ready();
+    const s = document.createElement("script");
+    s.src = "https://apis.google.com/js/api.js";
+    s.onload = ready;
+    s.onerror = reject;
+    document.head.append(s);
+  });
+function DrivePicker() {
+  const [msg, setMsg] = useState("");
+  const open = async () => {
+    setMsg("");
+    try {
+      const { token } = await (await fetch("/api/account/google-token")).json();
+      if (!token) throw new Error("no token");
+      await loadPicker();
+      const g = (window as any).google;
+      const view = new g.picker.DocsView().setIncludeFolders(false).setMimeTypes("application/pdf,image/png,image/jpeg,image/webp");
+      new g.picker.PickerBuilder()
+        .addView(view)
+        .enableFeature(g.picker.Feature.MULTISELECT_ENABLED)
+        .setOAuthToken(token)
+        .setDeveloperKey(PICKER_KEY)
+        .setAppId(PICKER_APP)
+        .setCallback(async (d: any) => {
+          if (d.action !== g.picker.Action.PICKED) return;
+          const ids = d.docs.slice(0, 5).map((f: { id: string }) => f.id);
+          const r = await fetch("/api/account/google-files", { method: "POST", body: JSON.stringify({ ids }) });
+          setMsg(r.ok ? "Got it. Pariti is checking them and will write to you." : "Pariti could not read those files. Try again.");
+        })
+        .build()
+        .setVisible(true);
+    } catch {
+      setMsg("Google Drive did not open. Try again.");
+    }
+  };
+  return (
+    <div className="mt-2">
+      <button type="button" className="btn-quiet" onClick={open}>
+        Choose bills from Google Drive
+      </button>
+      {msg && <p className={`mt-1 ${muted}`}>{msg}</p>}
+    </div>
+  );
+}
+
+export function AccountView({ a, change, justConnected, callMe, audioUrl, docUrl, picker, children }: { a: Account; picker?: boolean; change: (body: object) => Promise<unknown>; justConnected: boolean; callMe?: () => Promise<string>; audioUrl?: (id: string) => string; docUrl?: (id: string) => string; children?: ReactNode }) {
   const [saved, setSaved] = useState(false);
   const [calling, setCalling] = useState("");
 
@@ -366,6 +418,7 @@ export function AccountView({ a, change, justConnected, callMe, audioUrl, docUrl
                 <div>
                   <div>{i.name}</div>
                   <div className={muted}>{i.detail}</div>
+                  {picker && PICKER_KEY && i.name === "Google" && a.google && <DrivePicker />}
                 </div>
                 {i.name === "Google" && a.google ? (
                   <button className={`shrink-0 ${small}`} onClick={() => change({ disconnectGoogle: true })}>

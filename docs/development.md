@@ -29,8 +29,6 @@ npx tsc -p .                                  # types; the site: cd web && npx n
 npm test                                      # offline: negotiator, Daily webhook signature
 (cd agent && python3 -m unittest test_phone)  # offline: Daily dial-in parsing, which line places a call
 node --env-file=.env smoke.ts                 # routes, onboarding call into memory, weekly check-in (72 s), bill by email
-DATA_DIR=/tmp/x node --env-file=.env composio-check.ts <phone digits>   # Gmail, Drive, draft, calendar via the agent; deletes what it made
-node --env-file=.env inbox-check.ts <phone digits>                      # bills found in Gmail/Drive -> proposal -> yes -> draft; triggers; deletes what it made
 ```
 
 ## Dev (shared test copy)
@@ -46,11 +44,10 @@ git push
 
 - GitHub Actions builds the `:dev` images (`.github/workflows/agent.yml`). The server picks them up within two minutes. Nobody needs server access.
 - Agent server: https://pariti-dev.162-19-181-210.sslip.io
-- It has its own database. Gemini, Composio (Gmail, Drive, Calendar) and Clerk work.
+- It has its own database. Gemini, Google sign-in (Drive) and Clerk work.
 - Dev shares production's WhatsApp number and phone line (same `META_*` and `SIP_*` keys); testers listed in `DEV_NUMBERS` reach dev. Production's server has `DEV_URL=https://pariti-dev.162-19-181-210.sslip.io` and `DEV_NUMBERS=<tester digits, comma-separated>`, and passes every Meta event whose people are all testers (messages, delivery statuses, calls either way) to dev's `/meta` unchanged, signature included. Everything else stays on production. Dev runs with `SIP_INBOUND=0`, so it places calls from the shared line but leaves incoming calls to production, and its follow-ups and check-ins only reach people in its own database. Dev never registers webhooks or changes Meta settings.
 - The Daily number's calls go to one URL, set with `voice/agent/daily_setup.py dialin URL --yes` (see README). Pointed at production, production passes calls from `DEV_NUMBERS` to dev's `/daily/dialin` unchanged, signature included; dev uses the same `DAILY_API_KEY`. Pointed at dev, every call to the number reaches dev.
 - Every call (WhatsApp, SIP, Daily, negotiation) is recorded in `converse()` (agent/bot.py, Ogg/Opus via `agent/recording.py`) and stored by the server (`voice/calls.ts`): the record in the `calls` table of `DATA_DIR/pariti.db`, the audio in `DATA_DIR/calls/<id>.ogg`. `call_ended` carries the record; the audio follows to `POST /voice/recording?id=&ext=`. The dashboard lists calls from `/account` and plays audio through `web/app/api/account/calls/[id]/audio`; a negotiation call belongs to the customer named in its ref.
-- Composio sends trigger events (new bills in Gmail and Drive) to one webhook per project: production's `/composio`. Production passes events of `DEV_NUMBERS` to dev, like Meta's.
 - Dev's `APP_URL=https://dev.pariti.co`, so dashboard links open the dev site.
 - The dashboard link (`/l/<code>`, `voice/links.ts`) no longer signs into Clerk. The site asks the agent server whose the code is (`/link/:code/owner`) and sets a cookie signed with a key derived from `VOICE_SECRET` (`web/lib/session.ts`): httpOnly, Secure, SameSite=Lax, ending when the link ends (7 days). `/app` renders the dashboard on the server with the account in the HTML and loads no Clerk script for it. Every dashboard API route finds the person through `web/lib/who.ts` (cookie first, then Clerk); a POST on the cookie must be same-origin.
 - Trade-off: the link was already a 7-day bearer credential that gave a full Clerk session, so the cookie grants no more (same owner, same or shorter life, not readable by scripts). It cannot be revoked before it expires except by rotating `VOICE_SECRET`, and it does not open `/admin`, which still needs a Clerk sign-in. `/app/welcome` and the server's `/link/:code` (Clerk ticket) stay only for links opened by an older site build.
@@ -80,7 +77,9 @@ GitHub never shows a secret's value, not even to the team. To change one: `gh se
 |---|---|
 | `GEMINI_API_KEY` | chat, document checks and calls |
 | `VOICE_SECRET` | the website talking to the agent server |
-| `COMPOSIO_API_KEY` | Gmail, Drive and Calendar |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Google sign-in (Drive files the person picks); server. Redirect addresses registered with Google: `<APP_URL>/api/google/callback` for pariti.co, dev.pariti.co and localhost:3000 |
+| `GOOGLE_TOKEN_KEY` | encrypts the stored Google refresh tokens (optional; else derived from `VOICE_SECRET`) |
+| `NEXT_PUBLIC_GOOGLE_PICKER_KEY`, `NEXT_PUBLIC_GOOGLE_APP_ID` | the Google Drive Picker on the dashboard; site build (GitHub secret and variable). Without the key the button is hidden |
 | `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY` | website login: Clerk's development instance (dev, local) |
 | `CLERK_LIVE_PUBLISHABLE_KEY`, `CLERK_LIVE_SECRET_KEY` | website login on pariti.co: Clerk's production instance; the server's `CLERK_SECRET_KEY` is the live one |
 | `R2_ACCOUNT_ID`, `LITESTREAM_ACCESS_KEY_ID`, `LITESTREAM_SECRET_ACCESS_KEY`, `BACKUP_NAME` | backups to R2, server `.env` only ([operations.md](operations.md#backups-and-restore)) |
