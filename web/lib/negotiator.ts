@@ -633,6 +633,26 @@ export function offersText(outcome: unknown): string {
   return lines.join("\n");
 }
 
+// The offers as numbers only: price, permanent or temporary, loyalty, one-time cost. No text that the other side said
+// (plan names, conditions, messages), so the list can be passed on as written by code.
+export function offerNumbers(outcome: unknown): string {
+  const o = (outcome && typeof outcome === "object" ? outcome : {}) as Record<string, unknown>;
+  const n = (x: unknown) => (typeof x === "number" && Number.isFinite(x) && x >= 0 ? x : undefined);
+  const offers = (Array.isArray(o.offers) ? o.offers : [])
+    .filter((x): x is Record<string, unknown> => !!x && typeof x === "object" && n(x.monthly_price) !== undefined)
+    .slice(0, 10)
+    .map((x): Offer => ({
+      plan: "Offer",
+      monthly_price: n(x.monthly_price),
+      currency: typeof x.currency === "string" && /^[A-Za-z]{1,4}$/.test(x.currency) ? x.currency : undefined,
+      discount_months: n(x.discount_months),
+      price_after_discount: n(x.price_after_discount),
+      loyalty_months: n(x.loyalty_months),
+      one_time_cost: n(x.one_time_cost),
+    }));
+  return offers.length ? [...offers.map(offerLine), "Nothing is agreed. You decide."].join("\n") : "";
+}
+
 // ---- The provider fields, read again from the transcript by the text model.
 // The live model writes report_outcome at the end of a call, and it drops offers and guesses fields.
 
