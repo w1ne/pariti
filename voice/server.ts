@@ -9,7 +9,7 @@ import { Hono, type MiddlewareHandler } from "hono";
 import { serve } from "@hono/node-server";
 import { PLAIN } from "./plain.ts";
 import { dailySigned, dialinSecret } from "./daily.ts";
-import { NEGOTIATION_OUTCOME, callInstructions, type Negotiation, type Retention } from "../web/lib/negotiator.ts";
+import { NEGOTIATION_OUTCOME, callInstructions, type Acceptance, type Negotiation, type Retention } from "../web/lib/negotiator.ts";
 import { ownerOf, type Call } from "./calls.ts";
 import { cachedPulse, recordErrors } from "./pulse.ts";
 import { runBilling, stripeEvent, stripeOn, verifyStripe } from "./stripe.ts";
@@ -36,6 +36,7 @@ type Brief = {
   memory?: string; // what we know about this person from earlier chats and calls
   negotiation?: Negotiation; // a call to a telecom provider: see web/lib/negotiator.ts
   retention?: Retention; // the retention script with numbers from the chat: see web/lib/negotiator.ts retentionScript
+  acceptance?: Acceptance; // a call back to accept the offer the customer picked: see acceptanceScript
 };
 
 const hungarian = (n: string) => digits(n).startsWith("36");
@@ -171,8 +172,9 @@ async function viaWhatsapp(brief: Brief, p: Placed): Promise<string> {
 const TEST_PHONES = env("NEGOTIATION_TEST_NUMBERS", "36202339984,36705916605") === "off" ? [] : env("NEGOTIATION_TEST_NUMBERS", "36202339984,36705916605").split(",").map((n) => digits(n)).filter(Boolean);
 // The business a negotiation call goes to, for the mock provider's persona: the customer's deal with that number,
 // else the open deal whose provider the job names, else their only open deal.
-async function providerOf(b: { to: string; job: string; for?: string; negotiation?: Negotiation; retention?: Retention }) {
+async function providerOf(b: { to: string; job: string; for?: string; negotiation?: Negotiation; retention?: Retention; acceptance?: Acceptance }) {
   if (b.retention?.provider) return b.retention.provider;
+  if (b.acceptance?.provider) return b.acceptance.provider;
   if (b.negotiation?.company) return b.negotiation.company;
   const deals = b.for ? ((await profile(b.for)).deals ?? []).filter((d) => d.other) : [];
   const job = b.job.toLowerCase();

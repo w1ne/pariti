@@ -23,7 +23,7 @@ import { z } from "zod";
 import { PLAIN } from "./plain.ts";
 import * as R from "./rich.ts";
 import { money, termValue, won, type Audit, type Extraction, type ReplyReview } from "../web/lib/schema.ts";
-import { offerNumbers, retentionProblem, type Retention } from "../web/lib/negotiator.ts";
+import { offerNumbers, retentionProblem, type Acceptance, type Retention } from "../web/lib/negotiator.ts";
 
 const env = (k: string, d = "") => process.env[k] || d;
 const WEB = env("WEB_URL", "https://pariti.co");
@@ -36,7 +36,7 @@ export type Send = ((to: string, body: string, buttons?: string[]) => Promise<un
 // What the agent may do on the phone. The server supplies it.
 export type Phone = {
   callCustomer(to: string): Promise<string>;
-  callOtherSide(brief: { to: string; customer: string; job: string; asks: string[]; for?: string; language?: string; retention?: Retention; anyNumber?: boolean }, report: (text: string, outcome?: any) => void): Promise<string>;
+  callOtherSide(brief: { to: string; customer: string; job: string; asks: string[]; for?: string; language?: string; retention?: Retention; acceptance?: Acceptance; anyNumber?: boolean }, report: (text: string, outcome?: any) => void): Promise<string>;
 };
 
 // --- Memory: one thread per person, keyed by their phone digits. ---
@@ -63,6 +63,10 @@ const Deal = z.object({
   otherPhone: z.string().optional(),
   agreedAt: z.number().optional().describe("Set by code when they approve accepting an offer"),
   demo: z.boolean().optional().describe("Demo data loaded with the demo command, not a real contract"),
+  offers: z
+    .array(z.object({ label: z.string(), amount: z.number().optional(), detail: z.string().optional(), lockInMonths: z.number().nullable().optional(), permanent: z.boolean().optional(), at: z.number() }))
+    .optional()
+    .describe("Set by code: the offers the other side made, shown with buttons. Do not change"),
 });
 export type Deal = z.infer<typeof Deal>;
 const Profile = z.object({
@@ -594,7 +598,14 @@ const callProvider = createTool({
     // this exact number with a tap (rich.ts), so text in an email or document cannot start a call.
     const to = R.callableNumber(a.phone);
     if (!to || !R.inCallCountry(to)) return "FAILED: Pariti does not call that number: it is not a valid phone number, it is a premium-rate or special number, or it is in a country we do not call. Ask for the provider's normal customer service number.";
-    await R.askRetentionCall(from, send, { to, customer: a.customer_name, job: `a lower price for the ${a.current_plan} at ${a.provider}`, language: a.language, retention });
+    // The deal this call is about: the open one with this provider, else a new one. Its offers come back to it as buttons.
+    const p = await profile(from);
+    const deals = p.deals ?? [];
+    let d = deals.find((x) => x.other?.toLowerCase() === a.provider.toLowerCase() && !["agreed", "no_deal", "dropped"].includes(x.status));
+    if (!d) deals.push((d = { id: Math.max(0, ...deals.map((x) => x.id)) + 1, what: a.current_plan, status: "found" }));
+    Object.assign(d, { other: a.provider, amount: a.current_price, maxPrice: a.walkaway_price, otherPhone: to, goal: "negotiate" as const, period: "month" as const }, !d.currency && { currency: "HUF" });
+    await saveProfile(from, { ...p, deals });
+    await R.askRetentionCall(from, send, { to, customer: a.customer_name, job: `a lower price for the ${a.current_plan} at ${a.provider}`, language: a.language, retention }, d.id);
     return "The call card with Approve call / Cancel is in their chat. Nothing is dialed until they tap Approve call. Do not repeat the numbers.";
   },
 });

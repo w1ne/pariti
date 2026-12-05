@@ -35,7 +35,11 @@ export type Account = {
   voices: string[];
   settings: { voice?: string; language?: string };
   memory: string[];
-  deals: { id: number; what: string; other?: string; cost?: string; renews?: string; status: string; evidence?: string; next?: string; at?: number; fee?: DealFee }[];
+  deals: {
+    id: number; what: string; other?: string; cost?: string; renews?: string; status: string; evidence?: string; next?: string; at?: number; fee?: DealFee;
+    amount?: number; newAmount?: number; currency?: string;
+    offers?: { label: string; amount?: number; detail?: string; lockInMonths?: number | null; permanent?: boolean }[];
+  }[];
   billing?: { card: boolean; terms: { percent: number; months: number; mode: string }; charges: { id: string; dealId: number; period: string; amount: number; currency: string; status: string; createdAt: number; paidAt: number | null }[] };
   calls?: { id: string; counterpart: string; with: string; direction: "in" | "out"; kind: string; started_at: number; duration_s: number; transcript: string; summary: string; audio: boolean }[];
   chat: { who: "you" | "pariti"; text: string; image?: string; buttons?: string[] }[];
@@ -184,6 +188,29 @@ export function AccountView({ a, change, justConnected, callMe, audioUrl, childr
                         Saving {money(d.fee.savingsMonth, d.fee.currency)}/month · fee {d.fee.mode === "upfront" ? `${money(d.fee.upfront, d.fee.currency)} once` : `${money(d.fee.feeMonth, d.fee.currency)}/month`} · {d.fee.monthsLeft} of {d.fee.months} months left · saved so far {money(d.fee.totalSaved, d.fee.currency)}
                       </p>
                     )}
+                    {d.status === "agreed" && d.amount != null && d.newAmount != null && (
+                      <p>
+                        Won: {money(d.amount, d.currency ?? "HUF")} → <strong>{money(d.newAmount, d.currency ?? "HUF")}</strong>
+                      </p>
+                    )}
+                    {d.offers?.length && !["agreed", "no_deal", "dropped"].includes(d.status) ? (
+                      <div>
+                        <p className="text-ink">Offers on the table</p>
+                        <ul className="mt-1 space-y-1">
+                          {d.offers.map((o, i) => (
+                            <li key={i} className="text-muted">
+                              {"ABC"[i] ?? i + 1}: {o.amount != null ? money(o.amount, d.currency ?? "HUF") : o.label}
+                              {(o.lockInMonths ?? 0) > 0 ? `, ${o.lockInMonths}-month commitment` : ", no commitment"}
+                              {o.permanent === false ? ", temporary price" : ""}
+                              {o.detail ? ` · ${o.detail}` : ""}
+                            </li>
+                          ))}
+                        </ul>
+                        <a className="link mt-1 inline-block" href={`/wa?text=${encodeURIComponent(`offers`)}`}>
+                          Choose one in WhatsApp
+                        </a>
+                      </div>
+                    ) : null}
                     {d.evidence && <p>Their words: “{d.evidence}”</p>}
                     {d.at && <p className="text-muted">Next, {when(d.at)}: {d.next}</p>}
                     {dealCalls.length > 0 && (
@@ -195,7 +222,7 @@ export function AccountView({ a, change, justConnected, callMe, audioUrl, childr
                         ))}
                       </ul>
                     )}
-                    {!d.evidence && !d.at && !dealCalls.length && !d.fee && <p className="text-muted">Nothing more yet.</p>}
+                    {!d.evidence && !d.at && !dealCalls.length && !d.fee && !d.offers?.length && <p className="text-muted">Nothing more yet.</p>}
                     <button className="danger text-sm" onClick={() => confirm(`Remove ${d.what}${d.other ? ` with ${d.other}` : ""} from your deals?`) && change({ forgetDeal: d.id })}>
                       Remove
                     </button>

@@ -1,0 +1,46 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import "../agent.ts"; // loads rich.ts in the order the server does
+import { DEALS_COMMAND, dealCard, dealsList, sameCurrency } from "../rich.ts";
+import type { Deal } from "../agent.ts";
+
+const deals: Deal[] = [
+  { id: 1, what: "20GB mobile plan", other: "Yettel", status: "negotiating", amount: 9990, currency: "HUF", period: "month",
+    offers: [{ label: "A", amount: 8490, permanent: true, lockInMonths: null, at: 1 }, { label: "B", amount: 7490, lockInMonths: 12, permanent: true, at: 1 }] },
+  { id: 2, what: "home internet", other: "Telekom", status: "found", amount: 12990, currency: "HUF", period: "month" },
+  { id: 3, what: "insurance", other: "Allianz", status: "agreed", amount: 8000, newAmount: 6500, currency: "HUF", period: "month" },
+];
+
+test("the deals list has offers, contracts, won, and the dashboard row", () => {
+  const m = dealsList(deals, "English") as any;
+  assert.equal(m.kind, "list");
+  assert.deepEqual(m.sections.map((s: any) => s.title), ["Offers waiting", "Your contracts", "Won", "pariti.co"]);
+  assert.deepEqual(m.sections.map((s: any) => s.rows.map((r: any) => r.id)), [["d:1"], ["d:2"], ["d:3"], ["web"]]);
+  assert.match(m.sections[0].rows[0].description, /Offers: 2, best 7.490/);
+  const rows = m.sections.flatMap((s: any) => s.rows);
+  assert.ok(rows.length <= 10 && rows.every((r: any) => r.title.length <= 24 && (r.description ?? "").length <= 72));
+});
+
+test("at most ten rows, the dashboard row always among them", () => {
+  const many: Deal[] = Array.from({ length: 15 }, (_, i) => ({ id: i + 1, what: `plan ${i + 1}`, status: "found" }));
+  const m = dealsList(many, "English") as any;
+  const rows = m.sections.flatMap((s: any) => s.rows);
+  assert.equal(rows.length, 10);
+  assert.equal(rows.at(-1).id, "web");
+});
+
+test("a deal with offers shows See offers; a won deal shows the dashboard", () => {
+  const withOffers = dealCard(deals[0], "English") as any;
+  assert.equal(withOffers.buttons[0].id, "o:1");
+  assert.match(withOffers.body, /Offers: 2/);
+  const won = dealCard(deals[2], "English") as any;
+  assert.ok(won.buttons.some((b: any) => b.id === "web"));
+  assert.match(won.body, /Won: .*8.000.*6.500/);
+  assert.equal((dealCard(deals[1], "English") as any).buttons[0].id, "n:2");
+});
+
+test("ways to ask for the list, and Ft is HUF", () => {
+  for (const s of ["show", "show my deals", "Show me my contracts", "my offers", "contracts", "menu", "mutasd", "szerződéseim"]) assert.ok(DEALS_COMMAND.test(s), s);
+  assert.ok(!DEALS_COMMAND.test("show me how to cancel"));
+  assert.ok(sameCurrency("Ft", "HUF") && sameCurrency("forint", "huf") && !sameCurrency("EUR", "HUF"));
+});
