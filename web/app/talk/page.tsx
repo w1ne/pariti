@@ -15,7 +15,7 @@ export default function TalkPage() {
         Chat on WhatsApp instead
       </a>
       <h2 className="font-serif text-2xl font-medium">Try a provider call</h2>
-      <p className="text-muted">Drop a contract. Pariti reads it, plans the call, and calls the provider here in the browser. You play the provider.</p>
+      <p className="text-muted">Drop a contract. Pariti reads it, finds other providers and calls them first. Then it calls your provider with their offers. You play each provider.</p>
       <ProviderCall />
       <Talk />
     </main>

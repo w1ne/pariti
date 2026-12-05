@@ -2,18 +2,22 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { ProviderOutcome } from "@/lib/negotiator";
+import type { Rival } from "@/lib/rivals";
 import type { ContractFacts } from "@/lib/schema";
 import { startCall, type Pass, type Who } from "./live-call";
 
-// Test page block: drop a contract, read the plan, then Pariti calls "the provider" in the browser.
-// The person at the microphone plays the provider.
+// Test page block: drop a contract. Pariti finds other providers and calls them first in the browser,
+// then it plans and makes the call to the customer's own provider. The person at the microphone plays each provider.
 
 type Line = { who: Who; text: string };
 type Kind = "current" | "other";
 type Report = { text: string; warnings: string[]; outcome: ProviderOutcome; ownText: string };
-type Call = { company: string; kind: Kind; lines: Line[]; report?: Report; error?: string };
+type Call = { company: string; kind: Kind; lines: Line[]; plan?: string; report?: Report; error?: string };
+type Read = { facts: ContractFacts; rivals: Rival[]; searchFailed: boolean };
 type Prepared = Pass & { facts: ContractFacts; plan: string };
-type Phase = "drop" | "reading" | "plan" | "connecting" | "live" | "reporting" | "after";
+type Offer = ProviderOutcome["offers"][number];
+type CalledOffer = { company: string; plan: string; monthly: number; currency: string; terms?: string };
+type Phase = "drop" | "reading" | "choose" | "planning" | "plan" | "connecting" | "live" | "reporting";
 
 const TYPES = ["application/pdf", "image/jpeg", "image/png"];
 const START = "The call has just been answered. Start speaking now.";
@@ -32,20 +36,67 @@ async function post<T>(url: string, body: FormData | string): Promise<T> {
   return r as T;
 }
 
+// The conditions of an offer in a few words, for the plan of the call to the customer's own provider.
+function offerTerms(o: Offer): string {
+  const parts: string[] = [];
+  if (o.loyalty_months !== undefined) parts.push(o.loyalty_months ? `${o.loyalty_months} months loyalty` : "no loyalty period");
+  if (o.one_time_cost !== undefined) parts.push(o.one_time_cost ? `one-time cost ${num(o.one_time_cost)} ${o.currency}` : "no one-time cost");
+  if (o.discount_months) parts.push(`for ${o.discount_months} months${o.price_after_discount !== undefined ? `, then ${num(o.price_after_discount)}` : ""}`);
+  else if (o.price_after_discount !== undefined) parts.push(`then ${num(o.price_after_discount)}`);
+  if (o.available_at_address !== undefined) parts.push(o.available_at_address ? "available at the address" : "not available at the address");
+  if (o.valid_until) parts.push(`valid until ${o.valid_until}`);
+  return parts.join(", ").slice(0, 300);
+}
+
+// The offers from the calls to other providers, in the shape that the route checks.
+function calledOffers(calls: Call[]): CalledOffer[] {
+  return calls.flatMap((c) =>
+    c.kind !== "other" || !c.report
+      ? []
+      : c.report.outcome.offers.flatMap((o) => {
+          const currency = o.currency.trim().slice(0, 8);
+          if (!Number.isFinite(o.monthly_price) || o.monthly_price <= 0 || !currency) return [];
+          const terms = offerTerms(o);
+          return [{ company: c.company.slice(0, 80), plan: o.plan.slice(0, 120), monthly: o.monthly_price, currency, ...(terms ? { terms } : {}) }];
+        }),
+  );
+}
+
+// The plan text: a line in *stars* is a heading.
+function PlanText({ text }: { text: string }) {
+  return (
+    <div className="text-sm">
+      {text.split("\n").map((l, i) =>
+        /^\*.*\*$/.test(l) ? (
+          <h4 key={i} className="font-semibold">
+            {l.slice(1, -1)}
+          </h4>
+        ) : l ? (
+          <p key={i}>{l}</p>
+        ) : (
+          <br key={i} />
+        ),
+      )}
+    </div>
+  );
+}
+
 export default function ProviderCall() {
   const [phase, setPhase] = useState<Phase>("drop");
   const [error, setError] = useState("");
   const [language, setLanguage] = useState("English");
+  const [facts, setFacts] = useState<ContractFacts | null>(null);
+  const [rivals, setRivals] = useState<Rival[]>([]);
+  const [searchFailed, setSearchFailed] = useState(false);
   const [prepared, setPrepared] = useState<Prepared | null>(null);
   const [answerFirst, setAnswerFirst] = useState(false);
   const [calls, setCalls] = useState<Call[]>([]);
-  const [otherName, setOtherName] = useState("One");
+  const [otherName, setOtherName] = useState("");
   const fileInput = useRef<HTMLInputElement>(null);
   const transcript = useRef<HTMLDivElement>(null);
   const stop = useRef<(() => void) | null>(null);
   const run = useRef(0); // bumped on start over and unmount: late answers of an old run are dropped
 
-  const facts = prepared?.facts;
   const current = calls[calls.length - 1];
   const updateCurrent = (f: (c: Call) => Call) => setCalls((cs) => [...cs.slice(0, -1), f(cs[cs.length - 1])]);
 
@@ -72,13 +123,15 @@ export default function ProviderCall() {
     setPhase("reading");
     const form = new FormData();
     list.forEach((f) => form.append("files", f));
-    form.append("kind", "current");
+    form.append("kind", "read");
     form.append("language", language);
     try {
-      const p = await post<Prepared>("/api/talk/provider", form);
+      const answer = await post<Read>("/api/talk/provider", form);
       if (r !== run.current) return;
-      setPrepared(p);
-      setPhase("plan");
+      setFacts(answer.facts);
+      setRivals(answer.rivals);
+      setSearchFailed(answer.searchFailed);
+      setPhase("choose");
     } catch (e) {
       if (r !== run.current) return;
       setError(e instanceof Error ? e.message : "Could not read the contract.");
@@ -86,13 +139,13 @@ export default function ProviderCall() {
     }
   }
 
-  async function call(pass: Pass, company: string, kind: Kind, startText?: string) {
+  async function call(pass: Pass, company: string, kind: Kind, startText: string | undefined, plan?: string) {
     const r = run.current;
     setError("");
     setPhase("connecting");
     const lines: Line[] = [];
     let own: Record<string, unknown> | null = null;
-    setCalls((cs) => [...cs, { company, kind, lines: [] }]);
+    setCalls((cs) => [...cs, { company, kind, lines: [], plan }]);
 
     const finish = async () => {
       stop.current = null;
@@ -106,7 +159,7 @@ export default function ProviderCall() {
         if (r !== run.current) return;
         updateCurrent((c) => ({ ...c, error: e instanceof Error ? e.message : "Could not read the call." }));
       }
-      setPhase("after");
+      setPhase("choose");
     };
 
     try {
@@ -129,13 +182,13 @@ export default function ProviderCall() {
       if (r !== run.current) return;
       setError(e instanceof Error ? e.message : "Could not start the call.");
       setCalls((cs) => cs.slice(0, -1));
-      setPhase(kind === "current" ? "plan" : "after");
+      setPhase(kind === "current" ? "plan" : "choose");
     }
   }
 
-  async function callAnother() {
-    if (!facts) return;
-    const company = otherName.trim() || "One";
+  async function callOther(name: string) {
+    const company = name.trim().slice(0, 80);
+    if (!facts || !company) return;
     const r = run.current;
     setError("");
     setPhase("connecting");
@@ -151,7 +204,30 @@ export default function ProviderCall() {
     } catch (e) {
       if (r !== run.current) return;
       setError(e instanceof Error ? e.message : "Could not prepare the call.");
-      setPhase("after");
+      setPhase("choose");
+    }
+  }
+
+  async function planCurrent() {
+    if (!facts) return;
+    const r = run.current;
+    setError("");
+    setPhase("planning");
+    const form = new FormData();
+    form.append("kind", "current");
+    form.append("language", language);
+    form.append("facts", JSON.stringify(facts));
+    // Present, also as [], only when a call to another provider has a report: then the route knows that we called them.
+    if (calls.some((c) => c.kind === "other" && c.report)) form.append("called", JSON.stringify(calledOffers(calls)));
+    try {
+      const p = await post<Prepared>("/api/talk/provider", form);
+      if (r !== run.current) return;
+      setPrepared(p);
+      setPhase("plan");
+    } catch (e) {
+      if (r !== run.current) return;
+      setError(e instanceof Error ? e.message : "Could not plan the call.");
+      setPhase("choose");
     }
   }
 
@@ -159,14 +235,20 @@ export default function ProviderCall() {
     run.current++;
     stop.current?.();
     stop.current = null;
+    setFacts(null);
+    setRivals([]);
+    setSearchFailed(false);
     setPrepared(null);
     setCalls([]);
     setError("");
     setPhase("drop");
+    setOtherName("");
     if (fileInput.current) fileInput.current.value = "";
   }
 
   const offers = calls.flatMap((c) => (c.report?.outcome.offers ?? []).map((o) => ({ company: c.company, o })));
+  const otherHasOffer = calledOffers(calls).length > 0;
+  const called = (company: string) => calls.some((c) => c.kind === "other" && c.company.toLowerCase() === company.toLowerCase());
 
   return (
     <section className="space-y-4">
@@ -181,7 +263,7 @@ export default function ProviderCall() {
           }}
         >
           {phase === "reading" ? (
-            <p className="text-muted">Reading the contract and planning the call…</p>
+            <p className="text-muted">Reading the contract and looking for other providers…</p>
           ) : (
             <p>
               Drop the contract here, or{" "}
@@ -237,36 +319,6 @@ export default function ProviderCall() {
         </div>
       )}
 
-      {/* 3. What Pariti will try */}
-      {prepared?.plan && (
-        <div className="card space-y-3">
-          <h3 className="font-semibold">What Pariti will try</h3>
-          <div className="text-sm">
-            {prepared.plan.split("\n").map((l, i) =>
-              /^\*.*\*$/.test(l) ? (
-                <h4 key={i} className="font-semibold">
-                  {l.slice(1, -1)}
-                </h4>
-              ) : l ? (
-                <p key={i}>{l}</p>
-              ) : (
-                <br key={i} />
-              ),
-            )}
-          </div>
-          {phase === "plan" && (
-            <>
-              <label className="flex items-center gap-2 text-sm">
-                <input type="checkbox" checked={answerFirst} onChange={(e) => setAnswerFirst(e.target.checked)} />I answer first (as on a real call)
-              </label>
-              <button type="button" className="btn" onClick={() => call(prepared, prepared.facts.provider, "current", answerFirst ? undefined : START)}>
-                Agree and start the call
-              </button>
-            </>
-          )}
-        </div>
-      )}
-
       {/* 4 and 5. Each call, with its transcript and report */}
       {calls.map((c, i) => {
         const isCurrent = i === calls.length - 1;
@@ -278,6 +330,12 @@ export default function ProviderCall() {
               </p>
             ) : (
               <h3 className="font-semibold">Call to {c.company}</h3>
+            )}
+            {c.plan && (
+              <div className="space-y-1">
+                <h4 className="font-semibold">What Pariti will try</h4>
+                <PlanText text={c.plan} />
+              </div>
             )}
             {isCurrent && phase === "connecting" && <p className="text-muted">Connecting…</p>}
             {c.lines.length > 0 && (
@@ -317,20 +375,73 @@ export default function ProviderCall() {
         );
       })}
 
-      {phase === "after" && facts && (
-        <div className="card flex flex-wrap items-center gap-3">
+      {/* 3. What Pariti will try, before the call to the customer's own provider */}
+      {phase === "plan" && prepared && (
+        <div className="card space-y-3">
+          <h3 className="font-semibold">What Pariti will try</h3>
+          <PlanText text={prepared.plan} />
           <label className="flex items-center gap-2 text-sm">
-            Provider to call
-            <input value={otherName} onChange={(e) => setOtherName(e.target.value)} className="rounded border border-line bg-paper px-2 py-1" />
+            <input type="checkbox" checked={answerFirst} onChange={(e) => setAnswerFirst(e.target.checked)} />I answer first (as on a real call)
           </label>
-          <label className="flex items-center gap-2 text-sm">
-            <input type="checkbox" checked={answerFirst} onChange={(e) => setAnswerFirst(e.target.checked)} />I answer first
-          </label>
-          <button type="button" className="btn" onClick={callAnother}>
-            Call another provider
+          <button type="button" className="btn" onClick={() => call(prepared, prepared.facts.provider, "current", answerFirst ? undefined : START, prepared.plan)}>
+            Agree and start the call
           </button>
         </div>
       )}
+
+      {phase === "choose" && facts && (
+        <div className="card space-y-3">
+          <h3 className="font-semibold">Other providers first</h3>
+          <p className="text-sm">
+            Pariti calls other providers first. Then it calls {facts.provider} with their offers. You play each provider.
+          </p>
+          {rivals.length > 0 ? (
+            <div className="space-y-2 text-sm">
+              <p>Found on the web:</p>
+              {rivals.map((r) => (
+                <div key={r.company} className="flex flex-wrap items-center gap-3">
+                  <p>
+                    <span className="font-semibold">{r.company}</span>
+                    {called(r.company) && <span className="text-muted"> (called)</span>}: {r.why}{" "}
+                    <a href={r.source} target="_blank" rel="noreferrer" className="underline">
+                      Source
+                    </a>
+                  </p>
+                  <button type="button" className="btn-quiet" onClick={() => callOther(r.company)}>
+                    Call {r.company}
+                  </button>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className="text-sm text-muted">
+              {searchFailed
+                ? "Pariti could not search the web for other providers this time. Type a name."
+                : "Pariti found no other provider on the web. Type a name."}
+            </p>
+          )}
+          <div className="flex flex-wrap items-center gap-3">
+            <label className="flex items-center gap-2 text-sm">
+              Another provider
+              <input value={otherName} onChange={(e) => setOtherName(e.target.value)} className="rounded border border-line bg-paper px-2 py-1" />
+            </label>
+            <button type="button" className="btn-quiet" onClick={() => callOther(otherName)}>
+              Call
+            </button>
+          </div>
+          <label className="flex items-center gap-2 text-sm">
+            <input type="checkbox" checked={answerFirst} onChange={(e) => setAnswerFirst(e.target.checked)} />I answer first (as on a real call)
+          </label>
+          <div className="space-y-1">
+            <button type="button" className="btn" onClick={planCurrent}>
+              Call {facts.provider} now
+            </button>
+            <p className="text-sm text-muted">{otherHasOffer ? "Pariti will use the offers from the calls above." : "No offer from another provider yet."}</p>
+          </div>
+        </div>
+      )}
+
+      {phase === "planning" && facts && <p className="text-muted">Planning the call to {facts.provider}…</p>}
 
       {/* 6. Your options */}
       {facts && calls.some((c) => c.report) && (
