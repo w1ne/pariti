@@ -870,13 +870,15 @@ export async function account(from: string) {
               .filter(Boolean)
               .join("\n\n")
               .replace(/^\[The customer attached (\d+) file\(s\)[^\]]*\]/, "📎 $1 file(s)")
+              .replace(/^\[Tapped “([^”]*)”[^\]]*\][\s\S]*/, "$1") // a tapped button shows as its text
               .trim(),
           },
           ...(asked?.text ? [{ who: "pariti", text: String(asked.text), buttons: asked.buttons }] : []),
         ];
       })
-      // Notes the server writes for the agent (follow-ups, check-ins, a call, an email) are not shown as the person's words.
-      .filter((x) => (x.text || x.image) && (x.who === "pariti" || !/^\[(Your own|Your weekly|The voice call|An email)/.test(x.text))),
+      // Notes the server writes for the agent (follow-ups, check-ins, call results, taps, an email) all start with "[":
+      // they are not the person's words and are not shown.
+      .filter((x) => (x.text || x.image) && (x.who === "pariti" || !x.text.startsWith("["))),
     document: m.doc ? `${m.doc.extraction.title} from ${m.doc.extraction.vendor.name}` : null,
   };
 }

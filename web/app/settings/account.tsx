@@ -261,7 +261,7 @@ export function AccountView({ a, change, justConnected, callMe, audioUrl, childr
         <div className="mt-3 max-h-96 space-y-2 overflow-y-auto">
           {a.chat.map((m, i) => (
             <div key={i} className={m.who === "you" ? "ml-10 rounded-xl bg-bubble p-3" : "mr-10 rounded-xl border border-line bg-cream p-3"}>
-              <p className="whitespace-pre-wrap text-sm">{m.text}</p>
+              <p className="whitespace-pre-wrap text-sm [overflow-wrap:anywhere]">{m.text}</p>
             </div>
           ))}
         </div>
