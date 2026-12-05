@@ -85,6 +85,9 @@ test("Stripe: live key refused off production, signature checked", () => {
   assert.throws(() => stripeKey({ STRIPE_SECRET_KEY: "sk_live_x", APP_URL: "https://dev.pariti.co" }), /Refusing/);
   assert.throws(() => stripeKey({ STRIPE_SECRET_KEY: "sk_live_x" }), /Refusing/);
   assert.equal(stripeKey({ STRIPE_SECRET_KEY: "sk_live_x", APP_URL: "https://pariti.co" }), "sk_live_x");
+  assert.equal(stripeKey({ STRIPE_SECRET_KEY: "rk_live_x", APP_URL: "https://pariti.co" }), "rk_live_x");
+  assert.throws(() => stripeKey({ STRIPE_SECRET_KEY: "rk_live_x", APP_URL: "https://dev.pariti.co" }), /Refusing/);
+  assert.equal(stripeKey({ STRIPE_SECRET_KEY: "rk_test_x" }), "rk_test_x");
   assert.throws(() => stripeKey({ STRIPE_SECRET_KEY: "pk_test_x" }));
   const raw = '{"a":1}';
   const t = 1_800_000_000;
