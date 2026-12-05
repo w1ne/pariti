@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { goalProblem, parseGoal } from "../numbers.ts";
+import { defaultGoal, goalProblem, parseGoal } from "../numbers.ts";
 
 test("goals as people type them", () => {
   assert.deepEqual(parseGoal("6500", 9990), { target: 6500 });
@@ -21,4 +21,11 @@ test("a goal must move the right way, with the limit in between", () => {
   assert.equal(goalProblem({ target: 432000, limit: 420000 }, 400000, true), null);
   assert.equal(goalProblem({ target: 380000 }, 400000, true), "above");
   assert.equal(goalProblem({ target: 432000, limit: 390000 }, 400000, true), "limit");
+});
+
+test("the suggested goal when they skip the question", () => {
+  assert.deepEqual(defaultGoal(9990), { target: 7992, limit: 8991 });
+  assert.deepEqual(defaultGoal(400000, true), { target: 440000, limit: 420000 });
+  assert.equal(defaultGoal(undefined), null);
+  for (const [a, inc] of [[9990, false], [400000, true]] as const) assert.equal(goalProblem(defaultGoal(a, inc)!, a, inc), null);
 });

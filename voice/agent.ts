@@ -25,6 +25,7 @@ import { PLAIN } from "./plain.ts";
 import * as R from "./rich.ts";
 import { money, termValue, won, type Audit, type Extraction, type ReplyReview } from "../web/lib/schema.ts";
 import { offerNumbers, retentionProblem, type Acceptance, type Retention } from "../web/lib/negotiator.ts";
+import { defaultGoal } from "./numbers.ts";
 
 const env = (k: string, d = "") => process.env[k] || d;
 const WEB = env("WEB_URL", "https://pariti.co");
@@ -61,6 +62,7 @@ const Deal = z.object({
   maxPrice: z.number().optional().describe("The most they want to pay per period; for income, the least they would accept"),
   target: z.number().optional().describe("Their goal per period: the price they want to pay, or for income the amount they want to earn"),
   income: z.boolean().optional().describe("True when this deal is money they earn (a client retainer, a salary), so the goal is more, not less"),
+  goalSuggested: z.boolean().optional().describe("Set by code: the goal is Pariti's suggestion, because they skipped the question"),
   goal: z.enum(["negotiate", "renew_if", "renew", "cancel", "remind"]).optional(),
   otherEmail: z.string().optional(),
   otherPhone: z.string().optional(),
@@ -418,7 +420,12 @@ const trackDeal = createTool({
     await saveProfile(from, { ...p, deals });
     // No goal yet: ask now, before anything else happens with this deal.
     const needsGoal = d.target == null && !["cancel", "remind", "renew"].includes(d.goal ?? "") && !["agreed", "no_deal", "dropped"].includes(d.status);
-    return `Saved as deal #${d.id}.` + (needsGoal ? ` It has no goal yet. In this same reply ask them, in one short question, what they want for it: ${d.income ? "how much more they want to earn (an amount, or a percent like +8%), and the least they would accept" : "the price they want to pay (an amount, or a percent like -20%), and the most they would still pay"}. When they answer, save it with track_deal (target, max_price). Never call before there is a goal.` : "");
+    if (a.target != null) d.goalSuggested = false;
+    await saveProfile(from, { ...p, deals });
+    const dg = needsGoal ? defaultGoal(d.amount, !!d.income) : null;
+    const fmt = (n: number) => `${n.toLocaleString("en-US").replace(/,/g, " ")}${d.currency ? ` ${d.currency}` : ""}`;
+    const suggested = dg ? ` If they skip the question, say they don't know, or ask you to decide, save the suggested goal with track_deal: target ${dg.target}, max_price ${dg.limit} (${d.income ? "+10%, at least +5%" : "-20%, at most -10%"}, worked out in code: ${fmt(dg.target)}, limit ${fmt(dg.limit)}), and tell them in one line that they can change it.` : "";
+    return `Saved as deal #${d.id}.` + (needsGoal ? ` It has no goal yet. In this same reply ask them, in one short question, what they want for it: ${d.income ? "how much more they want to earn (an amount, or a percent like +8%), and the least they would accept" : "the price they want to pay (an amount, or a percent like -20%), and the most they would still pay"}. When they answer, save it with track_deal (target, max_price).${suggested} Never call before there is a goal.` : "");
   },
 });
 

@@ -52,6 +52,7 @@ export type RichState = {
   editing?: { deal?: number; text: string; version: number }; // they tapped Edit: their next message is the change
   versions?: Record<string, number>; // draft version per deal
   awaiting?: { deal: number; field: "phone" | "name" | "goal"; at: number }; // a question code asked, before a call
+  goalAsked?: number[]; // deals whose goal code already asked for: the next time, the suggested goal is used
   name?: string; // the person's name, for "calling on behalf of" (their WhatsApp profile name, or what they told us)
   accepting?: { deal: number; amount?: number; label: string; at: number }; // they picked an offer: approving the acceptance message makes it agreed
 };
@@ -116,6 +117,10 @@ const T = {
     badGoal: "I couldn't read that as a goal. Write a price like 6500, or a percent like -20%.",
     goalWrong: { below: "A goal should be lower than what you pay now. What price do you want?", above: "A goal should be more than you get now. How much do you want?", limit: "Your limit should be between your goal and what it is today. Try again, like \"6500, max 7990\"." } as Record<string, string>,
     goalSaved: (g: string, lim?: string) => `Goal saved: ${g}${lim ? `, limit ${lim}` : ""}.`,
+    useBill: "Use -20%",
+    useRaise: "Use +10%",
+    suggested: "suggested",
+    goalUsed: (g: string, lim: string) => `No goal given, so I'll use the usual one: ${g}, limit ${lim}. Tell me a different goal any time.`,
     saves: (s: string) => `saves ${s}`,
     costsMore: (s: string) => `costs ${s} more`,
     channel: (o: string) => `How should I go after ${o}?`,
@@ -206,6 +211,10 @@ const T = {
     badGoal: "Ezt nem tudtam célként értelmezni. Írj egy árat, például 6500, vagy egy százalékot, például -20%.",
     goalWrong: { below: "A cél legyen kevesebb, mint amit most fizetsz. Milyen árat szeretnél?", above: "A cél legyen több, mint amit most kapsz. Mennyit szeretnél?", limit: "A határ a cél és a mostani összeg között legyen. Próbáld újra, például \"6500, max 7990\"." } as Record<string, string>,
     goalSaved: (g: string, lim?: string) => `Cél elmentve: ${g}${lim ? `, határ ${lim}` : ""}.`,
+    useBill: "Legyen -20%",
+    useRaise: "Legyen +10%",
+    suggested: "javasolt",
+    goalUsed: (g: string, lim: string) => `Nem adtál meg célt, ezért a szokásosat használom: ${g}, határ ${lim}. Bármikor írhatsz másikat.`,
     saves: (s: string) => `${s} megtakarítás`,
     costsMore: (s: string) => `${s}-tal drágább`,
     channel: (o: string) => `Hogyan keressem meg: ${o}?`,
@@ -397,7 +406,7 @@ export function dealCard(d: Deal, l: Lang): Rich {
     dealCost(d, l),
     [d.renews && `${t.renews}: ${d.renews}`, d.noticeDays != null && t.notice(d.noticeDays)].filter(Boolean).join(" · "),
     d.goal && t.goal[d.goal],
-    d.target != null ? `${t.yourGoal}: ${price(d.target, d.currency, l)}` : !["cancel", "remind", "renew"].includes(d.goal ?? "") && d.status !== "agreed" ? t.noGoal : "",
+    d.target != null ? `${t.yourGoal}: ${price(d.target, d.currency, l)}${d.goalSuggested ? ` (${t.suggested})` : ""}` : !["cancel", "remind", "renew"].includes(d.goal ?? "") && d.status !== "agreed" ? t.noGoal : "",
     d.maxPrice != null && `${d.income ? t.minIncome : t.maxPrice}: ${price(d.maxPrice, d.currency, l)}`,
     `${t.status}: ${statusText(d, l)}`,
     bestOffer(d) && t.offersLine(openOffers(d).length, price(bestOffer(d)!.amount!, d.currency, l)),
@@ -549,6 +558,18 @@ function callCard(s: RichState, l: Lang, d: Deal, customer: string): Rich {
 }
 
 // The next step towards a call: ask for the number, then the name, then show the card to approve.
+// The suggested goal (numbers.ts defaultGoal), saved on the deal and marked as suggested.
+async function useDefaultGoal(d: Deal, c: TapCtx) {
+  const dg = defaultGoal(d.amount, !!d.income);
+  if (!dg) return false;
+  const patch = { target: dg.target, maxPrice: dg.limit, goalSuggested: true, goal: d.goal ?? ("negotiate" as const) };
+  await c.setDeal(d.id, patch);
+  Object.assign(d, patch);
+  if (c.state.awaiting?.deal === d.id && c.state.awaiting.field === "goal") c.state.awaiting = undefined;
+  await c.send(c.from, T[c.lang].goalUsed(price(dg.target, d.currency, c.lang), price(dg.limit, d.currency, c.lang)));
+  return true;
+}
+
 async function towardsCall(d: Deal, c: TapCtx) {
   const t = T[c.lang];
   if (!c.call) return void (await c.send(c.from, t.noPhoneLine));
@@ -561,9 +582,18 @@ async function towardsCall(d: Deal, c: TapCtx) {
     return void (await c.send(c.from, t.askName));
   }
   if (d.target == null && !["cancel", "remind", "renew"].includes(d.goal ?? "")) {
-    c.state.awaiting = { deal: d.id, field: "goal", at: Date.now() };
-    const now = dealCost(d, c.lang) || "?";
-    return void (await c.send(c.from, d.income ? t.askRaise(d.other ?? d.what, now) : t.askGoal(d.other ?? d.what, now)));
+    const dg = defaultGoal(d.amount, !!d.income);
+    if (dg && c.state.goalAsked?.includes(d.id)) {
+      // They were asked once and did not answer: the usual goal, said plainly, and on to the call.
+      await useDefaultGoal(d, c);
+    } else {
+      c.state.awaiting = { deal: d.id, field: "goal", at: Date.now() };
+      c.state.goalAsked = [...(c.state.goalAsked ?? []).filter((x) => x !== d.id), d.id].slice(-20);
+      const now = dealCost(d, c.lang) || "?";
+      const ask = d.income ? t.askRaise(d.other ?? d.what, now) : t.askGoal(d.other ?? d.what, now);
+      if (!dg) return void (await c.send(c.from, ask));
+      return void (await sendRich(c.from, { kind: "buttons", body: ask, buttons: [{ id: `g:${d.id}`, title: d.income ? t.useRaise : t.useBill }, { id: "x", title: t.notNow }] }, c.send, c.state, c.lang));
+    }
   }
   const cost = dealCost(d, c.lang) || "?";
   const max = d.maxPrice != null ? price(d.maxPrice, d.currency, c.lang) : undefined;
@@ -639,7 +669,7 @@ function asList(m: Extract<Rich, { kind: "buttons" }>, button: string): Rich {
 }
 
 export { phoneNumber, callableNumber, inCallCountry } from "./numbers.ts";
-import { phoneNumber, callableNumber, inCallCountry, parseGoal, goalProblem } from "./numbers.ts";
+import { phoneNumber, callableNumber, inCallCountry, parseGoal, goalProblem, defaultGoal } from "./numbers.ts";
 const placedCalls: { from: string; at: number }[] = [];
 const CALLS_PER_PERSON_HOUR = 3;
 const CALLS_TOTAL_HOUR = 20;
@@ -666,7 +696,7 @@ export async function answer(body: string, c: TapCtx): Promise<boolean> {
     }
     const wrong = goalProblem(g, d.amount, !!d.income);
     if (wrong) return void (await c.send(c.from, T[c.lang].goalWrong[wrong])), true;
-    await c.setDeal(d.id, { target: g.target, ...(g.limit != null ? { maxPrice: g.limit } : {}), goal: d.goal ?? "negotiate" });
+    await c.setDeal(d.id, { target: g.target, ...(g.limit != null ? { maxPrice: g.limit } : {}), goal: d.goal ?? "negotiate", goalSuggested: false });
     Object.assign(d, { target: g.target, ...(g.limit != null ? { maxPrice: g.limit } : {}) });
     await c.send(c.from, T[c.lang].goalSaved(price(g.target, d.currency, c.lang), g.limit != null ? price(g.limit, d.currency, c.lang) : undefined));
     c.state.awaiting = undefined;
@@ -770,6 +800,12 @@ export async function tap(id: string, c: TapCtx): Promise<boolean | string> {
   if (kind === "web") {
     const link = await A.dashboardLink(c.from).catch(() => "");
     await c.send(c.from, link ? `${t.dashRow}: ${link}` : t.expired);
+    return true;
+  }
+  if (kind === "g") {
+    const d = deal(a);
+    if (!d) return void (await c.send(c.from, t.expired)), true;
+    if (await useDefaultGoal(d, c)) await towardsCall(d, c);
     return true;
   }
   if (kind === "o") {

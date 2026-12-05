@@ -59,3 +59,12 @@ export function goalProblem(g: { target: number; limit?: number }, amount?: numb
   }
   return null;
 }
+
+// The goal Pariti uses when the person skips the question: a bill 20% lower (limit 10% lower), income 10% higher
+// (at least 5% higher). Worked out in code from today's amount; null without one.
+export const DEFAULT_GOAL = { bill: { target: -20, limit: -10 }, income: { target: 10, limit: 5 } };
+export function defaultGoal(amount?: number, income = false): { target: number; limit: number } | null {
+  if (amount == null || !(amount > 0)) return null;
+  const g = income ? DEFAULT_GOAL.income : DEFAULT_GOAL.bill;
+  return { target: Math.round(amount * (1 + g.target / 100)), limit: Math.round(amount * (1 + g.limit / 100)) };
+}

@@ -55,3 +55,8 @@ test("the deal card shows the goal, or that it is missing; the call asks for the
   assert.match((dealCard(client, "English") as any).body, /Least you'd accept: 420.000/);
   assert.deepEqual(callBrief(client, "English").asks.map((a) => a.replace(/[\s  ]/g, " ")).slice(0, 2), ["A raise to 432 000 Ft from 400 000 Ft a month", "Not less than 420 000 Ft"]);
 });
+
+test("a suggested goal is marked on the card", () => {
+  const d = { ...deals[0], target: 7992, maxPrice: 8991, goalSuggested: true };
+  assert.match((dealCard(d, "English") as any).body, /Your goal: 7.992 Ft \(suggested\)/);
+});
