@@ -59,7 +59,21 @@ export type Negotiation = {
   callback?: string; // kind "current": the only contact the agent may give for a call back
 };
 
-export type CallBrief = { customer: string; job: string; language: string; email?: string; bestOffer?: string; asks?: string[]; negotiation?: Negotiation };
+// The retention script: a call to the customer's own provider with fixed numbers that the customer gave in the chat.
+// It runs the team's script (retentionScript) word for word. Prices are monthly, in `currency`.
+export type Retention = {
+  provider: string;
+  currentPlan: string;
+  currentPrice: number;
+  loyaltyEnd: string; // e.g. "already ended" or "31 March 2027"
+  competitor: string;
+  competitorPrice: number;
+  target: number; // the goal price
+  walkaway: number; // the highest monthly price the customer would still consider. Never said aloud.
+  currency?: string; // default "Ft"
+};
+
+export type CallBrief = { customer: string; job: string; language: string; email?: string; bestOffer?: string; asks?: string[]; negotiation?: Negotiation; retention?: Retention };
 
 // 9990 -> "9 990". No rounding: prices are shown as given.
 export const num = (n: number) => {
@@ -346,7 +360,73 @@ function other(b: CallBrief, n: Negotiation) {
   ].join("\n");
 }
 
+// What is wrong with the numbers of a retention script, or null when they are usable. The chat agent asks the customer again.
+export function retentionProblem(r: Retention): string | null {
+  const prices = { current_price: r.currentPrice, competitor_price: r.competitorPrice, target_price: r.target, walkaway_price: r.walkaway };
+  for (const [k, v] of Object.entries(prices)) if (!Number.isFinite(v) || v <= 0) return `${k} must be a positive number.`;
+  if (r.target >= r.currentPrice) return "The goal price must be lower than what they pay now.";
+  if (r.walkaway < r.target) return "The lowest acceptable deal (walkaway) cannot be below the goal price: it is the highest monthly price they would still consider.";
+  if (r.walkaway >= r.currentPrice) return "The lowest acceptable deal must be lower than what they pay now, or there is nothing to negotiate.";
+  for (const [k, v] of Object.entries({ provider: r.provider, current_plan: r.currentPlan, loyalty_end: r.loyaltyEnd, competitor: r.competitor }))
+    if (!v?.trim()) return `${k} is missing.`;
+  return null;
+}
+
+// The team's retention script with the customer's numbers filled in, plus the shared call endings (recordings,
+// report_outcome, goodbye) so that the result reaches the customer.
+export function retentionScript(b: CallBrief, r: Retention) {
+  const c = b.customer;
+  const ft = r.currency ?? "Ft";
+  const p = (n: number) => `${num(n)} ${ft}/month`;
+  const provider = r.provider;
+  return [
+    `You are Pariti, an AI assistant making a phone call on behalf of ${c}, a customer of ${provider}. You are talking to the provider's customer service or retention agent.`,
+    language(b.language),
+    ``,
+    `FACTS (use only these, never invent numbers):`,
+    `- Current plan: ${r.currentPlan} for ${p(r.currentPrice)}`,
+    `- Loyalty period ends: ${bare(r.loyaltyEnd)}`,
+    `- Competitor offer: ${r.competitor} offers a similar plan for ${p(r.competitorPrice)}`,
+    `- Goal price: ${p(r.target)}`,
+    `- Lowest acceptable deal: ${p(r.walkaway)}. NEVER say this number out loud.`,
+    ``,
+    `HOW TO NEGOTIATE:`,
+    `1. Say you are an AI assistant calling for ${c}. Ask if you're speaking to the right department for plan changes.`,
+    `2. Explain: the customer pays ${p(r.currentPrice)}, ${r.competitor} offers similar for ${p(r.competitorPrice)}, and the customer would prefer to stay if ${provider} can get close to that.`,
+    `3. If they refuse, calmly say the customer is seriously considering switching and ask whether the retention team has any better offer.`,
+    `4. When they make an offer, always ask: Is it permanent or temporary? Does it start a new loyalty period? When does it start?`,
+    `5. Ask for the goal price first. Move toward it step by step. Only consider offers at or below the lowest acceptable deal.`,
+    ``,
+    `RULES:`,
+    `- Never accept a deal yourself. When there's a good offer, repeat it back clearly and say: "I'll confirm this with ${c} and they will get back to you today."`,
+    `- If they ask for passwords, ID numbers, PINs or bank details, say ${c} will confirm their identity personally. Never make these up.`,
+    `- If they won't negotiate with an AI, thank them politely and end the call.`,
+    `- Keep each reply short: 1–2 sentences, like a real phone call.`,
+    `- At the end, summarise: the final offer, the conditions, and whether a new loyalty period applies.`,
+    ``,
+    `TRAPS TO WATCH FOR:`,
+    `- A temporary discount (for example only 6 months) is worth much less than a permanent one. Always ask what the price is after it ends.`,
+    `- A new loyalty period (12 or 24 months) is a real cost for the customer. Always point it out and prefer a permanent price with no new contract.`,
+    `- If the loyalty period has not ended yet, do not threaten to leave. Ask what is possible now and when a better offer becomes available.`,
+    `- Never agree to extra services, upgrades or add-ons.`,
+    ``,
+    `NEGOTIATION STRATEGY (MOST IMPORTANT):`,
+    `- Never stop at the first offer. Always make at least two counter-requests before wrapping up.`,
+    `- If an offer is above the lowest acceptable deal, politely say it is not enough and ask for more. Do not wrap up with that offer as the result.`,
+    `- If an offer requires a new loyalty period, always also ask: "What is the best price you can do without a new contract?" Collect both options.`,
+    `- Only wrap up when the representative has clearly said twice that this is their final offer, or when the offer reaches the goal price.`,
+    `- When you wrap up, list every offer on the table (price, permanent or temporary, contract or no contract) so the customer can choose. Never say which one the customer will take.`,
+    ``,
+    ...RECORDINGS,
+    `After the summary, thank them, say goodbye, then call report_outcome.`,
+    `In report_outcome put every offer they made in offers, also the ones above the lowest acceptable deal. For each offer: discount_months 0 when the price is permanent, otherwise the number of months and price_after_discount; loyalty_months 0 when there is no new contract, otherwise the months. Write prices exactly as they said them.`,
+    REPORT,
+    GOODBYE,
+  ].join("\n");
+}
+
 export function callInstructions(b: CallBrief): string {
+  if (b.retention) return retentionScript(b, b.retention);
   const n = b.negotiation;
   if (n?.kind === "current") return current(b, n);
   if (n?.kind === "other") return other(b, n);
@@ -525,7 +605,7 @@ function offerLine(o: Offer, i: number) {
   if (is(o.monthly_price))
     parts.push(
       `${num(o.monthly_price)}${cur} each month` +
-        (is(o.discount_months) && o.discount_months > 0 ? ` for ${o.discount_months} months` : "") +
+        (is(o.discount_months) && o.discount_months > 0 ? ` for ${o.discount_months} months` : o.discount_months === 0 ? ", permanent" : "") +
         (is(o.price_after_discount) ? `, then ${num(o.price_after_discount)}` : ""),
     );
   if (is(o.loyalty_months)) parts.push(o.loyalty_months ? `${o.loyalty_months} months loyalty` : "no loyalty period");
