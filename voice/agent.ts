@@ -86,7 +86,8 @@ const memory = new Memory({
 // typed or spoken anywhere (call me, a voice session, a webhook's "from") can ever turn into a Telegram person's key.
 // Idempotent: digits("tg-42") is "tg-42" again.
 export const TG_PREFIX = "tg-";
-export const digits = (from: string) => (/^tg[:-]/.test(from) ? TG_PREFIX + from.slice(3).replace(/\D/g, "") : from.replace(/\D/g, ""));
+const TG_KEY = /^\s*\+?\s*tg[:-]/i; // also "+tg-42": the call tools put a "+" in front of every key
+export const digits = (from: string) => (TG_KEY.test(from) ? TG_PREFIX + from.replace(TG_KEY, "").replace(/\D/g, "") : from.replace(/\D/g, ""));
 const threadOf = (from: string) => `chat-${digits(from)}`;
 const where = (from: string) => ({ threadId: threadOf(from), resourceId: digits(from) });
 

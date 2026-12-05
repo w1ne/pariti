@@ -39,7 +39,7 @@ export async function tg(method: string, body?: object | FormData): Promise<any>
 }
 
 // --- Who: "tg:<id>" outside, "tg-<id>" in storage. ---
-export const isTelegram = (to: string) => /^tg[:-]/.test(to);
+export const isTelegram = (to: string) => /^\s*\+?\s*tg[:-]/i.test(to); // also "+tg-42"
 const chatOf = (to: string) => A.digits(to).slice(A.TG_PREFIX.length);
 
 // --- Text: WhatsApp's *bold* and _italic_ as Telegram HTML; long messages split on line breaks. ---
@@ -111,8 +111,15 @@ tgSend.image = async (to, png) => {
 
 // The phone, for every channel: nobody can ring a Telegram person (no number), wherever the request comes from
 // (a follow-up, the agent, a scheduled check-in). Calls to the other side are not affected.
+// A customer is rung only on a plain E.164 number: never a Telegram key, with or without a "+".
 export const routePhone = (phone?: Phone): Phone | undefined =>
-  phone && { ...phone, callCustomer: (to) => (isTelegram(to) ? Promise.resolve("FAILED: this person uses Telegram, where calls to them are not possible yet. Tell them plainly.") : phone.callCustomer(to)) };
+  phone && {
+    ...phone,
+    callCustomer: (to) =>
+      isTelegram(to) || !/^\+?[1-9]\d{7,14}$/.test(to.replace(/[\s()-]/g, ""))
+        ? Promise.resolve("FAILED: this person uses Telegram, where calls to them are not possible yet. Tell them plainly.")
+        : phone.callCustomer(to),
+  };
 
 // One Send for every channel: Telegram people get Telegram, everyone else WhatsApp, as before.
 export function route(wa: Send): Send {
@@ -163,8 +170,7 @@ async function hint(from: string, code?: string) {
 }
 
 // People on Telegram have no phone number to call them on; calls to the other side work as on WhatsApp.
-const forTelegram = (phone?: Phone): Phone | undefined =>
-  phone && { ...phone, callCustomer: async () => "FAILED: this person uses Telegram, where calls to them are not possible yet. Tell them plainly." };
+const forTelegram = (phone?: Phone): Phone | undefined => routePhone(phone);
 
 // One person's updates are handled one after the other, as they arrived.
 const lines = new Map<string, Promise<unknown>>();
