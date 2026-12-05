@@ -642,7 +642,7 @@ const connectGoogle = createTool({
     if (!G.googleOn()) return "FAILED: Google is not set up on this server.";
     const { googleConnectUrl, token } = await import("./whatsapp.ts"); // loaded here: whatsapp.ts imports this file
     await send(from, a.gmail
-      ? `Let me find bills in your Gmail here: ${googleConnectUrl(token(from, 3600), "", true)}\nThe link works for an hour. Pariti reads only messages that look like bills and never changes or deletes email. It emails providers from your address: you see the first email to each one and it goes only after your tap, and I tell you here about every email sent. You can remove the access any time.`
+      ? `Tap to let me find your bills in Gmail: ${googleConnectUrl(token(from, 3600), "", true)}\nI read only bills, change nothing, and email a provider only after your tap.`
       : `Connect your Google account here: ${googleConnectUrl(token(from, 3600))}\nThe link works for an hour. I can only see the Drive files you choose. Not your email.`);
     return "The link was sent. Do not repeat it.";
   },
