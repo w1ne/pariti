@@ -1,0 +1,28 @@
+name: Server keys
+# Writes the server's .env (keys, passwords, personal numbers: never in this public repo) from the GitHub secret
+# SERVER_ENV of the environment `prod` (main) or `dev` (dev). Run it after changing that secret:
+#   gh secret set SERVER_ENV --env prod < file && gh workflow run server-env.yml --ref main
+# Settings that are not secret are in voice/settings/ and deploy with a push.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, dev]
+    paths: [".github/workflows/server-env.yml"]
+concurrency: server-env-${{ github.ref_name }}
+jobs:
+  write:
+    runs-on: ubuntu-latest
+    environment: ${{ github.ref_name == 'main' && 'prod' || 'dev' }}
+    steps:
+      - name: Write .env on the server
+        env:
+          SERVER_ENV: ${{ secrets.SERVER_ENV }}
+          KEY: ${{ secrets.SERVER_DEPLOY_KEY }}
+          KNOWN_HOSTS: ${{ secrets.SERVER_KNOWN_HOSTS }}
+          TARGET: ${{ github.ref_name == 'main' && 'prod' || 'dev' }}
+        run: |
+          test -n "$SERVER_ENV" || { echo "No SERVER_ENV secret in this environment."; exit 1; }
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$KEY" > ~/.ssh/key && chmod 600 ~/.ssh/key
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          printf '%s\n' "$SERVER_ENV" | ssh -i ~/.ssh/key ubuntu@162.19.181.210 "$TARGET"
