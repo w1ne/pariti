@@ -5,12 +5,16 @@
 
 import { useState, type ReactNode } from "react";
 
+export type DealFee = { currency: string; percent: number; months: number; mode: string; savingsMonth: number; feeMonth: number; upfront: number; monthsLeft: number; totalSaved: number };
+const money = (n: number, cur: string) => `${n.toLocaleString("en-GB")} ${cur}`;
+
 export type Account = {
   number: string;
   voices: string[];
   settings: { voice?: string; language?: string };
   memory: string[];
-  deals: { id: number; what: string; other?: string; cost?: string; renews?: string; status: string; evidence?: string; next?: string; at?: number }[];
+  deals: { id: number; what: string; other?: string; cost?: string; renews?: string; status: string; evidence?: string; next?: string; at?: number; fee?: DealFee }[];
+  billing?: { card: boolean; terms: { percent: number; months: number; mode: string }; charges: { id: string; dealId: number; period: string; amount: number; currency: string; status: string; createdAt: number; paidAt: number | null }[] };
   calls?: { id: string; counterpart: string; with: string; direction: "in" | "out"; kind: string; started_at: number; duration_s: number; transcript: string; summary: string; audio: boolean }[];
   chat: { who: "you" | "pariti"; text: string; image?: string; buttons?: string[] }[];
   document: string | null;
@@ -152,6 +156,11 @@ export function AccountView({ a, change, justConnected, callMe, audioUrl, childr
               <div className="text-sm text-muted">
                 {[d.cost, d.renews && `renews ${d.renews}`].filter(Boolean).join(" · ")}
               </div>
+              {d.fee && (
+                <div className="mt-1 text-sm text-muted">
+                  Saving {money(d.fee.savingsMonth, d.fee.currency)}/month · fee {d.fee.mode === "upfront" ? `${money(d.fee.upfront, d.fee.currency)} once` : `${money(d.fee.feeMonth, d.fee.currency)}/month`} · {d.fee.monthsLeft} of {d.fee.months} months left · saved so far {money(d.fee.totalSaved, d.fee.currency)}
+                </div>
+              )}
               {d.at && (
                 <div className="mt-1 text-sm text-muted">
                   Next: {d.next} ({new Date(d.at).toLocaleString()})
@@ -161,6 +170,25 @@ export function AccountView({ a, change, justConnected, callMe, audioUrl, childr
           ))}
         </ul>
         {a.checkIn && <p className="mt-3 text-sm text-muted">Weekly check-in {a.web ? "in the chat" : "on WhatsApp"}: next on {new Date(a.checkIn).toLocaleDateString()}.</p>}
+      </section>
+
+      <section className={card}>
+        <h2 className={h2}>Billing</h2>
+        <p className="mt-3 text-sm text-muted">
+          Free unless Pariti saves you money: then {a.billing?.terms.percent ?? 25}% of what you save, for {a.billing?.terms.months ?? 12} months. {a.billing?.card ? "A card is saved." : "No card saved yet."}
+        </p>
+        {!a.billing?.charges.length && <p className="mt-3 text-sm text-muted">No charges yet.</p>}
+        <ul className="mt-3 divide-y divide-line">
+          {a.billing?.charges.map((c) => (
+            <li key={c.id} className="flex items-baseline justify-between gap-4 py-2 text-sm">
+              <span>{c.period === "upfront" ? "Fee, once" : c.period} · {a.deals.find((d) => d.id === c.dealId)?.what ?? `deal ${c.dealId}`}</span>
+              <span className="flex shrink-0 gap-3">
+                {money(c.amount, c.currency)}
+                <span className="chip">{c.status}</span>
+              </span>
+            </li>
+          ))}
+        </ul>
       </section>
 
       <section className={card}>

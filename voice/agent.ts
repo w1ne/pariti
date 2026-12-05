@@ -12,6 +12,8 @@ import { createTool } from "@mastra/core/tools";
 import { createStep, createWorkflow } from "@mastra/core/workflows";
 import { LibSQLStore, LibSQLVector } from "@mastra/libsql";
 import { callStore } from "./calls.ts";
+import { billingStore, feeTerms, plan as feePlan, roundMoney } from "./billing.ts";
+import { checkoutLink } from "./stripe.ts";
 import { Memory } from "@mastra/memory";
 import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import { Composio } from "@composio/core";
@@ -74,6 +76,7 @@ const DATA = env("DATA_DIR", new URL("./.data", import.meta.url).pathname);
 mkdirSync(DATA, { recursive: true });
 const storage = new LibSQLStore({ id: "pariti", url: `file:${DATA}/pariti.db` });
 export const calls = callStore(DATA); // every call's record and audio (calls.ts)
+export const billing = billingStore(DATA); // fee plans and charges (billing.ts)
 const google = createGoogleGenerativeAI({ apiKey: env("GEMINI_API_KEY") });
 // Mastra Memory: the last 30 messages, working memory (the Profile) per person across chat, calls and email,
 // and semantic recall: older messages of this person that match the new one (Gemini embeddings in the same LibSQL file).
@@ -405,6 +408,43 @@ const trackDeal = createTool({
   },
 });
 
+// A won deal: the customer accepted the new price, so the fee exists. The saving and the fee are worked out in code (billing.ts).
+const recordWin = createTool({
+  id: "record_win",
+  description: "Call when the customer has accepted a new, lower price on a deal that is agreed. It records the win and creates the fee schedule; the result says the fee in money and, when card payment is on, a link to send them. Needs the customer's own words accepting. Never call it before they accepted.",
+  inputSchema: z.object({
+    deal_id: z.number(),
+    accepted_words: z.string().describe("The customer's own words accepting the new price, or the approval they tapped"),
+  }),
+  execute: async (a, c) => {
+    const { from } = who(c);
+    const owner = digits(from);
+    if (!a.accepted_words?.trim()) return "Not recorded: the customer must have accepted the new price, with their words as accepted_words.";
+    const d = (await dealsOf(from)).find((x) => x.id === a.deal_id);
+    if (!d) return `Not recorded: no deal #${a.deal_id}.`;
+    if (d.status !== "agreed") return "Not recorded: the deal is not agreed yet (track_deal with status agreed and the other side's confirming words first).";
+    const t = feeTerms();
+    const p = feePlan(d, t);
+    if (!p) return "No fee: there is no saving (or the old price, the new price and the currency are not all saved on the deal; save them with track_deal if they are missing).";
+    const existing = await billing.plan(owner, d.id);
+    const stored = existing ?? (await billing.createPlan(owner, d.id, p, a.accepted_words.trim().slice(0, 500)));
+    const fee = stored.mode === "upfront" ? `${stored.upfront} ${stored.currency} once` : `${stored.feeMonth} ${stored.currency} a month for ${stored.months} months`;
+    const lines = [`Fee recorded for deal #${d.id}: ${stored.percent}% of the saving of ${stored.savingsMonth} ${stored.currency} a month = ${fee}. Tell them this amount.`];
+    try {
+      const cust = await billing.customer(owner);
+      if (!cust?.paymentMethod) {
+        const upfront = stored.mode === "upfront" ? (await billing.charges(owner)).find((x) => x.deal_id === d.id && x.period === "upfront" && x.status === "pending") : undefined;
+        const link = await checkoutLink(billing, owner, upfront && { id: upfront.id, amount: upfront.amount, currency: upfront.currency, what: d.what });
+        lines.push(link ? `Send them this secure Stripe link to ${upfront ? "pay it" : "save a card; nothing is charged now except as above, each month"}: ${link}` : "Card payment is not switched on yet: do not mention a payment link. The fee is noted and they will be told how to pay.");
+      }
+    } catch (e) {
+      console.error("checkout link:", e instanceof Error ? e.message : e);
+      lines.push("The payment link could not be made now; the fee is recorded. Do not promise a link.");
+    }
+    return lines.join("\n");
+  },
+});
+
 const followUpTool = createTool({
   id: "follow_up",
   description: "Plan to come back to this person yourself later, without being asked: check whether the other side answered, remind them before a renewal date, ask how a call went. You will be woken at that time with the reason.",
@@ -553,7 +593,7 @@ const connectGoogle = createTool({
   },
 });
 
-const TOOLS = { webSearchTool, sendDashboardLink, askWithButtons, connectGoogle, trackDeal, followUpTool, checkDocument, messageForOtherSide, readTheirReply, callCustomer, callOtherSide, ...R.RICH_TOOLS };
+const TOOLS = { webSearchTool, sendDashboardLink, askWithButtons, connectGoogle, trackDeal, recordWin, followUpTool, checkDocument, messageForOtherSide, readTheirReply, callCustomer, callOtherSide, ...R.RICH_TOOLS };
 
 // --- The agent. ---
 const SYSTEM = `You are Pariti, an AI agent that lives in WhatsApp and gets people's bills and contracts lowered: phone, internet, energy, insurance, rent, subscriptions, quotes. You find what they really pay, then negotiate it down, and you keep an eye on renewals so they never overpay again.
@@ -586,6 +626,8 @@ You act through your tools. Decide yourself which to use; do not ask permission 
 - They forward what the other side answered: read_their_reply with that text.
 - They want to talk, or say yes to the onboarding call: call_customer. They can also tap the call button at the top of this chat. They want you to phone the other side: call_other_side, once you have the number and their name.
 - They ask for their dashboard, account or settings, or want to see what you keep about them: send_dashboard_link. Bills can also reach you by email: each person has their own forwarding address, shown on the dashboard.
+
+Pariti's fee: it is free unless it saves them money; then you take ${feeTerms().percent}% of what they save, for ${feeTerms().months} months. Before you negotiate anything for a person for the first time, say that plainly in one line (in their language), once, and keep it in your memory facts ("knows the fee") so you never repeat it. When they accept a new, lower price, call record_win with their words, then tell them the fee for that deal in money, exactly as its result says, and send the payment link if it gives one. Never call record_win, or say a fee is due, before they accepted. No saving, no fee.
 
 Write like a person on WhatsApp: short, in the customer's language, no headings. ${PLAIN} *bold* is the only formatting. Never state an amount that did not come from them or from a tool result. You give information, not legal advice. You never sign, accept or pay anything for them. If a tool fails, say so plainly and say what they can do.
 
@@ -758,7 +800,7 @@ async function think(from: string, text: string, send: Send, phone?: Phone) {
 
 // --- What the settings page and the voice agent see. ---
 export async function account(from: string) {
-  const [p, m, next] = await Promise.all([profile(from), meta(from), pending(from)]);
+  const [p, m, next, fees] = await Promise.all([profile(from), meta(from), pending(from), billing.view(digits(from))]);
   const { messages } = await memory.recall({ threadId: threadOf(from), perPage: 60 }).catch(() => ({ messages: [] as any[] }));
   return {
     settings: m.settings ?? {},
@@ -767,8 +809,10 @@ export async function account(from: string) {
     memory: [...(p.name ? [`Name: ${p.name}`] : []), ...(p.facts ?? [])],
     deals: (p.deals ?? []).map((d) => {
       const f = next.find((x) => x.dealId === d.id);
-      return { ...d, next: f?.why, at: f?.at };
+      return { ...d, next: f?.why, at: f?.at, fee: fees.plans.find((x) => x.dealId === d.id) };
     }),
+    // What Pariti charges: the terms, the saving per deal (in deals[].fee) and every charge.
+    billing: { ...fees, terms: feeTerms() },
     checkIn: next.find((x) => x.weekly)?.at ?? null,
     // Newest first. The other side is a deal's provider when its phone number is known, otherwise the number.
     calls: (await calls.list(from)).map(({ audio_path, ...c }) => ({
@@ -827,6 +871,7 @@ export async function changeAccount(from: string, a: { settings?: Settings; forg
   if (typeof a.forgetDeal === "number") {
     const p = await profile(from);
     await saveProfile(from, { ...p, deals: (p.deals ?? []).filter((d) => d.id !== a.forgetDeal) });
+    await billing.endPlan(digits(from), a.forgetDeal); // no more monthly charges; what was charged stays on record
     for (const f of await pending(from)) if (f.dealId === a.forgetDeal) await cancel(f.runId);
   }
 }
@@ -977,6 +1022,7 @@ const json = (s: z.ZodType) => z.toJSONSchema(s) as { properties?: object; requi
 const VOICE_OWN = [
   { name: "remember", description: "Keep one lasting fact about this person for future chats and calls: their name, what they rent or buy, who the other side is, what they want. One short sentence.", parameters: json(z.object({ fact: z.string() })) },
   { name: "track_deal", description: trackDeal.description, parameters: json(trackDeal.inputSchema as z.ZodType) },
+  { name: "record_win", description: recordWin.description, parameters: json(recordWin.inputSchema as z.ZodType) },
   { name: "follow_up", description: followUpTool.description, parameters: json(followUpTool.inputSchema as z.ZodType) },
   { name: "send_to_chat", description: "Send the customer a WhatsApp message in their chat with you, for anything better read than heard: a short list, a summary, next steps.", parameters: json(z.object({ text: z.string() })) },
   { name: "connect_google", description: "Send the link that connects their Gmail and Google Drive into their WhatsApp chat. Once connected, you look through their mail and Drive for bills yourself and propose what to negotiate.", parameters: json(none) },
@@ -997,6 +1043,7 @@ export async function voiceAct(from: string, name: string, args: any, send: Send
     return "Remembered.";
   }
   if (name === "track_deal") return trackDeal.execute!(args, c);
+  if (name === "record_win") return recordWin.execute!(args, c);
   if (name === "follow_up") return followUpTool.execute!(args, c);
   if (name === "send_to_chat") {
     await send(from, String(args?.text ?? ""));

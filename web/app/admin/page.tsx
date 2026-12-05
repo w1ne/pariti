@@ -81,6 +81,19 @@ export default async function Admin() {
       </section>
 
       <section>
+        <h2 className="font-semibold">Billing</h2>
+        <p className="text-muted">
+          {p.billing.terms.percent}% for {p.billing.terms.months} months, {p.billing.terms.mode} · Stripe {p.billing.stripe}{p.billing.webhook ? "" : ", no webhook secret"} · {p.billing.cardsSaved} cards saved
+        </p>
+        {Object.keys(p.billing.byCurrency).length === 0 && <p className="text-muted">no won deals yet</p>}
+        {Object.entries<any>(p.billing.byCurrency).map(([cur, b]) => (
+          <p key={cur}>
+            <b>{cur}</b> · {b.wonDeals} won · saved {Math.round(b.saved)} · fees pending {b.feesPending} · paid {b.feesPaid} · failed {b.feesFailed}
+          </p>
+        ))}
+      </section>
+
+      <section>
         <h2 className="font-semibold">Signups</h2>
         <Days label="Users created" d={p.users.createdPerDay} />
         <Days label="WhatsApp first messages" d={p.funnel.whatsappFirstMessagesPerDay} />
