@@ -65,11 +65,11 @@ export const cut = (s: string, n: number) => {
   return a.length <= n ? a.join("") : a.slice(0, n - 1).join("").trimEnd() + "…";
 };
 
-// The person's language: their choice on the settings page, else Hungarian for +36 numbers.
+// The person's language: English, unless they chose Hungarian on the settings page.
 // Their chosen language, read from their settings.
 export const langFor = async (from: string) => langOf(from, (await A.meta(from)).settings?.language);
 export const langOf = (from: string, chosen?: string): Lang =>
-  chosen === "Hungarian" || chosen === "English" ? chosen : from.replace(/\D/g, "").startsWith("36") ? "Hungarian" : "English";
+  chosen === "Hungarian" ? "Hungarian" : "English";
 
 const T = {
   English: {
@@ -975,7 +975,7 @@ export async function richAct(name: string, a: any, c: { from: string; lang: Lan
 // Tools that put buttons or a list in front of the person: after them the agent's turn ends.
 export const HANDS_OVER = new Set(["show_deals", "approve_draft", "offer_choice", "askWithButtons"]);
 
-export const RICH_PROMPT = `Buttons and lists: show_deals shows their deals as a tappable list (also to ask which one to work on): offers waiting, contracts, deals won, and a row that opens their pariti.co dashboard. Use it whenever they ask to see their contracts, deals, offers or bills. Every message meant for the other side goes through approve_draft, written in the other side's language (Hungarian for Hungarian companies), with a translation when that is not the person's chat language: they approve it with a tap, never by typing yes, and nothing reaches the other side before that. When there are two options, use offer_choice. A note like [Tapped …] means they tapped a button; act on it. Hungarian mobile operators are Yettel, Telekom and One (One is the former Vodafone Hungary: never call it Vodafone).`;
+export const RICH_PROMPT = `Buttons and lists: show_deals shows their deals as a tappable list (also to ask which one to work on): offers waiting, contracts, deals won, and a row that opens their pariti.co dashboard. Use it whenever they ask to see their contracts, deals, offers or bills. Every message meant for the other side goes through approve_draft, written in English: they approve it with a tap, never by typing yes, and nothing reaches the other side before that. When there are two options, use offer_choice. A note like [Tapped …] means they tapped a button; act on it. Hungarian mobile operators are Yettel, Telekom and One (One is the former Vodafone Hungary: never call it Vodafone).`;
 
 // Typed commands that show the deals list.
 export const DEALS_COMMAND = /^((show( me)?( all)?( my)? )?(deals|contracts|offers|bills)|my (deals|contracts|offers|bills)|show|menu|mutasd|menü|ajánlatok|szerződéseim|szerződések|előfizetéseim)[.!]?$/i;
