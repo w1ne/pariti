@@ -39,6 +39,29 @@ export default async function Admin() {
       ))}
       {p.backup?.ok && <p className="text-muted">Backups: {p.backup.detail}</p>}
 
+      {p.deploy && (
+        <section>
+          <h2 className="font-semibold">Deploy</h2>
+          {p.deploy.alerts.map((a: string) => (
+            <p key={a} className="font-semibold text-red-600">{a}</p>
+          ))}
+          <p>
+            <b>{p.deploy.branch === "main" ? "Production" : "Dev"}</b> runs {p.deploy.running.sha.slice(0, 7)}, started {ago(Date.parse(p.deploy.running.startedAt))}
+            {p.deploy.upToDate === true && " · up to date"}
+            {p.deploy.upToDate === false && p.deploy.latest && ` · newest on ${p.deploy.branch} is ${p.deploy.latest.sha.slice(0, 7)}`}
+          </p>
+          {p.deploy.latest && <p className="text-muted">Newest commit: {p.deploy.latest.message}</p>}
+          {p.deploy.build && (
+            <p className="text-muted">
+              Last image build: {p.deploy.build.sha.slice(0, 7)} {p.deploy.build.status === "completed" ? p.deploy.build.conclusion : p.deploy.build.status}, {ago(Date.parse(p.deploy.build.at))} ·{" "}
+              <a className="underline" href={p.deploy.build.url}>run</a>
+            </p>
+          )}
+          {p.deploy.dev && <p className="text-muted">Dev server: {p.deploy.dev.ok ? `runs ${String(p.deploy.dev.sha ?? "unknown").slice(0, 7)}` : `not answering${p.deploy.dev.error ? `: ${p.deploy.dev.error}` : ""}`}</p>}
+          {p.deploy.error && <p className="text-muted">GitHub: {p.deploy.error}</p>}
+        </section>
+      )}
+
       <section>
         <h2 className="font-semibold">Lines</h2>
         {[...p.lines, ...p.other].map((l: any) => (

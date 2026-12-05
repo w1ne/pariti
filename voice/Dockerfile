@@ -13,4 +13,7 @@ COPY web/lib web/lib
 # web/lib/schema.ts needs zod; it is installed with the voice packages.
 RUN ln -s /app/voice/node_modules /app/web/node_modules
 WORKDIR /app/voice
+# The commit this image is built from: /health and the admin pulse show it (deploy.ts).
+ARG GIT_SHA=unknown
+ENV GIT_SHA=$GIT_SHA
 CMD ["node", "server.ts"]

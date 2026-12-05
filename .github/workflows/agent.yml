@@ -33,6 +33,7 @@ jobs:
           context: ${{ matrix.context }}
           file: ${{ matrix.file }}
           push: true
+          build-args: GIT_SHA=${{ github.sha }}
           tags: ghcr.io/w1ne/pariti-${{ matrix.name }}:${{ github.ref_name == 'main' && 'latest' || 'dev' }}
           cache-from: type=gha,scope=${{ matrix.name }}
           cache-to: type=gha,mode=max,scope=${{ matrix.name }}

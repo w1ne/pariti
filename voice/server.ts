@@ -21,6 +21,7 @@ import { mockPersona, mockTarget } from "./mock.ts";
 import { callableNumber, callMeLimit, inCallCountry } from "./numbers.ts";
 import { checkTalkCall, talkCalls } from "./talk-calls.ts";
 import { VOICES, billing, prices, calls, documents, dashboardOwner, openLink, profile, otherSideEnded, account, isWeb, keyOf, openWebChat, callEnded, webCallEnded, changeAccount, digits, disconnectGoogle, googleOn, googleToken, pickerToken, reviewPicked, meta, memoryOf, phoneOf, start, voiceAct, voiceContext, voiceTools, type Phone } from "./agent.ts";
+import { deployStatus, version } from "./deploy.ts";
 import { emailIn, googleConnectUrl, googleFinish, googleStartUrl, graph, linkOwner, metaCallReplies, metaFailures, metaMessages, metaSend, metaSigned, sendFile, token, transcribe, whatsapp } from "./whatsapp.ts";
 
 recordErrors(); // keeps the last error lines for /admin/pulse
@@ -678,11 +679,11 @@ app.post("/email", async (c) => {
 // Checked every 5 minutes from outside by the website Worker (web/worker.ts `scheduled`), which emails the owner when it fails.
 app.get("/health", async (c) => {
   const h = await health(() => calls.since(Date.now()));
-  return c.json(h, h.ok ? 200 : 503);
+  return c.json({ ...h, version: version() }, h.ok ? 200 : 503); // version: the commit this server runs (deploy.ts)
 });
 
 // The owner's pulse for the website's /admin page (the site has checked who is signed in).
-app.get("/admin/pulse", async (c) => c.json({ ...(await cachedPulse(process.env, () => calls.since(Date.now() - 7 * 86400_000), () => calls.chats())), billing: await billingPulse(), prices: await prices.pulse() }));
+app.get("/admin/pulse", async (c) => c.json({ ...(await cachedPulse(process.env, () => calls.since(Date.now() - 7 * 86400_000), () => calls.chats())), billing: await billingPulse(), prices: await prices.pulse(), deploy: await deployStatus() }));
 // Savings and fees (billing.ts): also under /admin/billing on its own.
 const billingPulse = async () => ({ ...(await billing.summary()), stripe: stripeOn() ? (/^[sr]k_live_/.test(process.env.STRIPE_SECRET_KEY!) ? "live" : "test") : "off", webhook: !!process.env.STRIPE_WEBHOOK_SECRET });
 app.get("/admin/billing", async (c) => c.json({ ...(await billingPulse()), list: await billing.charges() }));
