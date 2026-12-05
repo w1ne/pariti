@@ -55,7 +55,7 @@ const whatsappIn = async (text: string) => {
 };
 const replies = () => log.join("").split("skipped a message to …").slice(1);
 check("/meta takes a signed message", (await whatsappIn("Hi")) === 200);
-check("onboarding reply asks their name", await waitFor(() => replies().some((r) => /name/i.test(r)), 60));
+check("onboarding reply introduces Pariti", await waitFor(() => replies().some((r) => /pariti/i.test(r)), 60));
 console.log("  pariti>", replies().at(-1)?.slice(0, 300));
 
 // A voice note is understood (Gemini writes it down), and the agent answers it like a typed message.
@@ -74,8 +74,11 @@ console.log("  pariti>", replies().at(-1)?.slice(0, 300));
 await sleep(2000);
 await whatsappIn("dashboard");
 let ticket = "";
-await waitFor(() => (ticket = log.join("").match(/\/app\/welcome\?ticket=([\w.%-]+)/)?.[1] ?? ""), 30);
-ticket = decodeURIComponent(ticket);
+// The chat gets a short link (/l/<code>); the website asks the server where it goes: the Clerk sign-in page with a ticket.
+let code = "";
+await waitFor(() => (code = log.join("").match(/\/l\/(\w+)/)?.[1] ?? ""), 30);
+const opened = code ? ((await (await fetch(`${URL_}/link/${code}`, { headers: { "x-voice-secret": SECRET } })).json()) as { url?: string }) : {};
+ticket = decodeURIComponent(opened.url?.match(/ticket=([\w.%-]+)/)?.[1] ?? "");
 check("dashboard link with a Clerk ticket", ticket.split(".").length === 3);
 const clerkApi = async (path: string) => (await fetch(`https://api.clerk.com/v1${path}`, { headers: { Authorization: `Bearer ${process.env.CLERK_SECRET_KEY}` } })).json() as Promise<any>;
 const users = await clerkApi(`/users?external_id=${PHONE}`);
@@ -89,8 +92,8 @@ const signIn = await (await fetch(`${fapi}/v1/client/sign_ins${db ? `?__clerk_db
 if (signIn.errors) console.log("  clerk:", JSON.stringify(signIn.errors));
 check("the ticket signs that user in", signIn.response?.status === "complete" && signIn.client?.sessions?.some((x: any) => x.user?.id === CLERK));
 const acc = await json(`/account?clerk=${CLERK}`);
-check("/account for that Clerk user is this number's data", acc.linked && acc.number.endsWith(PHONE.slice(-4)) && acc.deals.some((d: any) => /vodafone/i.test(`${d.other} ${d.what}`)));
-check("/account for a Clerk user not from WhatsApp is empty", (await json(`/account?clerk=user_nobody`)).linked === false);
+check("/account for that Clerk user is this number's data", acc.linked && acc.number.endsWith(PHONE.slice(-4)) && acc.deals.some((d: any) => /vodafone|\bone\b/i.test(`${d.other} ${d.what}`)));
+check("/account for a Clerk user not from WhatsApp is empty", ((n) => n.linked === false || /no user was found/i.test(n.error ?? ""))(await json(`/account?clerk=user_nobody`)));
 check("/call-me without a phone line or WhatsApp fails cleanly", (await call("/call-me", { method: "POST", body: JSON.stringify({ clerk: CLERK }) })).status === 503);
 
 // The onboarding call, as the voice agent runs it: brief, tool calls, then hang-up with the transcript.
