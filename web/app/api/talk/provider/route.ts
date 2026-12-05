@@ -1,12 +1,14 @@
 import { EndSensitivity, GoogleGenAI, Modality, type Part } from "@google/genai";
 import { z } from "zod";
+import { callAgent } from "@/lib/agent";
 import { gemini, structured } from "@/lib/gemini";
-import { REPORT_OUTCOME, RULES_HU, callInstructions, makePlan, num, planText, withMatch, type Negotiation, type Now, type Plan, type PublicOffer } from "@/lib/negotiator";
+import { Plan, REPORT_OUTCOME, RULES_HU, callInstructions, makePlan, num, planText, withMatch, type Acceptance, type Negotiation, type Now, type PublicOffer } from "@/lib/negotiator";
 import { findRivals } from "@/lib/rivals";
 import { ContractFacts } from "@/lib/schema";
 
-// The /talk test page: read a contract and find other providers ("read"), then hand the browser a single-use pass
-// for one voice call in which Pariti calls a provider ("other" or "current"). The person at the microphone plays the provider.
+// The /talk test page: read a contract and find other providers ("read"), then start one call in which Pariti calls
+// a provider ("other", "current") or calls back to take an offer ("accept"). The tester plays the provider:
+// in the browser (a single-use pass), or on their own phone when the form has "phone" (the voice server rings it).
 
 export const maxDuration = 300;
 
@@ -28,6 +30,23 @@ const Called = z
   .max(12);
 type Called = z.infer<typeof Called>;
 
+// The tester's own number: + and 8 to 15 digits, spaces allowed.
+const Phone = z
+  .string()
+  .transform((s) => s.replace(/\s/g, ""))
+  .pipe(z.string().regex(/^\+\d{8,15}$/));
+// The offer to take on a call back: one line, built by the page from the numbers of the offer.
+const OfferLine = z
+  .string()
+  .trim()
+  .min(1)
+  .max(200)
+  .regex(/^[^\r\n]*$/);
+const Started = z.object({ id: z.uuid() });
+const Failed = z.object({ error: z.string() });
+
+type Kind = "read" | "other" | "current" | "accept";
+
 async function toParts(files: File[], text: string): Promise<Part[]> {
   const parts: Part[] = [];
   for (const f of files) {
@@ -44,6 +63,28 @@ function readFacts(raw: string): ContractFacts {
     return ContractFacts.parse(JSON.parse(raw));
   } catch {
     throw new Error("The contract facts from the first call are not valid. Start over.");
+  }
+}
+
+function readPhone(raw: FormDataEntryValue | null): string | undefined {
+  if (typeof raw !== "string" || !raw.trim()) return undefined;
+  const phone = Phone.safeParse(raw);
+  if (!phone.success) throw new Error("Enter your phone number with its country code, like +36 20 123 4567.");
+  return phone.data;
+}
+
+function readOffer(raw: FormDataEntryValue | null): string {
+  const offer = OfferLine.safeParse(raw);
+  if (!offer.success) throw new Error("The offer to take is not valid. Pick it again.");
+  return offer.data;
+}
+
+// The plan that the tester read and agreed to, sent back for the phone call.
+function readPlan(raw: string): Plan {
+  try {
+    return Plan.parse(JSON.parse(raw));
+  } catch {
+    throw new Error("The plan of the call is not valid. Start over.");
   }
 }
 
@@ -122,8 +163,18 @@ async function livePass(key: string, systemInstruction: string) {
   return { token: token.name, model: LIVE_MODEL, config };
 }
 
-function readKind(value: FormDataEntryValue | null): "read" | "other" | "current" {
-  return value === "read" || value === "other" ? value : "current";
+function readKind(value: FormDataEntryValue | null): Kind {
+  return value === "read" || value === "other" || value === "accept" ? value : "current";
+}
+
+// The voice server rings the tester's phone and builds the prompt itself from the negotiation or the acceptance.
+async function ringPhone(to: string, customer: string, language: string, brief: { negotiation: Negotiation } | { acceptance: Acceptance }): Promise<string> {
+  const res = await callAgent("/talk/call", { method: "POST", body: JSON.stringify({ to, customer: customer.slice(0, 80), language, ...brief }) });
+  const answer: unknown = await res.json().catch(() => ({}));
+  const started = Started.safeParse(answer);
+  if (res.ok && started.success) return started.data.id;
+  const failed = Failed.safeParse(answer);
+  throw new Error(failed.success ? failed.data.error : "The call could not start.");
 }
 
 export async function POST(req: Request) {
@@ -138,6 +189,8 @@ export async function POST(req: Request) {
     const company = String(form.get("company") || "One").slice(0, 80);
     const factsRaw = form.get("facts");
     const calledRaw = form.get("called");
+    const planRaw = form.get("plan");
+    const phone = kind === "read" ? undefined : readPhone(form.get("phone"));
 
     // 1. Read the contract, unless the first call already did.
     const facts = kind !== "read" && typeof factsRaw === "string" && factsRaw ? readFacts(factsRaw) : await readContract(files, text);
@@ -153,31 +206,42 @@ export async function POST(req: Request) {
 
     const now: Now = { company: provider, plan: facts.plan, monthly: facts.monthly, currency: facts.currency, detail: facts.detail, loyalty: facts.loyalty };
 
-    // 3. The plan and the call instructions. Only a call to the customer's own provider has a plan.
+    // 3. The call back to take an offer.
+    if (kind === "accept") {
+      const acceptance: Acceptance = { provider: company, offer: readOffer(form.get("offer")) };
+      if (phone) return Response.json({ call: await ringPhone(phone, facts.customer, language, { acceptance }) });
+      return Response.json({ facts, plan: "", ...(await livePass(key, callInstructions({ customer: facts.customer, job: "", language, acceptance }))) });
+    }
+
+    // 4. The plan and the negotiation. Only a call to the customer's own provider has a plan.
     let negotiation: Negotiation;
     let plan: Plan | undefined;
     if (kind === "current") {
       const called = typeof calledRaw === "string" ? readCalled(calledRaw) : undefined;
       const cheapest = called ? cheapestCalled(called, facts) : undefined;
       const today = new Date().toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
-      plan = await makePlan({
-        customer: facts.customer,
-        company: provider,
-        service: facts.service,
-        now,
-        answers: [],
-        offers: planOffers(facts, called ?? [], today),
-        rules: RULES_HU,
-        today,
-      });
-      if (cheapest) plan = withMatch(plan, cheapest);
+      if (phone && typeof planRaw === "string" && planRaw) plan = readPlan(planRaw);
+      else {
+        plan = await makePlan({
+          customer: facts.customer,
+          company: provider,
+          service: facts.service,
+          now,
+          answers: [],
+          offers: planOffers(facts, called ?? [], today),
+          rules: RULES_HU,
+          today,
+        });
+        if (cheapest) plan = withMatch(plan, cheapest);
+      }
       negotiation = currentNegotiation(facts, provider, now, plan, called, cheapest);
-    } else negotiation = { kind, company, service: facts.service, now, address: facts.address, need: facts.service };
-    const systemInstruction = callInstructions({ customer: facts.customer, job: "", language, negotiation });
+    } else negotiation = { kind: "other", company, service: facts.service, now, address: facts.address, need: facts.service };
+    const shown = plan ? planText(plan, facts.customer) : "";
 
-    // 4. The single-use pass.
-    const pass = await livePass(key, systemInstruction);
-    return Response.json({ facts, plan: plan ? planText(plan, facts.customer) : "", ...pass });
+    // 5. The call: on the tester's phone, or a single-use pass for the browser.
+    if (phone) return Response.json({ call: await ringPhone(phone, facts.customer, language, { negotiation }), plan: shown });
+    const pass = await livePass(key, callInstructions({ customer: facts.customer, job: "", language, negotiation }));
+    return Response.json({ facts, plan: shown, planData: plan, ...pass });
   } catch (e) {
     return Response.json({ error: e instanceof Error ? e.message : "Could not prepare the call." }, { status: 502 });
   }

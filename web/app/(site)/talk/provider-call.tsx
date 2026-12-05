@@ -1,26 +1,33 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import type { ProviderOutcome } from "@/lib/negotiator";
+import type { Plan, ProviderOutcome } from "@/lib/negotiator";
 import type { Rival } from "@/lib/rivals";
 import type { ContractFacts } from "@/lib/schema";
 import { startCall, type Pass, type Who } from "./live-call";
 
-// Test page block: drop a contract. Pariti finds other providers and calls them first in the browser,
-// then it plans and makes the call to the customer's own provider. The person at the microphone plays each provider.
+// Test page block: drop a contract. Pariti finds other providers and calls them first, then it plans and makes
+// the call to the customer's own provider, and it calls back to take an offer that the tester picks.
+// The tester plays each provider: at the microphone in the browser, or on their own phone when they give a number.
 
 type Line = { who: Who; text: string };
-type Kind = "current" | "other";
+type Kind = "current" | "other" | "accept";
 type Report = { text: string; warnings: string[]; outcome: ProviderOutcome; ownText: string };
-type Call = { company: string; kind: Kind; lines: Line[]; plan?: string; report?: Report; error?: string };
+// A phone call has no transcript: its report is what the agent gave to report_outcome, or the text of the voice server.
+type PhoneReport = { text: string; outcome?: ProviderOutcome };
+type Call = { company: string; kind: Kind; lines: Line[]; plan?: string; report?: Report; phoneReport?: PhoneReport; error?: string };
 type Read = { facts: ContractFacts; rivals: Rival[]; searchFailed: boolean };
-type Prepared = Pass & { facts: ContractFacts; plan: string };
+type Prepared = Pass & { facts: ContractFacts; plan: string; planData: Plan };
+type PhoneState = { status: "ringing" | "ended" | "failed"; text: string; outcome?: ProviderOutcome };
 type Offer = ProviderOutcome["offers"][number];
 type CalledOffer = { company: string; plan: string; monthly: number; currency: string; terms?: string };
-type Phase = "drop" | "reading" | "choose" | "planning" | "plan" | "connecting" | "live" | "reporting";
+type Phase = "drop" | "reading" | "choose" | "planning" | "plan" | "connecting" | "live" | "reporting" | "phone";
+type Running = "no" | "yes" | "stopping";
 
 const TYPES = ["application/pdf", "image/jpeg", "image/png"];
 const START = "The call has just been answered. Start speaking now.";
+const POLL_MS = 3000;
+const NEXT_CALL_MS = 8000;
 
 // 9990 -> "9 990". No rounding: prices are shown as given. Same as num() in lib/negotiator.ts.
 const num = (n: number) => {
@@ -29,7 +36,14 @@ const num = (n: number) => {
 };
 
 async function post<T>(url: string, body: FormData | string): Promise<T> {
-  const res = await fetch(url, { method: "POST", body, headers: typeof body === "string" ? { "Content-Type": "application/json" } : undefined });
+  return answer<T>(await fetch(url, { method: "POST", body, headers: typeof body === "string" ? { "Content-Type": "application/json" } : undefined }));
+}
+
+async function get<T>(url: string): Promise<T> {
+  return answer<T>(await fetch(url, { cache: "no-store" }));
+}
+
+async function answer<T>(res: Response): Promise<T> {
   const r: unknown = await res.json().catch(() => ({ error: "The server did not answer. Try again." }));
   if (r && typeof r === "object" && "error" in r && typeof r.error === "string") throw new Error(r.error);
   if (!res.ok) throw new Error("The server did not answer. Try again.");
@@ -48,12 +62,22 @@ function offerTerms(o: Offer): string {
   return parts.join(", ").slice(0, 300);
 }
 
+// The offer to take on a call back, from its numbers only: "7 490 HUF each month, 12 months loyalty".
+function offerLine(o: Offer): string {
+  const loyalty = o.loyalty_months === undefined ? "" : o.loyalty_months ? `, ${o.loyalty_months} months loyalty` : ", no loyalty period";
+  return `${num(o.monthly_price)} ${o.currency} each month${loyalty}`;
+}
+
+// The checked report of a browser call, or the agent's own report of a phone call.
+const outcomeOf = (c: Call): ProviderOutcome | undefined => c.report?.outcome ?? c.phoneReport?.outcome;
+const hasReport = (c: Call) => !!(c.report || c.phoneReport);
+
 // The offers from the calls to other providers, in the shape that the route checks.
 function calledOffers(calls: Call[]): CalledOffer[] {
   return calls.flatMap((c) =>
-    c.kind !== "other" || !c.report
+    c.kind !== "other"
       ? []
-      : c.report.outcome.offers.flatMap((o) => {
+      : (outcomeOf(c)?.offers ?? []).flatMap((o) => {
           const currency = o.currency.trim().slice(0, 8);
           if (!Number.isFinite(o.monthly_price) || o.monthly_price <= 0 || !currency) return [];
           const terms = offerTerms(o);
@@ -92,22 +116,38 @@ export default function ProviderCall() {
   const [answerFirst, setAnswerFirst] = useState(false);
   const [calls, setCalls] = useState<Call[]>([]);
   const [otherName, setOtherName] = useState("");
+  const [phone, setPhone] = useState("");
+  const [running, setRunning] = useState<Running>("no");
   const fileInput = useRef<HTMLInputElement>(null);
   const transcript = useRef<HTMLDivElement>(null);
   const stop = useRef<(() => void) | null>(null);
   const run = useRef(0); // bumped on start over and unmount: late answers of an old run are dropped
+  const stopAsked = useRef(false); // "Stop": the run of all calls ends after the call in progress
+  const timers = useRef(new Set<number>());
 
   const current = calls[calls.length - 1];
   const updateCurrent = (f: (c: Call) => Call) => setCalls((cs) => [...cs.slice(0, -1), f(cs[cs.length - 1])]);
 
-  // Release the microphone when the page goes away.
-  useEffect(
-    () => () => {
+  // Release the microphone and stop the timers when the page goes away.
+  useEffect(() => {
+    const pending = timers.current;
+    return () => {
       run.current++;
       stop.current?.();
-    },
-    [],
-  );
+      pending.forEach((t) => window.clearTimeout(t));
+      pending.clear();
+    };
+  }, []);
+
+  function wait(ms: number) {
+    return new Promise<void>((done) => {
+      const t = window.setTimeout(() => {
+        timers.current.delete(t);
+        done();
+      }, ms);
+      timers.current.add(t);
+    });
+  }
 
   useEffect(() => {
     const el = transcript.current;
@@ -152,7 +192,7 @@ export default function ProviderCall() {
       if (r !== run.current) return;
       setPhase("reporting");
       try {
-        const report = await post<Report>("/api/talk/provider/report", JSON.stringify({ lines, kind, own }));
+        const report = await post<Report>("/api/talk/provider/report", JSON.stringify({ lines, kind: kind === "other" ? "other" : "current", own }));
         if (r !== run.current) return;
         updateCurrent((c) => ({ ...c, report }));
       } catch (e) {
@@ -186,41 +226,103 @@ export default function ProviderCall() {
     }
   }
 
-  async function callOther(name: string) {
-    const company = name.trim().slice(0, 80);
-    if (!facts || !company) return;
+  // A call on the tester's phone: start it, ask for its state every few seconds until it ends.
+  // Resolves with the finished call, or null when the page started over in the meantime.
+  async function phoneCall(form: FormData, company: string, kind: Kind, plan?: string): Promise<Call | null> {
     const r = run.current;
     setError("");
-    setPhase("connecting");
+    setPhase("phone");
+    let call: Call = { company, kind, lines: [], plan };
+    setCalls((cs) => [...cs, call]);
+    const show = (c: Call) => {
+      call = c;
+      updateCurrent(() => c);
+    };
+    form.append("phone", phone);
+    try {
+      const started = await post<{ call: string }>("/api/talk/provider", form);
+      for (;;) {
+        await wait(POLL_MS);
+        if (r !== run.current) return null;
+        const state = await get<PhoneState>(`/api/talk/provider/call?id=${encodeURIComponent(started.call)}`);
+        if (r !== run.current) return null;
+        if (state.status === "failed") show({ ...call, error: state.text || "The call failed." });
+        if (state.status === "ended") show({ ...call, phoneReport: { text: state.text, outcome: state.outcome } });
+        if (state.status !== "ringing") break;
+      }
+    } catch (e) {
+      if (r !== run.current) return null;
+      show({ ...call, error: e instanceof Error ? e.message : "Could not make the call." });
+    }
+    setPhase("choose");
+    return call;
+  }
+
+  function otherForm(company: string) {
     const form = new FormData();
     form.append("kind", "other");
     form.append("company", company);
     form.append("language", language);
     form.append("facts", JSON.stringify(facts));
+    return form;
+  }
+
+  async function callOther(name: string): Promise<Call | null> {
+    const company = name.trim().slice(0, 80);
+    if (!facts || !company) return null;
+    if (phone.trim()) return phoneCall(otherForm(company), company, "other");
+    const r = run.current;
+    setError("");
+    setPhase("connecting");
     try {
-      const pass = await post<Pass>("/api/talk/provider", form);
-      if (r !== run.current) return;
+      const pass = await post<Pass>("/api/talk/provider", otherForm(company));
+      if (r !== run.current) return null;
       await call(pass, company, "other", answerFirst ? undefined : START);
     } catch (e) {
-      if (r !== run.current) return;
+      if (r !== run.current) return null;
       setError(e instanceof Error ? e.message : "Could not prepare the call.");
       setPhase("choose");
     }
+    return null;
   }
 
-  async function planCurrent() {
-    if (!facts) return;
+  // Every found provider with no report yet, one after another on the tester's phone, then the plan for the own provider.
+  async function callAll() {
     const r = run.current;
-    setError("");
-    setPhase("planning");
+    stopAsked.current = false;
+    setRunning("yes");
+    let list = calls;
+    const todo = rivals.filter((x) => !calls.some((c) => c.kind === "other" && hasReport(c) && c.company.toLowerCase() === x.company.toLowerCase()));
+    for (const [i, rival] of todo.entries()) {
+      if (i > 0) await wait(NEXT_CALL_MS);
+      if (r !== run.current || stopAsked.current) break;
+      const done = await callOther(rival.company);
+      if (r !== run.current) return;
+      if (done) list = [...list, done];
+    }
+    if (r !== run.current) return;
+    const stopped = stopAsked.current;
+    setRunning("no");
+    if (!stopped) await planCurrent(list);
+  }
+
+  function currentForm(list: Call[]) {
     const form = new FormData();
     form.append("kind", "current");
     form.append("language", language);
     form.append("facts", JSON.stringify(facts));
     // Present, also as [], only when a call to another provider has a report: then the route knows that we called them.
-    if (calls.some((c) => c.kind === "other" && c.report)) form.append("called", JSON.stringify(calledOffers(calls)));
+    if (list.some((c) => c.kind === "other" && hasReport(c))) form.append("called", JSON.stringify(calledOffers(list)));
+    return form;
+  }
+
+  async function planCurrent(list: Call[] = calls) {
+    if (!facts) return;
+    const r = run.current;
+    setError("");
+    setPhase("planning");
     try {
-      const p = await post<Prepared>("/api/talk/provider", form);
+      const p = await post<Prepared>("/api/talk/provider", currentForm(list));
       if (r !== run.current) return;
       setPrepared(p);
       setPhase("plan");
@@ -231,10 +333,47 @@ export default function ProviderCall() {
     }
   }
 
+  // The plan that the tester agreed to goes with the phone call, so the call uses that plan and no new one.
+  function startCurrent(p: Prepared) {
+    if (!phone.trim()) return void call(p, p.facts.provider, "current", answerFirst ? undefined : START, p.plan);
+    const form = currentForm(calls);
+    form.append("plan", JSON.stringify(p.planData));
+    void phoneCall(form, p.facts.provider, "current", p.plan);
+  }
+
+  // The call back to the provider that made the offer: the customer wants to take it.
+  async function takeOffer(company: string, o: Offer) {
+    if (!facts) return;
+    const form = new FormData();
+    form.append("kind", "accept");
+    form.append("company", company);
+    form.append("offer", offerLine(o));
+    form.append("language", language);
+    form.append("facts", JSON.stringify(facts));
+    if (phone.trim()) return void (await phoneCall(form, company, "accept"));
+    const r = run.current;
+    setError("");
+    setPhase("connecting");
+    try {
+      const pass = await post<Pass>("/api/talk/provider", form);
+      if (r !== run.current) return;
+      await call(pass, company, "accept", answerFirst ? undefined : START);
+    } catch (e) {
+      if (r !== run.current) return;
+      setError(e instanceof Error ? e.message : "Could not prepare the call.");
+      setPhase("choose");
+    }
+  }
+
   function startOver() {
     run.current++;
     stop.current?.();
     stop.current = null;
+    timers.current.forEach((t) => window.clearTimeout(t));
+    timers.current.clear();
+    stopAsked.current = false;
+    setRunning("no");
+    setPhone("");
     setFacts(null);
     setRivals([]);
     setSearchFailed(false);
@@ -246,7 +385,9 @@ export default function ProviderCall() {
     if (fileInput.current) fileInput.current.value = "";
   }
 
-  const offers = calls.flatMap((c) => (c.report?.outcome.offers ?? []).map((o) => ({ company: c.company, o })));
+  // A call back reports the offer that it took: it is not a new option.
+  const offers = calls.flatMap((c) => (c.kind === "accept" ? [] : (outcomeOf(c)?.offers ?? []).map((o) => ({ company: c.company, o }))));
+  const idle = phase === "choose" && running === "no";
   const otherHasOffer = calledOffers(calls).length > 0;
   const called = (company: string) => calls.some((c) => c.kind === "other" && c.company.toLowerCase() === company.toLowerCase());
 
@@ -324,12 +465,16 @@ export default function ProviderCall() {
         const isCurrent = i === calls.length - 1;
         return (
           <div key={i} className="card space-y-3">
-            {isCurrent && (phase === "connecting" || phase === "live") ? (
+            {isCurrent && phase === "phone" ? (
+              <p className="font-semibold text-rust">Calling your phone as a call to {c.company}...</p>
+            ) : isCurrent && (phase === "connecting" || phase === "live") ? (
               <p className="font-semibold text-rust">
                 Pariti is calling {c.company}. You are the provider: answer as their customer service.
               </p>
             ) : (
-              <h3 className="font-semibold">Call to {c.company}</h3>
+              <h3 className="font-semibold">
+                {c.kind === "accept" ? "Call back to" : "Call to"} {c.company}
+              </h3>
             )}
             {c.plan && (
               <div className="space-y-1">
@@ -354,6 +499,12 @@ export default function ProviderCall() {
             )}
             {isCurrent && phase === "reporting" && <p className="text-muted">Reading the call…</p>}
             {c.error && <p className="text-rust">{c.error}</p>}
+            {c.phoneReport && (
+              <div className="space-y-2 text-sm">
+                <h4 className="font-semibold">The agent&apos;s own report</h4>
+                <p className="whitespace-pre-line">{c.phoneReport.text || "No offers were found in the call."}</p>
+              </div>
+            )}
             {c.report && (
               <div className="space-y-2 text-sm">
                 <h4 className="font-semibold">Report of the call</h4>
@@ -383,18 +534,48 @@ export default function ProviderCall() {
           <label className="flex items-center gap-2 text-sm">
             <input type="checkbox" checked={answerFirst} onChange={(e) => setAnswerFirst(e.target.checked)} />I answer first (as on a real call)
           </label>
-          <button type="button" className="btn" onClick={() => call(prepared, prepared.facts.provider, "current", answerFirst ? undefined : START, prepared.plan)}>
+          <button type="button" className="btn" onClick={() => startCurrent(prepared)}>
             Agree and start the call
           </button>
         </div>
       )}
 
-      {phase === "choose" && facts && (
+      {running !== "no" && (
+        <div className="card flex flex-wrap items-center gap-3 text-sm">
+          <p>{running === "stopping" ? "Pariti stops after the call in progress." : "Pariti calls the providers one after another."}</p>
+          {running === "yes" && (
+            <button
+              type="button"
+              className="btn-quiet"
+              onClick={() => {
+                stopAsked.current = true;
+                setRunning("stopping");
+              }}
+            >
+              Stop
+            </button>
+          )}
+        </div>
+      )}
+
+      {idle && facts && (
         <div className="card space-y-3">
           <h3 className="font-semibold">Other providers first</h3>
           <p className="text-sm">
             Pariti calls other providers first. Then it calls {facts.provider} with their offers. You play each provider.
           </p>
+          <div className="space-y-1">
+            <label className="flex flex-wrap items-center gap-2 text-sm">
+              Your phone number (Pariti calls it)
+              <input type="tel" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="+36 20 123 4567" className="rounded border border-line bg-paper px-2 py-1" />
+            </label>
+            <p className="text-sm text-muted">Leave it empty to talk in the browser.</p>
+            {phone.trim() && rivals.length > 0 && (
+              <button type="button" className="btn" onClick={() => void callAll()}>
+                Call all on my phone
+              </button>
+            )}
+          </div>
           {rivals.length > 0 ? (
             <div className="space-y-2 text-sm">
               <p>Found on the web:</p>
@@ -433,7 +614,7 @@ export default function ProviderCall() {
             <input type="checkbox" checked={answerFirst} onChange={(e) => setAnswerFirst(e.target.checked)} />I answer first (as on a real call)
           </label>
           <div className="space-y-1">
-            <button type="button" className="btn" onClick={planCurrent}>
+            <button type="button" className="btn" onClick={() => void planCurrent()}>
               Call {facts.provider} now
             </button>
             <p className="text-sm text-muted">{otherHasOffer ? "Pariti will use the offers from the calls above." : "No offer from another provider yet."}</p>
@@ -444,7 +625,7 @@ export default function ProviderCall() {
       {phase === "planning" && facts && <p className="text-muted">Planning the call to {facts.provider}…</p>}
 
       {/* 6. Your options */}
-      {facts && calls.some((c) => c.report) && (
+      {facts && calls.some(hasReport) && (
         <div className="space-y-3">
           <h3 className="font-semibold">Your options</h3>
           {offers.map(({ company, o }, i) => (
@@ -461,6 +642,11 @@ export default function ProviderCall() {
               {o.one_time_cost !== undefined && <p>{o.one_time_cost ? `One-time cost: ${num(o.one_time_cost)} ${o.currency}` : "No one-time cost"}</p>}
               {o.valid_until && <p>Valid until {o.valid_until}</p>}
               {o.how_to_accept && <p>To accept: {o.how_to_accept}</p>}
+              {idle && (
+                <button type="button" className="btn-quiet" onClick={() => void takeOffer(company, o)}>
+                  Take this offer
+                </button>
+              )}
             </div>
           ))}
           <div className="card space-y-1 text-sm">

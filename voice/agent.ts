@@ -23,7 +23,7 @@ import { z } from "zod";
 import { PLAIN } from "./plain.ts";
 import * as R from "./rich.ts";
 import { money, termValue, won, type Audit, type Extraction, type ReplyReview } from "../web/lib/schema.ts";
-import { offerNumbers, retentionProblem, type Acceptance, type Retention } from "../web/lib/negotiator.ts";
+import { offerNumbers, retentionProblem, type Acceptance, type Negotiation, type Retention } from "../web/lib/negotiator.ts";
 
 const env = (k: string, d = "") => process.env[k] || d;
 const WEB = env("WEB_URL", "https://pariti.co");
@@ -36,7 +36,7 @@ export type Send = ((to: string, body: string, buttons?: string[]) => Promise<un
 // What the agent may do on the phone. The server supplies it.
 export type Phone = {
   callCustomer(to: string): Promise<string>;
-  callOtherSide(brief: { to: string; customer: string; job: string; asks: string[]; for?: string; language?: string; retention?: Retention; acceptance?: Acceptance; anyNumber?: boolean; deal?: number }, report: (text: string, outcome?: any) => void): Promise<string>;
+  callOtherSide(brief: { to: string; customer: string; job: string; asks: string[]; for?: string; language?: string; negotiation?: Negotiation; retention?: Retention; acceptance?: Acceptance; anyNumber?: boolean; deal?: number }, report: (text: string, outcome?: any) => void): Promise<string>;
 };
 
 // --- Memory: one thread per person, keyed by their phone digits. ---

@@ -16,6 +16,7 @@ import { cachedPulse, recordErrors } from "./pulse.ts";
 import { health } from "./health.ts";
 import { runBilling, stripeEvent, stripeOn, verifyStripe } from "./stripe.ts";
 import { mockPersona, mockTarget } from "./mock.ts";
+import { checkTalkCall, talkCalls } from "./talk-calls.ts";
 import { VOICES, billing, calls, documents, dashboardOwner, openLink, profile, otherSideEnded, account, isWeb, keyOf, openWebChat, callEnded, webCallEnded, changeAccount, digits, disconnectGoogle, googleOn, googleToken, reviewPicked, meta, memoryOf, phoneOf, start, voiceAct, voiceContext, voiceTools, type Phone } from "./agent.ts";
 import { emailIn, googleConnectUrl, googleFinish, googleStartUrl, graph, linkOwner, metaCallReplies, metaFailures, metaMessages, metaSend, metaSigned, sendFile, token, transcribe, whatsapp } from "./whatsapp.ts";
 
@@ -253,7 +254,7 @@ async function change(who: string, body: any) {
 const app = new Hono();
 const body = (c: { req: { json(): Promise<any> } }) => c.req.json().catch(() => ({}) as any);
 const secret: MiddlewareHandler = async (c, next) => (SECRET && c.req.header("x-voice-secret") === SECRET ? next() : c.json({ error: "Wrong or missing secret." }, 401));
-for (const path of ["/settings", "/account", "/account/*", "/link/*", "/web/*", "/voice/*", "/call-me", "/email", "/admin/*"]) app.use(path, secret);
+for (const path of ["/settings", "/account", "/account/*", "/link/*", "/web/*", "/voice/*", "/call-me", "/talk/*", "/email", "/admin/*"]) app.use(path, secret);
 
 // Dev shares production's WhatsApp number: a webhook whose senders are all listed in DEV_NUMBERS goes to DEV_URL.
 const DEV_NUMBERS = env("DEV_NUMBERS").split(",").map((n) => digits(n)).filter(Boolean);
@@ -600,6 +601,28 @@ app.post("/call-me", async (c) => {
     console.error("call-me:", e instanceof Error ? e.message : e);
     return c.json({ error: e instanceof Error ? e.message : "The call could not start." }, 503);
   }
+});
+
+// The /talk test page (web/app/api/talk/provider): ring the tester's phone as a call to a provider, then read the result.
+const talk = talkCalls();
+app.post("/talk/call", async (c) => {
+  const b = await body(c);
+  const ok = checkTalkCall(b, TEST_PHONES);
+  if ("error" in ok) return c.json({ error: ok.error }, ok.status);
+  const started = talk.start(ok.to, Date.now());
+  if ("error" in started) return c.json({ error: started.error }, 429);
+  try {
+    await phone.callOtherSide({ ...ok, job: "", asks: [], negotiation: b.negotiation, acceptance: b.acceptance }, (text, outcome) => talk.end(started.id, text, outcome));
+    return c.json({ id: started.id });
+  } catch (e) {
+    const message = e instanceof Error ? e.message : "The call could not start.";
+    talk.fail(started.id, message);
+    return c.json({ error: message }, 502);
+  }
+});
+app.get("/talk/call/:id", (c) => {
+  const call = talk.get(c.req.param("id"), Date.now());
+  return call ? c.json(call) : c.json({ error: "No such call." }, 404);
 });
 
 // A bill forwarded to bills+<id>@pariti.co. The website's Worker receives it (Cloudflare Email Routing)
