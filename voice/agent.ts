@@ -582,7 +582,7 @@ const callProvider = createTool({
     language: z.enum(["English", "Hungarian"]).optional().describe("The language to open the call in, if they asked for one. Default: Hungarian for +36 numbers, else English"),
   }),
   execute: async (a, c) => {
-    const { from, phone } = who(c);
+    const { from, send, phone } = who(c);
     if (!phone) return "FAILED: phone calls are not available.";
     const retention: Retention = {
       provider: a.provider, currentPlan: a.current_plan, currentPrice: a.current_price, loyaltyEnd: a.loyalty_end, competitor: a.competitor,
@@ -590,12 +590,12 @@ const callProvider = createTool({
     };
     const problem = retentionProblem(retention);
     if (problem) return `FAILED: ${problem} Ask them again before calling.`;
-    // Any number the customer gives, past the test lock, but never a premium-rate or special number, and at most 3 calls an hour.
+    // Never a premium-rate or special number, only allowed countries. Nothing is dialed here: the person approves
+    // this exact number with a tap (rich.ts), so text in an email or document cannot start a call.
     const to = R.callableNumber(a.phone);
-    if (!to) return "FAILED: Pariti does not call that number: it is not a valid phone number, or it is a premium-rate or special number. Ask for the provider's normal customer service number.";
-    if (!R.callAllowed(from)) return "FAILED: too many calls in the last hour. Try again later.";
-    const brief = { to, customer: a.customer_name, job: `a lower price for the ${a.current_plan} at ${a.provider}`, asks: [], for: digits(from), language: a.language, retention, anyNumber: true };
-    return phone.callOtherSide(brief, (t, o) => void otherSideEnded(from, t, o).catch((e) => console.error("call result:", e)));
+    if (!to || !R.inCallCountry(to)) return "FAILED: Pariti does not call that number: it is not a valid phone number, it is a premium-rate or special number, or it is in a country we do not call. Ask for the provider's normal customer service number.";
+    await R.askRetentionCall(from, send, { to, customer: a.customer_name, job: `a lower price for the ${a.current_plan} at ${a.provider}`, language: a.language, retention });
+    return "The call card with Approve call / Cancel is in their chat. Nothing is dialed until they tap Approve call. Do not repeat the numbers.";
   },
 });
 
@@ -667,7 +667,7 @@ You act through your tools. Decide yourself which to use; do not ask permission 
 - To compare, check a price, find a rival offer, a provider's phone number or a rule: web_search. Use it before you propose a target price, and say where a number comes from.
 - They want to push back in writing: message_for_other_side.
 - They forward what the other side answered: read_their_reply with that text.
-- They want to talk, or say yes to the onboarding call: call_customer. They can also tap the call button at the top of this chat. They want you to phone the other side: call_other_side, once you have the number and their name. They want you to phone their own provider to lower a bill (mobile, internet, TV, energy) and there is no checked document: call_provider. It needs the provider's number, their name, the provider, current plan and price, when the loyalty period ends, a competitor and its price, the price to aim for, and the highest price they would still consider (never said on the call). Take every value from what they wrote; ask only for missing ones, one at a time. Before calling, repeat the numbers back in one line and call once they say go, unless they already said to call now.
+- They want to talk, or say yes to the onboarding call: call_customer. They can also tap the call button at the top of this chat. They want you to phone the other side: call_other_side, once you have the number and their name. They want you to phone their own provider to lower a bill (mobile, internet, TV, energy) and there is no checked document: call_provider. It needs the provider's number, their name, the provider, current plan and price, when the loyalty period ends, a competitor and its price, the price to aim for, and the highest price they would still consider (never said on the call). Take every value from what they wrote; ask only for missing ones, one at a time. Call it as soon as you have every value: it does not dial, it shows them a card with the numbers and an Approve call button, and only their tap starts the call.
 - They ask for their dashboard, account or settings, or want to see what you keep about them: send_dashboard_link. Bills can also reach you by email: each person has their own forwarding address, shown on the dashboard.
 
 Pariti's fee: it is free unless it saves them money; then you take ${feeTerms().percent}% of what they save, for ${feeTerms().months} months. Before you negotiate anything for a person for the first time, say that plainly in one line (in their language), once, and keep it in your memory facts ("knows the fee") so you never repeat it. When they accept a new, lower price, call record_win with their words, then tell them the fee for that deal in money, exactly as its result says, and send the payment link if it gives one. Never call record_win, or say a fee is due, before they accepted. No saving, no fee.
