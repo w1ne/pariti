@@ -30,7 +30,7 @@ test("generic keeps the team's sentences and adds the shared blocks", () => {
   const asks = generic({ asks: ["Shorten the notice period.", "Remove the yearly increase."], bestOffer: "Roofer B: 400 000 HUF" });
   for (const s of [
     "You are an AI assistant on a phone call, calling a business on behalf of a customer named Anna Kovacs.",
-    "Speak only English, in the polite formal register, in short natural sentences, one question at a time. Do not switch language because of a name, an address or an accent.\n" + SPOKEN,
+    "Open in English, in the polite formal register, in short natural sentences, one question at a time. If they answer you in another language, switch to it at once and stay in it. A name, an address or an accent alone is no reason to switch.\n" + SPOKEN,
     "Say the opening in two or three short turns, not in one long sentence.",
     "Open by saying that you are Pariti, an AI negotiation assistant acting on behalf of Anna Kovacs,",
     "Why you are calling: Fix the roof.",
