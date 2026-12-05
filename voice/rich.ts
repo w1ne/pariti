@@ -98,7 +98,7 @@ const T = {
     emailFooter: "Sent from your Gmail only if you tap Send it.",
     sendIt: "Send it",
     change: "Change",
-    emailSent: (to: string) => `Sent from your Gmail to ${to}.`,
+    emailSent: (to: string, subject: string) => `Sent from your Gmail to ${to}: ${subject}`,
     emailFailed: (why: string) => `The email was not sent: ${why}`,
     expired: "That button has expired or was already used. Write *deals* to start again.",
     offerHeader: "Pick one",
@@ -198,7 +198,7 @@ const T = {
     emailFooter: "Csak akkor megy el a Gmailedből, ha az Elküldöm gombra nyomsz.",
     sendIt: "Elküldöm",
     change: "Módosítás",
-    emailSent: (to: string) => `Elküldtem a Gmailedből ide: ${to}.`,
+    emailSent: (to: string, subject: string) => `Elküldtem a Gmailedből ide: ${to}: ${subject}`,
     emailFailed: (why: string) => `Az e-mail nem ment el: ${why}`,
     expired: "Ez a gomb lejárt vagy már használtad. Írd be: *deals*, és kezdjük újra.",
     offerHeader: "Válassz",
@@ -822,7 +822,7 @@ export type TapCtx = {
   setDeal(id: number, patch: Partial<Deal>): Promise<void>;
   name?: string; // their name, for "calling on behalf of"
   setName(name: string): Promise<void>;
-  mail?(m: EmailIn, deal?: number): Promise<{ id: string; threadId: string }>; // sends from their Gmail (agent.ts): called only after their tap on that exact email
+  mail?(m: EmailIn, deal?: number): Promise<{ id: string; threadId: string }>; // sends from their Gmail (agent.ts) after their tap on that exact email, and tells them
   agent(note: string): Promise<unknown>; // wake the agent with a note, if it is free
   // The existing call_other_side path (Phone.callOtherSide in whatsapp.ts); absent where calls are not possible.
   call?: (brief: { to: string; customer: string; job: string; asks: string[]; deal?: number; anyNumber?: boolean }, report: (text: string, outcome?: any) => void) => Promise<string>;
@@ -889,8 +889,7 @@ export async function tap(id: string, c: TapCtx): Promise<boolean | string> {
     }
     if (b !== "ok") return void (await c.send(c.from, t.cancelled)), true;
     const sent = await c.mail?.(p.mail, p.deal).catch((e: Error) => e);
-    if (!sent || sent instanceof Error) return void (await c.send(c.from, t.emailFailed(sent?.message ?? "email is not set up"))), true;
-    await c.send(c.from, t.emailSent(p.mail.to));
+    if (!sent || sent instanceof Error) return void (await c.send(c.from, t.emailFailed(sent?.message ?? "email is not set up"))), true; // sent: sendApprovedEmail told them
     await c.agent(`[The email to ${p.mail.to} ("${p.mail.subject}") was sent from their Gmail (thread ${sent.threadId})${p.deal ? ` and logged on deal #${p.deal}` : ""}. Plan a follow_up to look for the answer with gmail_search (thread_id ${sent.threadId}). Do not repeat the email.]`);
     return true;
   }
@@ -1205,7 +1204,7 @@ async function context(from: string, send: Send, phone?: Phone, profileName = ""
       if (A.busy(from)) return;
       await A.turn(from, note, send, phone).catch((e) => console.error("agent after tap:", e instanceof Error ? e.message : e));
     },
-    mail: (m, deal) => A.sendApprovedEmail(from, m, deal),
+    mail: (m, deal) => A.sendApprovedEmail(from, m, deal, { approved: true, send }), // their tap: this recipient is trusted from now on
     call: phone && ((b, report) => phone.callOtherSide(b, report)),
   };
   return { ctx, state, lang, save, ran: () => ran };

@@ -1,5 +1,5 @@
 // Google sign-in and Drive (only files the person picked). Calendar can return after Google verifies the app.
-// Scopes are minimal on purpose: Gmail is a separate opt-in, read-only, asked on top of the basic ones. The refresh token is kept encrypted in the same LibSQL file as the rest.
+// Scopes are minimal on purpose: Gmail (reading bills, sending to providers) is a separate opt-in, asked on top of the basic ones. The refresh token is kept encrypted in the same LibSQL file as the rest.
 
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
 import { mkdirSync } from "node:fs";
@@ -8,8 +8,8 @@ import { OAuth2Client } from "google-auth-library";
 
 const env = (k: string, d = "") => process.env[k] || d;
 export const SCOPES = ["openid", "email", "https://www.googleapis.com/auth/drive.file"];
-export const GMAIL_SCOPE = "https://www.googleapis.com/auth/gmail.readonly"; // read only: Pariti never sends, changes or deletes mail
-export const GMAIL_SEND_SCOPE = "https://www.googleapis.com/auth/gmail.send"; // sending only: Pariti emails providers from their address, and only what they approved
+export const GMAIL_SCOPE = "https://www.googleapis.com/auth/gmail.readonly"; // reading, to find bills: Pariti never changes or deletes mail
+export const GMAIL_SEND_SCOPE = "https://www.googleapis.com/auth/gmail.send"; // sending only: Pariti emails providers from their address (agent.ts sendApprovedEmail: capped, told each time, the first email to each business after their tap)
 export const scopesFor = (gmail: boolean) => (gmail ? [...SCOPES, GMAIL_SCOPE, GMAIL_SEND_SCOPE] : SCOPES);
 export const googleOn = () => !!(env("GOOGLE_CLIENT_ID") && env("GOOGLE_CLIENT_SECRET"));
 
@@ -156,7 +156,7 @@ export async function downloadFile(owner: string, id: string) {
   return { data: Buffer.from(await (await api(owner, url)).arrayBuffer()), type: native ? "application/pdf" : f.mimeType, name: f.name };
 }
 
-// --- Gmail (read only): messages that look like bills. Nothing is sent, labelled, changed or deleted. ---
+// --- Gmail reading: messages that look like bills. Nothing is labelled, changed or deleted. ---
 const GMAIL = "https://gmail.googleapis.com/gmail/v1/users/me";
 export const unseen = (owner: string, ids: string[]) => store.unseen(owner, ids);
 export const markSeen = (owner: string, id: string) => store.markSeen(owner, id);
@@ -204,7 +204,7 @@ export async function attachments(owner: string, id: string) {
   return { from: header(m, "from"), subject: header(m, "subject"), messageId: header(m, "message-id"), threadId: m.threadId ?? "", files: use, text: use.length ? undefined : bodyText(m.payload ?? {}) };
 }
 
-// --- Sending (gmail.send): only from voice/rich.ts after the person tapped Send on this exact email. ---
+// --- Sending (gmail.send): only through agent.ts sendApprovedEmail. ---
 export type Mail = { to: string; subject: string; text: string; attachments?: { name: string; type: string; data: Buffer }[]; inReplyTo?: string; threadId?: string };
 const line = (v: string) => v.replace(/[\r\n]+/g, " ").trim(); // no header injection
 const word = (v: string) => (/^[\x20-\x7e]*$/.test(v) ? v : `=?UTF-8?B?${Buffer.from(v).toString("base64")}?=`); // RFC 2047, for non-ASCII headers
