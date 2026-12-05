@@ -22,8 +22,6 @@ export async function POST(req: Request) {
   const form = await req.formData();
   const files = form.getAll("files").filter((f): f is File => f instanceof File);
   const text = String(form.get("text") ?? "");
-  const goal = String(form.get("goal") ?? "");
-  const place = String(form.get("place") ?? "");
 
   const enc = new TextEncoder();
   const stream = new ReadableStream({
@@ -42,23 +40,18 @@ export async function POST(req: Request) {
         ]);
         send({ t: "extraction", data: extraction });
 
-        // 2. Research fair prices and competitors on the web.
-        send({ t: "step", label: "Checking prices and finding competitors" });
+        // 2. Research fair prices on the web.
+        send({ t: "step", label: "Checking prices" });
         const isContract = extraction.docType === "contract";
         const brief = isContract
           ? `A customer was given this contract and has not signed it yet. They want fairer terms.\n` +
-            (goal ? `Their goal: ${goal}\n` : "") +
-            (place ? `They are in: ${place}\n` : "") +
             `\nExtracted document:\n${JSON.stringify(extraction, null, 2)}\n\n` +
             `Research it on the web. For each clause that costs the customer money or limits them, find what the law in their country says (caps, mandatory rights, notice periods) and what is normal market practice for this kind of contract, and keep the source URLs. ` +
             `Report short plain notes: which clauses are unusual, one-sided or unenforceable, what a fair version looks like, and what the other side commonly accepts. Say plainly when you could not find a reference. This is information for the customer, not legal advice.`
           : `A customer was given this ${extraction.docType} and wants to pay less.\n` +
-          (goal ? `Their goal: ${goal}\n` : "") +
-          (place ? `They are in: ${place}\n` : "") +
           `\nExtracted document:\n${JSON.stringify(extraction, null, 2)}\n\n` +
           `Research it on the web. For the lines that carry most of the money, find what the same item or work normally costs in this market (catalogue prices, public price lists, standard labour times) and keep the source URLs. ` +
-          `Then find three to five competing vendors near the customer who do the same work, with their website and, where published, email and phone. ` +
-          `Report what you found as short plain notes: fair price ranges with sources, lines that look padded or unnecessary, contract terms that can cost the customer, and the competitors. Say plainly when you could not find a reference for a line.`;
+          `Report what you found as short plain notes: fair price ranges with sources, lines that look padded or unnecessary, and contract terms that can cost the customer. Say plainly when you could not find a reference for a line.`;
 
         let notes = "";
         const seen = new Set<string>();
@@ -89,15 +82,13 @@ export async function POST(req: Request) {
           {
             text:
                 `You are helping a customer negotiate a ${extraction.docType}.\n` +
-                (goal ? `Their goal: ${goal}\n` : "") +
                 `\nExtracted document:\n${JSON.stringify(extraction, null, 2)}\n\nResearch notes:\n${notes}\n\n` +
                 (isContract
-                  ? `This is an unsigned contract. Flag every clause worth changing under termFlags, most valuable first: quote it, say what it can cost, what to ask for, the replacement wording and a fallback. Where the cost follows from figures in the document, fill 'now' and 'asked' with the per-payment amount and how many times it is paid; do not multiply or add them up. Count each charge once: if a fee is flagged as a term, mark its priced line 'fair' so it is not counted twice. Leave competitors empty unless switching provider is realistic. The counter-offer is one message to the other side listing the requested changes in order. `
+                  ? `This is an unsigned contract. Flag every clause worth changing under termFlags, most valuable first: quote it, say what it can cost, what to ask for, the replacement wording and a fallback. Where the cost follows from figures in the document, fill 'now' and 'asked' with the per-payment amount and how many times it is paid; do not multiply or add them up. Count each charge once: if a fee is flagged as a term, mark its priced line 'fair' so it is not counted twice. The counter-offer is one message to the other side listing the requested changes in order. `
                   : "") +
-                `Everything the customer reads (headline, risks, asks, reasons, leverage) must be in simple language. ${PLAIN} Messages to the other side stay polite and precise, but also plain.\n` +
+                `Everything the customer reads (headline, risks, asks, reasons) must be in simple language. ${PLAIN} Messages to the other side stay polite and precise, but also plain.\n` +
                 `Give a verdict for every extracted line, by index. Only give a fair range you can back with the notes or with well-known market prices; otherwise use "unclear" with nulls. Do not add up totals: the app does the arithmetic. ` +
-                `Write the counter-offer to the current vendor and the request for quotes to competitors as the customer would send them: polite, specific, short, in ${extraction.language}, asking for a written all-in price. Never invent facts, competing offers or deadlines. ` +
-                `List only competitors that appear in the research notes.`,
+                `Write the counter-offer to the current vendor as the customer would send it: polite, specific, short, in ${extraction.language}, asking for a written all-in price. Never invent facts, competing offers or deadlines.`,
           },
         ]);
         send({ t: "audit", data: audit });

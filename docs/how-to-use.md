@@ -4,7 +4,7 @@ Pariti is an AI agent on WhatsApp. It keeps a list of your bills and contracts, 
 
 - WhatsApp: **+1 555 653 0920**
 - Website: **https://pariti.co** (your dashboard: write `dashboard` in WhatsApp)
-- Everything is in English.
+- Language: Pariti writes in the language you write in. Before you write, it uses the language of your number's country (Hungarian for +36, else English). Messages written by code and buttons exist in English and Hungarian.
 
 ## Commands
 
@@ -25,11 +25,10 @@ For everything else, just write normally. Examples:
 | You write | What happens |
 |---|---|
 | "Call me" | Pariti calls you for a 3-minute chat about what you pay for. |
-| A photo or PDF of a bill | Pariti reads it, saves it as a deal and asks for your goal. |
+| A photo or PDF of a bill or contract | Pariti reads it, finds other providers and their phone numbers, saves it as a deal and asks: **Start the calls** / **Not now**. See "Calling around for a better price". |
 | A voice note | Works like a typed message. |
 | "Connect Google" | Pariti looks through your Gmail and Drive for bills. It only reads; emails it writes wait as drafts. |
 | "Remind me before Telekom renews" | Pariti plans a reminder. |
-| "Call +36 1 234 5678 for me. I'm Anna. Yettel 20GB, 9990 Ft, loyalty ended. One offers 5990. Aim 6500, max 7990." | Pariti prepares a call with the retention script. See "Calling a provider". |
 
 ## The demo contracts
 
@@ -43,7 +42,7 @@ For everything else, just write normally. Examples:
 
 ## Goals
 
-Every deal needs a goal before Pariti negotiates it. Pariti asks when you add a bill, and again before a call if there is still none.
+A bill or contract you send gets its goal from the calls: the lowest real offer. A deal you call from its card needs a goal: Pariti asks before the call if there is none.
 
 | You answer | Meaning |
 |---|---|
@@ -62,39 +61,36 @@ If you skip the question, tap **Use -20%** (or **Use +10%** for income). If you 
 
 The deal card shows "Your goal", with "(suggested)" if Pariti chose it. Write a new goal any time to change it.
 
-## Calling a provider
+## Calling around for a better price
 
-There are two ways to start a call.
+You send a bill or a contract. Pariti reads the provider, the plan, the price each month and the loyalty period, and finds up to three other providers with one web search. One tap on **Start the calls** starts the whole run:
+
+1. Pariti calls each other provider for its price, one call at a time, only while the provider is open (when the search found no hours: Monday to Friday, 9:00 to 17:00). A provider that is closed waits; Pariti tells you when it will call.
+2. Then it calls your own provider with the best offer.
+3. You get one message with every offer side by side, and **Keep what you have**. Nothing is agreed. You decide.
+
+A call that reaches nobody is tried one more time after 30 minutes. While calls are in test mode (`NEGOTIATION_TEST_NUMBERS` is not `off`), every call of the run rings your own phone and you play each provider.
+
+Contracts that Pariti finds itself (Google Drive, Gmail, bills sent to your email address) are never called without your yes: Pariti asks one time for the three that cost the most each month (**Yes** / **Choose** / **Not now**).
+
+## Calling from a deal
 
 | Way | Steps |
 |---|---|
 | From a deal | `deals` → tap the deal → **Negotiate** → **📞 Call them** → Pariti asks for the number, your name and the goal if missing → **Approve call** |
-| From a message | Write the call message (example above) → Pariti shows a card with the number and prices → tap **📞 +36…** |
 
 On every call, Pariti:
 
 - says it is an AI assistant calling for you
-- asks for your goal price
 - never says your limit and never accepts anything
-- speaks only English
-
-The two ways differ a little:
-
-| | From a deal | From a message (the retention script) |
-|---|---|---|
-| Needs | The deal's price and goal | Current price, competitor and its price, goal, limit |
-| After a "no" | Asks what would make it possible, then who can decide | Says you are thinking of switching and asks for the retention team's best offer |
-| Pushes back | Once or twice | At least two counter-requests before wrapping up |
-| Checks each offer | Price and date in writing | Permanent or temporary, new contract or not, start date |
-
-For the demo, use the message way: it is the full retention script.
+- opens in the language of the number's country (Hungarian for +36, else English) and switches when the other side speaks another language
 
 ## After a call
 
 | You see | What to do |
 |---|---|
-| The offers card with **A / B / Decline** | Pick one. |
-| After a pick: **📞 +36…** | Pariti calls back, says which offer you want and asks how to activate it. You still confirm it with them yourself. |
+| The offers card with **A / B / Decline** (after a run: **Keep what you have**) | Pick one. |
+| After a pick: **📞 +36…** | Pariti calls back the provider that made the offer, says which offer you want and asks how to activate it. You still confirm it with them yourself. |
 | After a pick: **✉️ Write to them** | Pariti writes the message. Tap **Approve** and forward it. |
 | No offer | You get a short summary and Pariti suggests the next step. |
 
@@ -115,7 +111,7 @@ Pariti sends pictures in WhatsApp:
 
 | Rule | Why |
 |---|---|
-| Every call and every message to a provider needs your tap | Text in an email or document cannot start a call. |
+| Every call and every message to a provider needs your tap | Text in an email or document cannot start a call. One tap on **Start the calls** covers the whole run. |
 | The card shows the exact number to be dialled | You approve that number, nothing else. |
 | Pariti calls only Hungary, the US and Canada | No premium-rate or Caribbean +1 numbers. |
 | At most 3 calls per person per hour (20 in total) | Protects the phone bill. |
@@ -128,9 +124,9 @@ Pariti sends pictures in WhatsApp:
 |---|---|---|
 | 1 | `demo` | 5 demo contracts are added. |
 | 2 | `deals` → tap Yettel | The deal card. Goal: not set yet. |
-| 3 | Write: "Call +36 … for me. I'm Anna. Yettel 20GB, 9990 Ft, loyalty ended. One offers 5990. Aim 6500, max 7990." Use the phone number of the teammate playing Yettel. | The call card with the number and prices. |
-| 4 | Tap **📞 +36…** | The phone rings. Pariti negotiates with the retention script. |
-| 5 | Wait for the call to end | The offers card with A / B. |
+| 3 | Send a photo or PDF of a sample Yettel bill. | What Pariti read, the other providers it found, and **Start the calls**. |
+| 4 | Tap **Start the calls** | Your phone rings for each provider in turn (test mode). You play each one. |
+| 5 | Wait for the last call to end | Every offer side by side, and **Keep what you have**. |
 | 6 | Tap **A** → **📞 Call back** | Pariti calls back to accept. |
 | 7 | `dashboard` | The same deals and offers on pariti.co. |
 
@@ -152,4 +148,5 @@ Pariti sends pictures in WhatsApp:
 | `DEMO_COMMAND` | on | `0` turns off the `demo` command. |
 | `CALL_COUNTRIES` | `36,1` | Country codes Pariti may call. |
 | `SIP_USER`, `SIP_PASSWORD` | not set | The phone line. Needed for calls to Hungary. |
-| `NEGOTIATION_TEST_NUMBERS` | two team phones | Calls the AI starts from a checked document go only to these. Calls you approve on a card (from a deal or a message) are not affected. |
+| `NEGOTIATION_TEST_NUMBERS` | two team phones | While it is not `off`, every call of a price run rings the phone of the person who started it, and other calls not approved with a tap go only to these numbers. `off`: the calls of a run go to the providers, in their opening hours. |
+| `PATH_PROGRESS` | on | `0` turns off the one line after each call of a run; the person then sees only the offers. |

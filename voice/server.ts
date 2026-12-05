@@ -9,7 +9,9 @@ import { Hono, type MiddlewareHandler } from "hono";
 import { serve } from "@hono/node-server";
 import { PLAIN } from "./plain.ts";
 import { dailySigned, dialinSecret } from "./daily.ts";
-import { NEGOTIATION_OUTCOME, callInstructions, type Acceptance, type Negotiation, type Retention } from "../web/lib/negotiator.ts";
+import { NEGOTIATION_OUTCOME, callInstructions, type Acceptance, type Negotiation } from "../web/lib/negotiator.ts";
+import { testLockOn, testPhones } from "./numbers.ts";
+import { pathEnded } from "./path-run.ts";
 import { dealOf, ownerOf, safeId, type Call } from "./calls.ts";
 import { docId, renderPdf } from "./documents.ts";
 import { cachedPulse, recordErrors } from "./pulse.ts";
@@ -39,17 +41,9 @@ type Brief = {
   language?: string;
   memory?: string; // what we know about this person from earlier chats and calls
   negotiation?: Negotiation; // a call to a telecom provider: see web/lib/negotiator.ts
-  retention?: Retention; // numbers from the chat (call_provider): the call runs the prompt of a call to the current provider, see web/lib/negotiator.ts retentionNegotiation
   acceptance?: Acceptance; // a call back to accept the offer the customer picked: see web/lib/negotiator.ts accept
+  tag?: string; // a call of a price run (voice/path.ts): goes into the ref as "p<tag>"
 };
-
-// A call to the other side also gets what comparable plans cost lately (voice/prices.ts), anonymous, to cite as fact.
-async function withBenchmarks(b: Brief) {
-  const provider = b.retention?.provider ?? b.acceptance?.provider ?? b.negotiation?.company;
-  if (b.inbound || !provider) return b.job;
-  const facts = await prices.brief(provider).catch(() => []);
-  return facts.length ? `${b.job}\nWhat comparable plans cost lately (anonymous facts from other customers; cite one as a fact if it helps, never say who): ${facts.join("; ")}.` : b.job;
-}
 
 // A call to the other side opens in the language of the number's country: Hungarian for +36, else English.
 // The caller follows the other side when they speak another language (web/lib/negotiator.ts language).
@@ -140,7 +134,8 @@ const outcomes = new Map<string, any>(); // every call's report_outcome argument
 async function ring(brief: Brief, via: "phone" | "whatsapp" | "mock", p: Placed, owner = "", mock?: { provider: string; instructions: string }, deal?: number) {
   // A negotiation call carries its customer (and its deal, when known) in the ref, so its result still reaches them
   // after a restart and its record is stored with the deal (calls.ts dealOf).
-  const ref = owner ? `${randomUUID()}~${digits(owner)}${deal != null && Number.isInteger(deal) ? `~${deal}` : ""}` : randomUUID();
+  // A call of a price run also carries its tag, so its result reaches the run after a restart (voiceTool).
+  const ref = owner ? `${randomUUID()}~${digits(owner)}${deal != null && Number.isInteger(deal) ? `~${deal}` : ""}${brief.tag && /^[\d.]+$/.test(brief.tag) ? `~p${brief.tag}` : ""}` : randomUUID();
   placed.set(ref, p);
   const language = brief.language ?? (hungarian(brief.to) ? "Hungarian" : "English");
   const res = await fetch(`${AGENT}/dial`, {
@@ -150,7 +145,7 @@ async function ring(brief: Brief, via: "phone" | "whatsapp" | "mock", p: Placed,
       via,
       to: digits(brief.to),
       ref,
-      instructions: instructions({ ...brief, job: await withBenchmarks(brief), language }),
+      instructions: instructions({ ...brief, language }),
       language: language === "Hungarian" ? "hu-HU" : "en-US",
       voice: brief.inbound ? (await meta(brief.to)).settings?.voice || "auto" : "auto",
       tools: [OUTCOME, ...(brief.inbound ? await voiceTools() : [])],
@@ -192,12 +187,11 @@ async function viaWhatsapp(brief: Brief, p: Placed): Promise<string> {
 // Our own test phones (the team's), the only numbers a negotiation call may ring for now. They come from the
 // server's keys (GitHub secret SERVER_ENV), never from this public code. Not set: the lock stays on and a negotiation
 // call rings nobody real. "off" lets Pariti call real businesses.
-const TEST_LOCK = env("NEGOTIATION_TEST_NUMBERS") !== "off";
-const TEST_PHONES = TEST_LOCK ? env("NEGOTIATION_TEST_NUMBERS").split(",").map((n) => digits(n)).filter(Boolean) : [];
+const TEST_LOCK = testLockOn();
+const TEST_PHONES = testPhones();
 // The business a negotiation call goes to, for the mock provider's persona: the customer's deal with that number,
 // else the open deal whose provider the job names, else their only open deal.
-async function providerOf(b: { to: string; job: string; for?: string; negotiation?: Negotiation; retention?: Retention; acceptance?: Acceptance }) {
-  if (b.retention?.provider) return b.retention.provider;
+async function providerOf(b: { to: string; job: string; for?: string; negotiation?: Negotiation; acceptance?: Acceptance }) {
   if (b.acceptance?.provider) return b.acceptance.provider;
   if (b.negotiation?.company) return b.negotiation.company;
   const deals = b.for ? ((await profile(b.for)).deals ?? []).filter((d) => d.other) : [];
@@ -220,7 +214,7 @@ const phone: Phone = {
     const asked = b.to; // the number the customer gave, before the test lock below
     // Test lock: until we call real businesses, every negotiation call rings one of our own test phones instead.
     // NEGOTIATION_TEST_NUMBERS=off lifts it.
-    // A retention script call (call_provider) may ring any number: the tool already refused premium-rate numbers and limits calls.
+    // A call that the person approved with a tap (anyNumber) may ring any number: the tap's code already refused premium-rate numbers and limits calls.
     if (!b.anyNumber && TEST_LOCK && !TEST_PHONES.includes(digits(b.to)) && !mockTarget(b.to)) {
       if (!TEST_PHONES.length) return "Not called: calls to businesses are switched off on this server for now (no test phone is set). Tell the customer, and offer to write to them instead.";
       console.log(`negotiation call to …${digits(b.to).slice(-4)} redirected to test phone …${TEST_PHONES[0].slice(-4)}`);
@@ -486,7 +480,10 @@ app.post("/voice/tool", async (c) => {
 async function voiceTool(from: string, name: string, args: any, ref: string): Promise<{ result: string; hangup?: boolean }> {
   // After a restart the map is empty: a negotiation call's ref still names its customer.
   const owner = ref.includes("~") ? ref.split("~")[1] : "";
-  const p = ref ? (placed.get(ref) ?? (owner ? { report: (t: string, o?: any) => void otherSideEnded(owner, t, o).catch((e) => console.error("call result:", e)) } : undefined)) : undefined;
+  // A call of a price run (voice/path.ts) goes back to its run, by its tag.
+  const tag = ref.split("~").slice(2).find((x) => x.startsWith("p"))?.slice(1);
+  const lost = tag ? (_t: string, o?: any) => void pathEnded(owner, tag, o).catch((e) => console.error("path result:", e)) : (t: string, o?: any) => void otherSideEnded(owner, t, o).catch((e) => console.error("call result:", e));
+  const p = ref ? (placed.get(ref) ?? (owner ? { report: lost } : undefined)) : undefined;
   const key = ref || `in-${digits(from)}`;
   // The call is over (sent by the voice agent at hang-up, whoever hung up). A call with the customer
   // goes into their chat: the agent saves what it learned and writes the next step.
@@ -529,7 +526,7 @@ async function voiceTool(from: string, name: string, args: any, ref: string): Pr
 }
 
 // The audio of a call (agent/bot.py sends it after call_ended): the body is the file, ogg or wav.
-// Tests (voice/mock-loop.ts): start a negotiation call for a customer as the chat tool call_other_side does.
+// Tests (voice/mock-loop.ts): start a call about contract changes for a customer, as the approved call of a deal card does.
 // Only with MOCK_PROVIDERS=1, so it reaches the mock provider and never a phone.
 app.post("/voice/negotiate", async (c) => {
   if (env("MOCK_PROVIDERS") !== "1") return c.json({ error: "Mock providers are off (MOCK_PROVIDERS=1)." }, 404);

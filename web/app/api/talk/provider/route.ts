@@ -1,8 +1,8 @@
-import { EndSensitivity, GoogleGenAI, Modality, type Part } from "@google/genai";
+import { EndSensitivity, GoogleGenAI, Modality } from "@google/genai";
 import { z } from "zod";
 import { callAgent } from "@/lib/agent";
-import { gemini, structured } from "@/lib/gemini";
-import { Plan, REPORT_OUTCOME, RULES_HU, callInstructions, makePlan, num, planText, withMatch, type Acceptance, type Negotiation, type Now, type PublicOffer } from "@/lib/negotiator";
+import { Plan, REPORT_OUTCOME, RULES_HU, callInstructions, makePlan, planText, withMatch, type Acceptance, type Negotiation, type Now } from "@/lib/negotiator";
+import { Called, cheapestCalled, currentNegotiation, nowOf, otherNegotiation, planOffers, readContract, spokenName, today } from "@/lib/path";
 import { findRivals } from "@/lib/rivals";
 import { ContractFacts } from "@/lib/schema";
 
@@ -13,22 +13,6 @@ import { ContractFacts } from "@/lib/schema";
 export const maxDuration = 300;
 
 const LIVE_MODEL = process.env.GEMINI_LIVE_MODEL ?? "gemini-4-live";
-const INLINE = ["application/pdf", "image/jpeg", "image/png", "image/webp"];
-
-// The offers that other providers gave on the calls before the call to the customer's own provider.
-// Zod 4 numbers reject Infinity and NaN, so positive() means a finite number above 0.
-const Called = z
-  .array(
-    z.object({
-      company: z.string().min(1).max(80),
-      plan: z.string().max(120),
-      monthly: z.number().positive(),
-      currency: z.string().min(1).max(8),
-      terms: z.string().max(300).optional(),
-    }),
-  )
-  .max(12);
-type Called = z.infer<typeof Called>;
 
 // The tester's own number: + and 8 to 15 digits, spaces allowed.
 const Phone = z
@@ -46,17 +30,6 @@ const Started = z.object({ id: z.uuid() });
 const Failed = z.object({ error: z.string() });
 
 type Kind = "read" | "other" | "current" | "accept";
-
-async function toParts(files: File[], text: string): Promise<Part[]> {
-  const parts: Part[] = [];
-  for (const f of files) {
-    if (INLINE.includes(f.type))
-      parts.push({ inlineData: { mimeType: f.type, data: Buffer.from(await f.arrayBuffer()).toString("base64") } });
-    else parts.push({ text: `File ${f.name}:\n${await f.text()}` });
-  }
-  if (text.trim()) parts.push({ text: `Pasted by the customer:\n${text}` });
-  return parts;
-}
 
 function readFacts(raw: string): ContractFacts {
   try {
@@ -94,49 +67,6 @@ function readCalled(raw: string): Called {
   } catch {
     throw new Error("The offers from the earlier calls are not valid. Start over.");
   }
-}
-
-async function readContract(files: File[], text: string): Promise<ContractFacts> {
-  if (files.length === 0 && !text.trim()) throw new Error("Nothing to read: drop a contract first.");
-  return structured(gemini(), ContractFacts, [
-    ...(await toParts(files, text)),
-    { text: "Read this telecom contract or bill. Copy only what is printed. Leave out what is not there. Write numbers as digits. Never guess." },
-  ]);
-}
-
-// The lowest called price in the customer's currency that is below what the customer pays now.
-function cheapestCalled(called: Called, facts: ContractFacts): Called[number] | undefined {
-  const currency = facts.currency.toLowerCase();
-  return called
-    .filter((c) => c.currency.toLowerCase() === currency && c.monthly < facts.monthly)
-    .reduce<Called[number] | undefined>((best, c) => (best && best.monthly <= c.monthly ? best : c), undefined);
-}
-
-function planOffers(facts: ContractFacts, called: Called, today: string): PublicOffer[] {
-  return [
-    ...facts.offers.map((o) => ({ company: o.company, plan: o.plan, monthly: o.monthly, currency: o.currency, terms: o.terms, source: `the contract: ${o.where}` })),
-    ...called.map((c) => ({ company: c.company, plan: c.plan, monthly: c.monthly, currency: c.currency, terms: c.terms, source: `our call to ${c.company} on ${today}` })),
-  ];
-}
-
-function currentNegotiation(facts: ContractFacts, provider: string, now: Now, plan: Plan, called: Called | undefined, cheapest: Called[number] | undefined): Negotiation {
-  const negotiation: Negotiation = {
-    kind: "current",
-    company: provider,
-    service: facts.service,
-    now,
-    plan,
-    identity: [`name ${facts.customer}`, facts.customerNumber && `customer number ${facts.customerNumber}`, facts.address && `service address ${facts.address}`]
-      .filter(Boolean)
-      .join(", "),
-    customerNumber: facts.customerNumber,
-    permission: true,
-  };
-  if (!called) return negotiation;
-  negotiation.cheaper = cheapest !== undefined;
-  if (cheapest)
-    negotiation.otherOffers = `${facts.customer} has an offer from ${cheapest.company}: ${cheapest.plan || facts.service} for ${num(cheapest.monthly)} ${cheapest.currency} each month.`;
-  return negotiation;
 }
 
 // The single-use pass, as /api/voice makes it. The tool goes in as a JSON schema, as in voice/rehearsal/run.ts.
@@ -195,8 +125,7 @@ export async function POST(req: Request) {
     // 1. Read the contract, unless the first call already did.
     const facts = kind !== "read" && typeof factsRaw === "string" && factsRaw ? readFacts(factsRaw) : await readContract(files, text);
 
-    // The name as said on the call: "Yettel (sample)" -> "Yettel". facts keep the name as read.
-    const provider = facts.provider.replace(/\([^)]*\)/g, "").replace(/\s+/g, " ").trim() || facts.provider;
+    const provider = spokenName(facts);
 
     // 2. "read": look for other providers. No plan and no pass yet.
     if (kind === "read") {
@@ -204,7 +133,7 @@ export async function POST(req: Request) {
       return Response.json({ facts, rivals: found.rivals, searchFailed: found.failed });
     }
 
-    const now: Now = { company: provider, plan: facts.plan, monthly: facts.monthly, currency: facts.currency, detail: facts.detail, loyalty: facts.loyalty };
+    const now: Now = nowOf(facts);
 
     // 3. The call back to take an offer.
     if (kind === "accept") {
@@ -219,7 +148,7 @@ export async function POST(req: Request) {
     if (kind === "current") {
       const called = typeof calledRaw === "string" ? readCalled(calledRaw) : undefined;
       const cheapest = called ? cheapestCalled(called, facts) : undefined;
-      const today = new Date().toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
+      const day = today();
       if (phone && typeof planRaw === "string" && planRaw) plan = readPlan(planRaw);
       else {
         plan = await makePlan({
@@ -228,14 +157,14 @@ export async function POST(req: Request) {
           service: facts.service,
           now,
           answers: [],
-          offers: planOffers(facts, called ?? [], today),
+          offers: planOffers(facts, called ?? [], day),
           rules: RULES_HU,
-          today,
+          today: day,
         });
         if (cheapest) plan = withMatch(plan, cheapest);
       }
       negotiation = currentNegotiation(facts, provider, now, plan, called, cheapest);
-    } else negotiation = { kind: "other", company, service: facts.service, now, address: facts.address, need: facts.service };
+    } else negotiation = otherNegotiation(facts, company);
     const shown = plan ? planText(plan, facts.customer) : "";
 
     // 5. The call: on the tester's phone, or a single-use pass for the browser.

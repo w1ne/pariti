@@ -59,24 +59,10 @@ export type Negotiation = {
   callback?: string; // kind "current": the only contact the agent may give for a call back
 };
 
-// The numbers of a call from the chat (call_provider): the customer's own provider, with numbers that the customer gave.
-// The call runs the prompt of a call to the current provider: see retentionNegotiation. Prices are monthly, in `currency`.
-export type Retention = {
-  provider: string;
-  currentPlan: string;
-  currentPrice: number;
-  loyaltyEnd: string; // e.g. "already ended" or "31 March 2027"
-  competitor: string;
-  competitorPrice: number;
-  target: number; // the goal price
-  walkaway: number; // the highest monthly price the customer would still consider. It stays out of the prompt.
-  currency?: string; // default "Ft"
-};
-
 // A call back to accept an offer that the customer picked with a tap. offer: the offer in words, written by code.
 export type Acceptance = { provider: string; offer: string };
 
-export type CallBrief = { customer: string; job: string; language: string; email?: string; bestOffer?: string; asks?: string[]; negotiation?: Negotiation; retention?: Retention; acceptance?: Acceptance };
+export type CallBrief = { customer: string; job: string; language: string; email?: string; asks?: string[]; negotiation?: Negotiation; acceptance?: Acceptance };
 
 // 9990 -> "9 990". No rounding: prices are shown as given.
 export const num = (n: number) => {
@@ -248,9 +234,7 @@ function generic(b: CallBrief) {
     b.asks?.length
       ? `Your goal is to go through these requested contract changes one at a time, in this order, and for each learn whether they accept it, refuse it, or propose something else:\n${b.asks.map((x, i) => `${i + 1}. ${x}`).join("\n")}\nAsk them to send the revised contract in writing${b.email ? ` to ${b.email}` : ""}.`
       : `Your goal is an all-in price (parts, labour, fees and tax included) and the earliest date they can do it. Ask them to send the quote in writing${b.email ? ` to ${b.email}` : ""}.`,
-    b.bestOffer
-      ? `The customer already has this real competing offer, which you may mention once to ask whether they can do better: ${b.bestOffer}`
-      : `The customer has no other offer yet, so do not claim one.`,
+    `The customer has no other offer yet, so do not claim one.`,
     ...BEHAVE,
     `After a no, do not repeat the request. First ask: "What would make this possible?" If the answer is still no, ask: "Who can decide this?" If they name a rule, ask to hear the rule. Then go to the next point.`,
     `Never invent offers, facts or deadlines. Never agree to buy, book, sign or pay for anything: say the customer will decide after reading it in writing.`,
@@ -281,7 +265,7 @@ function current(b: CallBrief, n: Negotiation) {
     `Opening, in two turns.`,
     // Development: the caller does not say that it takes notes. Put the sentence back before calls to real providers.
     `Turn 1. Say only this: "Hello. I am Pariti, an AI assistant. Is this ${n.company}?" Then stop and wait for the answer. Do not say the name ${c} in this turn.`,
-    `Turn 2, only after they confirmed that this is ${n.company}. Say these short sentences in one turn: "I am calling you on behalf of ${c}. ${why} Do you have some options available?${number}" One more short sentence may come right after the first one when your instructions name it. In place of "the customer" say "she" or "he" when the name makes clear which is right. Then stop and wait.`,
+    `Turn 2, only after they confirmed that this is ${n.company}. Say these short sentences in one turn: "I am calling you on behalf of ${c}. ${why} Do you have some options available?${number}" In place of "the customer" say "she" or "he" when the name makes clear which is right. Then stop and wait.`,
     `After turn 2 they often must find the customer first. Wait while they look. When they ask for more data, give only the thing they asked for, then stop and wait. Do not ask your question again in that turn. When they are ready and did not answer your question, ask it again in a few words.`,
     `Do not talk about permission, approval, notes or your instructions unless they ask. Say only what moves the call forward.`,
     ...(n.permission ? [`If they ask if you may act for ${c}, say that ${c} gave you a signed permission.`] : []),
@@ -339,7 +323,7 @@ function other(b: CallBrief, n: Negotiation) {
     ``,
     `Opening, in two turns.`,
     `Turn 1. Say only this: "Hello. I am Pariti, an AI assistant. Is this ${n.company}?" Then stop and wait for the answer. Say nothing about why you call in this turn.`,
-    `Turn 2, only after they confirmed that this is ${n.company}. Say these short sentences in one turn: "My customer has ${has}, but is not happy with the price. It is about ${spokenPrice(n.now.monthly)} ${n.now.currency} each month. Do you have a better plan?" One more short sentence may come right after the first one when your instructions name it. Then stop and wait. If asked, confirm again that you are an AI.`,
+    `Turn 2, only after they confirmed that this is ${n.company}. Say these short sentences in one turn: "My customer has ${has}, but is not happy with the price. It is about ${spokenPrice(n.now.monthly)} ${n.now.currency} each month. Do you have a better plan?" Then stop and wait. If asked, confirm again that you are an AI.`,
     `Do not give the name of the customer. You may give: the current provider, the current plan, the current price, the current speed or data${n.address ? `, and this address for the availability check: ${n.address}` : ""}.`,
     ``,
     `Your purpose, which you do not say: one real, complete offer that the customer can compare. An offer with a missing price or date has no value.`,
@@ -366,67 +350,6 @@ function other(b: CallBrief, n: Negotiation) {
   ].join("\n");
 }
 
-// What is wrong with the numbers of a retention script, or null when they are usable. The chat agent asks the customer again.
-export function retentionProblem(r: Retention): string | null {
-  const prices = { current_price: r.currentPrice, competitor_price: r.competitorPrice, target_price: r.target, walkaway_price: r.walkaway };
-  for (const [k, v] of Object.entries(prices)) if (!Number.isFinite(v) || v <= 0) return `${k} must be a positive number.`;
-  if (r.target >= r.currentPrice) return "The goal price must be lower than what they pay now.";
-  if (r.walkaway < r.target) return "The lowest acceptable deal (walkaway) cannot be below the goal price: it is the highest monthly price they would still consider.";
-  if (r.walkaway >= r.currentPrice) return "The lowest acceptable deal must be lower than what they pay now, or there is nothing to negotiate.";
-  for (const [k, v] of Object.entries({ provider: r.provider, current_plan: r.currentPlan, loyalty_end: r.loyaltyEnd, competitor: r.competitor }))
-    if (!v?.trim()) return `${k} is missing.`;
-  return null;
-}
-
-// True when the customer said that the loyalty period is over: "already ended", "expired", "none", or a date before today.
-// Any other text counts as not over: then the caller does not talk about leaving.
-export function loyaltyOver(text: string, today: Date = new Date()): boolean {
-  const t = text.trim().toLowerCase();
-  if (/\bnot\b|n't/.test(t)) return false;
-  if (/\b(ended|expired)\b|^(already |it is |it's |is )?over$|^none\b|^no (loyalty|contract|commitment|fixed)/.test(t)) return true;
-  // Only clear dates: Date.parse accepts almost any text that ends with a number.
-  const day = /^(\d{4}-\d{2}-\d{2}|\d{1,2} [a-z]+ \d{4}|[a-z]+ \d{1,2},? \d{4})$/.test(t) ? Date.parse(t) : NaN;
-  return !Number.isNaN(day) && day < today.getTime();
-}
-
-// A call from the chat (call_provider) as a call of kind "current": the same prompt as every call to the customer's own provider.
-// The plan comes from the numbers, with no model. The requests ask for the lowest price first.
-// walkaway stays out: the caller cannot say a number that it does not know.
-export function retentionNegotiation(r: Retention, customer: string, today: Date = new Date()): Negotiation {
-  const currency = r.currency ?? "Ft";
-  const each = (n: number) => `${num(n)} ${currency} each month`;
-  const cheaper = r.competitorPrice < r.currentPrice;
-  const asks = [
-    ...(cheaper ? [{ price: r.competitorPrice, say: matchRequest({ company: r.competitor, monthly: r.competitorPrice, currency }) }] : []),
-    ...(cheaper && r.target === r.competitorPrice ? [] : [{ price: r.target, say: `Can you give ${each(r.target)}?` }]),
-  ].sort((a, b) => a.price - b.price);
-  const plan: Plan = {
-    goal: { ask: each(r.target), price: r.target, currency, source: null },
-    standards: [],
-    leverage: loyaltyOver(r.loyaltyEnd, today)
-      ? { line: "The loyalty period is over, and the customer can end the contract at any time.", weak: false }
-      : { line: "The customer can change the provider when the loyalty period is over.", weak: true },
-    brings: [],
-    trades: { accepts: [], keeps: [] },
-    theirWants: [],
-    questions: [],
-    requests: [...asks.map((a) => a.say), LOWEST],
-    stop: "",
-    mustNotSay: [],
-    unknown: [],
-  };
-  const name = bare(r.currentPlan);
-  return {
-    kind: "current",
-    company: r.provider,
-    service: /plan$/i.test(name) ? `the ${name}` : `the ${name} plan`,
-    now: { company: r.provider, plan: r.currentPlan, monthly: r.currentPrice, currency, loyalty: r.loyaltyEnd },
-    plan,
-    cheaper,
-    ...(cheaper ? { otherOffers: `${customer} has an offer from ${bare(r.competitor)} for ${each(r.competitorPrice)}.` } : {}),
-  };
-}
-
 // The call back after the customer picked an offer: say which one, learn how the customer takes it.
 // The caller only says that the customer wants the offer. The customer confirms the change personally.
 function accept(b: CallBrief, a: Acceptance) {
@@ -437,7 +360,7 @@ function accept(b: CallBrief, a: Acceptance) {
     ``,
     `Opening, in two turns.`,
     `Turn 1. Say only this: "Hello. I am Pariti, an AI assistant. Is this ${a.provider}?" Then stop and wait for the answer. Do not say the name ${c} in this turn.`,
-    `Turn 2, only after they confirmed that this is ${a.provider}. Say these short sentences in one turn: "I am calling you on behalf of ${c}. You made the customer an offer on an earlier call. The customer wants to take it. Can you help me with that?" One more short sentence may come right after the first one when your instructions name it. In place of "the customer" say "she" or "he" when the name makes clear which is right. Then stop and wait.`,
+    `Turn 2, only after they confirmed that this is ${a.provider}. Say these short sentences in one turn: "I am calling you on behalf of ${c}. You made the customer an offer on an earlier call. The customer wants to take it. Can you help me with that?" In place of "the customer" say "she" or "he" when the name makes clear which is right. Then stop and wait.`,
     `After turn 2 they often must find the customer first. Wait while they look. When they ask for more data, give only the thing they asked for, then stop and wait.`,
     `Whenever they ask why you call, give the reason in one sentence: your customer wants to take the offer from the earlier call.`,
     `When they do not understand you, say the same thing one more time in simpler words. Never say a sentence two times in the same words.`,
@@ -466,7 +389,6 @@ function accept(b: CallBrief, a: Acceptance) {
 
 export function callInstructions(b: CallBrief): string {
   if (b.acceptance) return accept(b, b.acceptance);
-  if (b.retention) return current(b, retentionNegotiation(b.retention, b.customer));
   const n = b.negotiation;
   if (n?.kind === "current") return current(b, n);
   if (n?.kind === "other") return other(b, n);
@@ -476,7 +398,8 @@ export function callInstructions(b: CallBrief): string {
 // ---- The plan for a call to the current provider, written by the text model
 
 export type PublicOffer = { company: string; plan: string; monthly: number; currency: string; terms?: string; source: string };
-export type PlanInput = { customer: string; company: string; service: string; now: Now; answers: string[]; offers: PublicOffer[]; rules: string[]; today: string };
+// table: lines from Pariti's own anonymous price table (voice/prices.ts brief): what comparable plans cost lately.
+export type PlanInput = { customer: string; company: string; service: string; now: Now; answers: string[]; offers: PublicOffer[]; rules: string[]; today: string; table?: string[] };
 
 export function planInstructions(i: PlanInput) {
   const list = (xs: string[]) => (xs.length ? xs.map((x) => `- ${x}`) : ["- (none)"]);
@@ -507,6 +430,9 @@ export function planInstructions(i: PlanInput) {
     ...list(i.answers),
     `Offers we found:`,
     ...list(i.offers.map((o) => `${o.company}, ${o.plan}: ${num(o.monthly)} ${o.currency} each month.${o.terms ? ` ${bare(o.terms)}.` : ""} Source: ${o.source}`)),
+    ...(i.table?.length
+      ? [`What comparable plans cost lately (other customers, never named; these are not offers to this customer):`, ...i.table.map((t) => `- ${bare(t)}. Source: Pariti's own anonymous price table`)]
+      : []),
     `Rules:`,
     ...list(i.rules),
     `Today: ${i.today}`,
@@ -550,7 +476,7 @@ export async function makePlan(input: PlanInput): Promise<Plan> {
   const res = await ai.models.generateContent({
     model: process.env.GEMINI_TEXT_MODEL ?? "gemini-flash-latest",
     contents: [{ role: "user", parts: [{ text: planInstructions(input) }] }],
-    config: { responseMimeType: "application/json", responseJsonSchema: z.toJSONSchema(Plan) },
+    config: { responseMimeType: "application/json", responseJsonSchema: z.toJSONSchema(Plan), abortSignal: AbortSignal.timeout(120_000) },
   });
   if (!res.text) throw new Error("The model wrote no plan.");
   return checkPlan(Plan.parse(JSON.parse(res.text)), input);

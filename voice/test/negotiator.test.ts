@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { PLAIN } from "../plain.ts";
-import { Plan, SPOKEN, callInstructions, loyaltyOver, offerNumbers, retentionNegotiation, retentionProblem, type Retention, checkOutcome, checkPlan, outcomeInstructions, planForCall, planInstructions, planText, offersText, withMatch, type CallBrief, type Negotiation, type PlanInput } from "../../web/lib/negotiator.ts";
+import { Plan, SPOKEN, callInstructions, offerNumbers, checkOutcome, checkPlan, outcomeInstructions, planForCall, planInstructions, planText, offersText, withMatch, type CallBrief, type Negotiation, type PlanInput } from "../../web/lib/negotiator.ts";
 
 const plan: Plan = {
   goal: { ask: "The price Yettel gives new customers for the same plan", price: 7490, currency: "HUF", source: "https://example.com/yettel" },
@@ -27,7 +27,7 @@ const other = (x: Partial<Negotiation> = {}) =>
 
 test("generic keeps the team's sentences and adds the shared blocks", () => {
   const price = generic({ email: "a@example.com" });
-  const asks = generic({ asks: ["Shorten the notice period.", "Remove the yearly increase."], bestOffer: "Roofer B: 400 000 HUF" });
+  const asks = generic({ asks: ["Shorten the notice period.", "Remove the yearly increase."] });
   for (const s of [
     "You are an AI assistant on a phone call, calling a business on behalf of a customer named Anna Kovacs.",
     "Open in English, in the polite formal register, in short natural sentences, one question at a time. If they answer you in another language, switch to it at once and stay in it. A name, an address or an accent alone is no reason to switch.\n" + SPOKEN,
@@ -56,7 +56,7 @@ test("generic keeps the team's sentences and adds the shared blocks", () => {
   assert.ok(price.includes("Your goal is an all-in price (parts, labour, fees and tax included) and the earliest date they can do it. Ask them to send the quote in writing to a@example.com."));
   assert.ok(price.includes("The customer has no other offer yet, so do not claim one."));
   assert.ok(asks.includes("Your goal is to go through these requested contract changes one at a time, in this order, and for each learn whether they accept it, refuse it, or propose something else:\n1. Shorten the notice period.\n2. Remove the yearly increase.\nAsk them to send the revised contract in writing."));
-  assert.ok(asks.includes("The customer already has this real competing offer, which you may mention once to ask whether they can do better: Roofer B: 400 000 HUF"));
+  assert.ok(asks.includes("The customer has no other offer yet, so do not claim one."));
   assert.ok(price.includes("Say that you have no document with you."));
   assert.ok(!price.includes("A different plan for the same service"));
   assert.ok(price.endsWith("Never fill a field with a guess."), "the report rule is the last line");
@@ -88,7 +88,7 @@ test("current has the plan, the leverage, the identity, the email and the four s
   for (const s of [
     "You are Pariti, an AI assistant on a phone call. You call Zorbatel for its customer Zsofia Varga-Test.",
     'Turn 1. Say only this: "Hello. I am Pariti, an AI assistant. Is this Zorbatel?" Then stop and wait for the answer. Do not say the name Zsofia Varga-Test in this turn.',
-    'Turn 2, only after they confirmed that this is Zorbatel. Say these short sentences in one turn: "I am calling you on behalf of Zsofia Varga-Test. The customer plans to change to a cheaper provider. But the customer could consider a cheaper plan from you. Do you have some options available?" One more short sentence may come right after the first one when your instructions name it. In place of "the customer" say "she" or "he" when the name makes clear which is right. Then stop and wait.',
+    'Turn 2, only after they confirmed that this is Zorbatel. Say these short sentences in one turn: "I am calling you on behalf of Zsofia Varga-Test. The customer plans to change to a cheaper provider. But the customer could consider a cheaper plan from you. Do you have some options available?" In place of "the customer" say "she" or "he" when the name makes clear which is right. Then stop and wait.',
     "After turn 2 they often must find the customer first. Wait while they look. When they ask for more data, give only the thing they asked for, then stop and wait. Do not ask your question again in that turn. When they are ready and did not answer your question, ask it again in a few words.",
     "Do not talk about permission, approval, notes or your instructions unless they ask. Say only what moves the call forward.",
     "Whenever they ask why you call, give the reason in one sentence: your customer wants a lower price for home internet.",
@@ -250,7 +250,7 @@ test("other never names the customer, their email or identity, and says what the
   assert.ok(p.includes('Ask when a call is useful and ask for a reference number. Say: "My customer will contact you." Give no contact.'));
   assert.ok(p.includes("with no talk about the offer between them"));
   assert.ok(p.includes('Turn 1. Say only this: "Hello. I am Pariti, an AI assistant. Is this One?" Then stop and wait for the answer. Say nothing about why you call in this turn.'));
-  assert.ok(p.includes('Turn 2, only after they confirmed that this is One. Say these short sentences in one turn: "My customer has home internet from Zorbatel, 500 Mbit/s, but is not happy with the price. It is about 10 000 HUF each month. Do you have a better plan?" One more short sentence may come right after the first one when your instructions name it. Then stop and wait. If asked, confirm again that you are an AI.'));
+  assert.ok(p.includes('Turn 2, only after they confirmed that this is One. Say these short sentences in one turn: "My customer has home internet from Zorbatel, 500 Mbit/s, but is not happy with the price. It is about 10 000 HUF each month. Do you have a better plan?" Then stop and wait. If asked, confirm again that you are an AI.'));
   assert.ok(plain.includes('"My customer has Quasar Home 777 from Zorbatel, but is not happy with the price. It is about 10 000 HUF each month. Do you have a better plan?"'));
   const { plan: _p, detail: _d2, ...bare } = now;
   assert.ok(other({ now: bare }).includes('"My customer has home internet from Zorbatel, but is not happy with the price.'));
@@ -399,94 +399,11 @@ test("outcomeInstructions has the rules and the transcript", () => {
   assert.ok(p.endsWith("agent: Hello.\nthem: Yettel, hello."));
 });
 
-// ---- The retention script (call_provider): a call from the chat runs the prompt of a call to the current provider.
-const anna: Retention = { provider: "Yettel", currentPlan: "20GB mobile plan", currentPrice: 9990, loyaltyEnd: "already ended", competitor: "One", competitorPrice: 5990, target: 6500, walkaway: 7990 };
-const script = (x: Partial<Retention> = {}) => callInstructions({ customer: "Anna", job: "", language: "English", retention: { ...anna, ...x } });
-const MATCH = "The customer has an offer from One for 5 990 Ft each month. Can you match that price?";
-const LOWEST = "What is the lowest price you can give the customer today, and what do you need for it?";
-
-test("a call from the chat runs the prompt of a call to the current provider", () => {
-  const p = script();
-  assert.ok(p.startsWith("You are Pariti, an AI assistant on a phone call. You call Yettel for its customer Anna."));
-  for (const s of [
-    '"I am calling you on behalf of Anna. The customer plans to change to a cheaper provider. But the customer could consider a cheaper plan from you. Do you have some options available?"',
-    "What Anna has now: 20GB mobile plan, 9 990 Ft each month. Loyalty period: already ended.",
-    "Goal: 6 500 Ft each month.",
-    `1. ${MATCH}`,
-    "2. Can you give 6 500 Ft each month?",
-    `3. ${LOWEST}`,
-    `Your first request is: "${MATCH}"`,
-    "After the first refusal you may add only this, one time: The loyalty period is over, and the customer can end the contract at any time.",
-    "If they ask about other offers, say only this: Anna has an offer from One for 5 990 Ft each month.",
-    SPOKEN,
-  ])
-    assert.ok(p.includes(s), s);
-  for (const s of ["{{", "I'll confirm this with", "counter-requests", "NEVER say"]) assert.ok(!p.includes(s), s);
-});
-
 test("no call sums up the offers aloud at the end", () => {
-  for (const p of [callInstructions({ ...base, negotiation: current }), other(), script()]) {
+  for (const p of [callInstructions({ ...base, negotiation: current }), other()]) {
     for (const s of ["back one time", "Say the exact price"]) assert.ok(!p.includes(s), s);
     assert.ok(p.includes("do not sum up the call and do not say the offers back"));
   }
-});
-
-test("the limit of the customer is not in the prompt", () => {
-  assert.ok(!/7[ ,.]?990/.test(script()));
-});
-
-test("numbers from the chat win over a negotiation, and another currency is used", () => {
-  assert.ok(callInstructions({ ...base, negotiation: current, retention: anna }).startsWith("You are Pariti, an AI assistant on a phone call. You call Yettel for its customer Zsofia Varga-Test."));
-  assert.ok(script({ currency: "HUF" }).includes("Goal: 6 500 HUF each month."));
-});
-
-test("a call from the chat does not talk about leaving while the loyalty period runs", () => {
-  const p = script({ loyaltyEnd: "31 March 2099" });
-  assert.ok(p.includes('"I am calling you on behalf of Anna. The customer wants a lower price for the 20GB mobile plan. Do you have some options available?"'));
-  assert.ok(p.includes("About leaving, you may say only this, one time, after the first refusal, as a fact and not as a threat: The customer can change the provider when the loyalty period is over."));
-  assert.ok(!p.includes("plans to change to a cheaper provider"));
-  assert.ok(p.includes(`1. ${MATCH}`));
-});
-
-test("a call from the chat asks for the lowest price first", () => {
-  const low = script({ target: 5000 });
-  assert.ok(low.includes(`Requests in order:\n1. Can you give 5 000 Ft each month?\n2. ${MATCH}`));
-  const same = script({ target: 5990 });
-  assert.ok(!same.includes("Can you give 5 990"));
-  assert.ok(same.includes(`Requests in order:\n1. ${MATCH}\n2. ${LOWEST}`));
-  const dearer = script({ competitorPrice: 10990 });
-  assert.ok(!dearer.includes("Can you match that price?"));
-  assert.ok(dearer.includes('"I am calling you on behalf of Anna. The customer wants a lower price for the 20GB mobile plan. Do you have some options available?"'));
-  assert.ok(dearer.includes("If they ask about other offers, say only this: Anna is comparing offers and has not decided."));
-});
-
-test("a plan name goes into a sentence with the word plan one time", () => {
-  assert.ok(script({ loyaltyEnd: "31 March 2099", currentPlan: "Home Internet 500" }).includes("wants a lower price for the Home Internet 500 plan."));
-});
-
-test("loyaltyOver reads what the customer said", () => {
-  const today = new Date("2026-12-05");
-  for (const t of ["already ended", "ended on 1 March 2026", "expired", "over", "already over", "none", "no loyalty period", "1 March 2026", "2026-03-01"])
-    assert.equal(loyaltyOver(t, today), true, t);
-  for (const t of ["31 March 2027", "2027-03-31", "not ended yet", "in 3 months", "will be over in June", "unknown", "June", ""])
-    assert.equal(loyaltyOver(t, today), false, t);
-});
-
-test("retentionNegotiation makes a negotiation of kind current with a valid plan", () => {
-  const n = retentionNegotiation(anna, "Anna", new Date("2026-12-05"));
-  assert.equal(n.kind, "current");
-  assert.equal(n.company, "Yettel");
-  assert.equal(n.cheaper, true);
-  assert.doesNotThrow(() => Plan.parse(n.plan));
-});
-
-test("retentionProblem refuses numbers that make no sense", () => {
-  assert.equal(retentionProblem(anna), null);
-  assert.match(retentionProblem({ ...anna, target: 9990 })!, /goal price/);
-  assert.match(retentionProblem({ ...anna, walkaway: 6000 })!, /walkaway/);
-  assert.match(retentionProblem({ ...anna, walkaway: 10990 })!, /lower than what they pay now/);
-  assert.match(retentionProblem({ ...anna, competitorPrice: NaN })!, /competitor_price/);
-  assert.match(retentionProblem({ ...anna, provider: " " })!, /provider/);
 });
 
 test("offersText marks a permanent price and lists every offer", () => {
@@ -528,7 +445,7 @@ test("the call back to accept an offer has the form of the other calls", () => {
   assert.ok(p.startsWith("You are Pariti, an AI assistant on a phone call. You call Yettel for its customer Anna."));
   for (const s of [
     'Turn 1. Say only this: "Hello. I am Pariti, an AI assistant. Is this Yettel?" Then stop and wait for the answer. Do not say the name Anna in this turn.',
-    'Turn 2, only after they confirmed that this is Yettel. Say these short sentences in one turn: "I am calling you on behalf of Anna. You made the customer an offer on an earlier call. The customer wants to take it. Can you help me with that?" One more short sentence may come right after the first one when your instructions name it. In place of "the customer" say "she" or "he" when the name makes clear which is right. Then stop and wait.',
+    'Turn 2, only after they confirmed that this is Yettel. Say these short sentences in one turn: "I am calling you on behalf of Anna. You made the customer an offer on an earlier call. The customer wants to take it. Can you help me with that?" In place of "the customer" say "she" or "he" when the name makes clear which is right. Then stop and wait.',
     "The offer that Anna picked: 7 490 Ft a month, 12-month loyalty.\n",
     'Step 1, the offer. When they are ready, say the offer in one short sentence, then ask: "Is this offer still available?" When they name a different price, a different loyalty period or another condition, do not agree to it. Ask one time what changed. It goes into the report.',
     'Step 2, how to take it. Ask: "What must the customer do to take this offer?" Then ask what they did not say yet. In this turn you may put two short questions: "When does the new price start? Can you send it in writing to the email address on the account?"',
@@ -549,7 +466,7 @@ test("the call back names the email of the customer", () => {
 });
 
 test("the call back to accept an offer wins over the other call kinds", () => {
-  const p = callInstructions({ ...accepting, retention: anna, negotiation: current });
+  const p = callInstructions({ ...accepting, negotiation: current });
   assert.ok(p.includes("The offer that Anna picked:"));
   assert.ok(!p.includes("Can you match that price?"));
 });

@@ -19,7 +19,6 @@ export type Doc = {
   status: DocStatus;
   created_at: number;
   sent_at: number | null;
-  gmail_draft_id: string;
 };
 export type DocInput = { owner: string; deal_id: number; title: string; kind?: string; body: string; to?: string };
 
@@ -32,7 +31,7 @@ export function documentStore(dir: string) {
   const db = createClient({ url: `file:${dir}/pariti.db` });
   const ready = db.execute(
     `CREATE TABLE IF NOT EXISTS documents (id TEXT PRIMARY KEY, owner TEXT NOT NULL, deal_id INTEGER NOT NULL, title TEXT NOT NULL, kind TEXT NOT NULL DEFAULT '', body TEXT NOT NULL,
-      "to" TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'draft', created_at INTEGER NOT NULL, sent_at INTEGER, gmail_draft_id TEXT NOT NULL DEFAULT '')`,
+      "to" TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'draft', created_at INTEGER NOT NULL, sent_at INTEGER, gmail_draft_id TEXT NOT NULL DEFAULT '')`, // gmail_draft_id: no longer used; kept so old databases need no change
   ).then(() => db.execute("CREATE INDEX IF NOT EXISTS documents_owner ON documents (owner, created_at)"));
   const row = (r: any): Doc => ({ ...r, deal_id: Number(r.deal_id), created_at: Number(r.created_at), sent_at: r.sent_at == null ? null : Number(r.sent_at) });
   return {
@@ -59,10 +58,6 @@ export function documentStore(dir: string) {
     async setStatus(id: string, owner: string, status: DocStatus) {
       await ready;
       await db.execute({ sql: "UPDATE documents SET status = ?, sent_at = CASE WHEN ? = 'sent' THEN ? ELSE sent_at END WHERE id = ? AND owner = ?", args: [status, status, Date.now(), id, digits(owner)] });
-    },
-    async setDraft(id: string, owner: string, gmailDraftId: string) {
-      await ready;
-      await db.execute({ sql: "UPDATE documents SET gmail_draft_id = ? WHERE id = ? AND owner = ?", args: [gmailDraftId, id, digits(owner)] });
     },
     async removeAll(owner: string) {
       await ready;

@@ -140,7 +140,7 @@ For a bill: what is the customer overpaying, and for a contract: which clauses c
 
 - `check_document` calls `web/app/api/audit/route.ts`, three steps on Gemini Flash: read the document into a fixed shape (vendor, amounts, clauses), research prices and law with Google Search, then write the verdict, the flags and the counter-offer message.
 - All arithmetic is in `web/lib/schema.ts`, never in the model. The answer is formatted by `report()` in `voice/agent.ts`: title, how much is overpaid or at risk, and numbered "What to change" items each with an "Ask".
-- After the result the agent offers two buttons: "Call them" (`call_other_side`) and "Write to them" (`message_for_other_side`).
+- The check runs when the person asks to check the terms of a contract, or when a document has no provider with a price each month. A bill or contract with a monthly price goes to the price path instead (`find_better_price`, see "Calling around for a better price"). After the result the agent offers no buttons; `message_for_other_side` stays for when the person wants to push back in writing.
 - Prompt rule: information, not legal advice.
 - The same check runs for Drive files and Gmail emails (`drive_read`, `gmail_read`) and for forwarded mail.
 
@@ -164,11 +164,12 @@ For a bill: what is the customer overpaying, and for a contract: which clauses c
 ### Calls to the provider
 
 Pariti phones the other side as an AI assistant calling for the customer.
-- From a deal: `deals` > tap the deal > Negotiate > "Call them" > Approve call. From a message with the details ("retention script"): a call card with the number and prices, tap to dial (`call_provider`, `voice/rich.ts`). The agent can also call after a document check (`call_other_side`); those go only to `NEGOTIATION_TEST_NUMBERS`.
+- From a deal: `deals` > tap the deal > Negotiate > "Call them" > Approve call. A document the person sends starts the price path (below). The agent never dials by itself.
 - Lines: Zadarma SIP, or Daily for US and Canada numbers (`CALL_VIA`), or WhatsApp after the other side allows the call (`voice/agent/bot.py`, `/dial`).
-- The brief (goal, limit, competitor offer, benchmarks) is built by the server (`/voice/brief`; `voice/server.ts`); the call never says the customer's limit and never accepts anything. Every call is recorded; transcript and outcome land on the deal.
+- The brief (goal, limit, competitor offer) is built by the server (`/voice/brief`; `voice/server.ts`); the call never says the customer's limit and never accepts anything. Every call is recorded; transcript and outcome land on the deal.
 - Limits: only countries in `CALL_COUNTRIES` (default Hungary, US, Canada), 3 calls per person per hour, 20 in total ([how-to-use.md](how-to-use.md#safety-rules)).
 - Result: two or more offers become an offers card with A / B / Decline; a pick leads to a call back or a message to approve (`callResult`, `showOffers` in `voice/rich.ts`). A call with no offer gives a summary and a next step.
+- Calling around for a better price (`voice/path.ts`, `voice/path-run.ts`, `web/app/api/path/route.ts`): a document the person sends is read and one web search finds up to three other providers with their phone numbers and opening hours (`web/lib/rivals.ts`). One tap on "Start the calls" covers the run: each other provider (prompt `other`), then the own provider (prompt `current`, with a plan from the offers and Pariti's own anonymous price table), one call at a time and only in opening hours (a deferred job of the follow-up workflow holds a closed provider). Then one offers message with every offer and "Keep what you have"; a pick calls back the provider that made the offer. While `NEGOTIATION_TEST_NUMBERS` is not `off`, every call of a run rings the person who started it. Contracts that Pariti found itself are called only after the person's yes to a proposal written by code.
 - Automated menus: a rehearsal scenario (`menu-no-person` in `voice/rehearsal/scenarios.ts`) expects the agent to report a "menu" blocker when no person answers. Code that presses keys (DTMF) was not found; see [Not confirmed](#not-confirmed-or-not-done).
 
 ![Offers after a call](img/wa-call-offers.svg)

@@ -20,7 +20,7 @@ export const callableNumber = (shown: string) => {
 // +1 area codes outside the US and Canada (the Caribbean and Atlantic), dialed like US numbers and billed like international
 // ones: the classic toll-fraud range.
 const NANP_ABROAD = /^\+1(242|246|264|268|284|345|441|473|649|658|664|721|758|767|784|809|829|849|868|869|876)/;
-// Countries a retention script call may ring: CALL_COUNTRIES (country codes, comma-separated), by default Hungary, the US and Canada.
+// Countries an approved call to a business may ring: CALL_COUNTRIES (country codes, comma-separated), by default Hungary, the US and Canada.
 export function inCallCountry(n: string, env: Record<string, string | undefined> = process.env) {
   const codes = (env.CALL_COUNTRIES || "36,1").split(",").map((c) => c.replace(/\D/g, "")).filter(Boolean);
   if (NANP_ABROAD.test(n)) return false;
@@ -78,3 +78,9 @@ export function defaultGoal(amount?: number, income = false): { target: number; 
   const g = income ? DEFAULT_GOAL.income : DEFAULT_GOAL.bill;
   return { target: Math.round(amount * (1 + g.target / 100)), limit: Math.round(amount * (1 + g.limit / 100)) };
 }
+
+// The test lock (NEGOTIATION_TEST_NUMBERS): on unless it is "off". While it is on, calls ring the team's test phones
+// (voice/server.ts), and every call of a price run rings the person who started it (voice/path.ts target).
+export const testLockOn = (env: Record<string, string | undefined> = process.env) => env.NEGOTIATION_TEST_NUMBERS !== "off";
+export const testPhones = (env: Record<string, string | undefined> = process.env) =>
+  testLockOn(env) ? (env.NEGOTIATION_TEST_NUMBERS ?? "").split(",").map((n) => n.replace(/\D/g, "")).filter(Boolean) : [];
