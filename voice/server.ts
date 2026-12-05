@@ -3,12 +3,14 @@
 // Every call is run by the Pipecat voice agent (agent/bot.py): WhatsApp calls and the SIP phone line.
 
 import { randomUUID } from "node:crypto";
+import { createUIMessageStream, createUIMessageStreamResponse } from "ai";
+import { pushKey, subscribe } from "./push.ts";
 import { Hono, type MiddlewareHandler } from "hono";
 import { serve } from "@hono/node-server";
 import { PLAIN } from "./plain.ts";
 import { dailySigned, dialinSecret } from "./daily.ts";
 import { NEGOTIATION_OUTCOME, callInstructions, type Negotiation } from "../web/lib/negotiator.ts";
-import { VOICES, account, callEnded, composioEvent, verifyComposio, webCallEnded, changeAccount, digits, disconnectGoogle, googleOn, meta, memoryOf, phoneOf, start, voiceAct, voiceContext, voiceTools, type Phone } from "./agent.ts";
+import { VOICES, account, isWeb, keyOf, openWebChat, callEnded, composioEvent, verifyComposio, webCallEnded, changeAccount, digits, disconnectGoogle, googleOn, meta, memoryOf, phoneOf, start, voiceAct, voiceContext, voiceTools, type Phone } from "./agent.ts";
 import { emailIn, googleConnectUrl, googleFinish, googleStartUrl, graph, linkOwner, metaCallReplies, metaFailures, metaMessages, metaSend, metaSigned, token, whatsapp } from "./whatsapp.ts";
 
 const env = (k: string, d = "") => process.env[k] || d;
@@ -173,11 +175,15 @@ await start(metaSend, phone); // follow-ups and check-ins wake the agent and rea
 // What the settings page and the dashboard show for one person.
 async function settingsPage(who: string, googleConnect: string | null) {
   const a = await account(who);
+  const web = isWeb(who);
   return {
-    number: `+${who.slice(0, -4).replace(/\d/g, "•")}${who.slice(-4)}`,
+    number: web ? "Website account" : `+${who.slice(0, -4).replace(/\d/g, "•")}${who.slice(-4)}`,
     voices: VOICES,
+    web,
     integrations: [
-      { name: "WhatsApp", state: "connected", detail: "Chat and calls with Pariti on this number." },
+      web
+        ? { name: "WhatsApp", state: "waiting", detail: "You chat with Pariti here on the website." }
+        : { name: "WhatsApp", state: "connected", detail: "Chat and calls with Pariti on this number." },
       { name: "Google", state: a.google ? "connected" : "waiting", detail: googleOn() ? (a.google ? `Mail, Drive and calendar of ${a.google}. Pariti watches them for new bills and only writes drafts.` : "Lets Pariti find your bills in your mail and files, draft emails to providers, and add renewal dates to your calendar.") : "Google sign-in is being set up." },
       { name: "Phone calls", state: PHONE ? "connected" : "waiting", detail: PHONE ? "Pariti calls and answers from its own number." : "Pariti's own phone number is being set up." },
     ],
@@ -194,7 +200,7 @@ async function change(who: string, body: any) {
 const app = new Hono();
 const body = (c: { req: { json(): Promise<any> } }) => c.req.json().catch(() => ({}) as any);
 const secret: MiddlewareHandler = async (c, next) => (SECRET && c.req.header("x-voice-secret") === SECRET ? next() : c.json({ error: "Wrong or missing secret." }, 401));
-for (const path of ["/settings", "/account", "/voice/*", "/call-me", "/email"]) app.use(path, secret);
+for (const path of ["/settings", "/account", "/web/*", "/voice/*", "/call-me", "/email"]) app.use(path, secret);
 
 // Dev shares production's WhatsApp number: a webhook whose senders are all listed in DEV_NUMBERS goes to DEV_URL.
 const DEV_NUMBERS = env("DEV_NUMBERS").split(",").map((n) => digits(n)).filter(Boolean);
@@ -284,12 +290,12 @@ app.on(["GET", "POST"], "/settings", async (c) => {
 });
 
 // The website dashboard (web/app/app). The website checks the Clerk sign-in and sends the Clerk user id;
-// the Clerk user's external_id is the WhatsApp number it was made for.
+// the Clerk user's external_id is the WhatsApp number it was made for, or the web key of someone who signed up there.
 app.on(["GET", "POST"], "/account", async (c) => {
   const b = c.req.method === "POST" ? await body(c) : {};
   const clerk = String(b.clerk ?? c.req.query("clerk") ?? "");
   if (!clerk) return c.json({ error: "Need clerk." }, 400);
-  const who = await phoneOf(clerk);
+  const who = await keyOf(clerk);
   if (!who) return c.json({ linked: false });
   if (c.req.method === "POST") await change(who, b);
   if (b.erase) return c.json({ linked: false });
@@ -297,20 +303,77 @@ app.on(["GET", "POST"], "/account", async (c) => {
   return c.json({ linked: true, ...(await settingsPage(who, googleConnectUrl(token(who, 3600), "app"))) });
 });
 
+// The website chat (web/app/app/chat.tsx, AI SDK useChat). One message in, the same handling as a WhatsApp message,
+// and everything Pariti sends during it comes back as an AI SDK UI message stream: one text part per message,
+// and reply buttons as a data part. Files come as data URLs.
+app.post("/web/chat", async (c) => {
+  const b = await body(c);
+  if (!b.clerk) return c.json({ error: "Need clerk." }, 400);
+  const who = await keyOf(String(b.clerk));
+  const files = (Array.isArray(b.files) ? b.files : [])
+    .map((f: any) => String(f?.url ?? "").match(/^data:([^;,]+);base64,(.*)$/))
+    .filter(Boolean)
+    .slice(0, 5)
+    .map((m: RegExpMatchArray) => ({ type: m[1], data: Buffer.from(m[2], "base64") }));
+  const stream = createUIMessageStream({
+    execute: async ({ writer }) => {
+      const close = openWebChat(who, ({ text, buttons, image }) => {
+        const id = randomUUID();
+        if (image) writer.write({ type: "file", url: image, mediaType: "image/png" });
+        if (!text) return;
+        writer.write({ type: "text-start", id });
+        writer.write({ type: "text-delta", id, delta: text });
+        writer.write({ type: "text-end", id });
+        if (buttons?.length) writer.write({ type: "data-buttons", data: buttons });
+      });
+      try {
+        await whatsapp({ From: who, Body: String(b.text ?? ""), NumMedia: String(files.length) }, metaSend, phone, files.length ? files : undefined);
+      } finally {
+        close();
+      }
+    },
+  });
+  return createUIMessageStreamResponse({ stream });
+});
+
+// Browser notifications for the website chat (conversation.ts): the server's public key, and a browser's subscription.
+app.get("/web/push", (c) => c.json({ key: pushKey() }));
+app.post("/web/push", async (c) => {
+  const b = await body(c);
+  if (!b.clerk) return c.json({ error: "Need clerk." }, 400);
+  await subscribe(await keyOf(String(b.clerk)), b.subscription);
+  return c.json({ ok: true });
+});
+// A voice call in the browser for someone signed in on the website (web/app/talk.tsx with `mine`):
+// the same brief and tools as a phone call, and the tool calls come back through /web/tool.
+app.post("/web/brief", async (c) => {
+  const b = await body(c);
+  if (!b.clerk) return c.json({ error: "Need clerk." }, 400);
+  return c.json(await brief(await keyOf(String(b.clerk))));
+});
+app.post("/web/tool", async (c) => {
+  const b = await body(c);
+  if (!b.clerk) return c.json({ error: "Need clerk." }, 400);
+  return c.json(await voiceTool(await keyOf(String(b.clerk)), String(b.name ?? ""), b.args ?? {}, ""));
+});
+
 // The voice agent asks what to say to a caller, and hands back every tool call.
-app.get("/voice/brief", async (c) => {
-  const from = c.req.query("from") ?? "";
+async function brief(from: string) {
   const language = await lang(from);
   const b: Brief = { to: from, customer: "", job: "", inbound: true, context: await voiceContext(from), memory: await memoryOf(from), language };
-  return c.json({
+  return {
     instructions: instructions(b),
     language: language === "Hungarian" ? "hu-HU" : "en-US",
     voice: (await meta(from)).settings?.voice || "auto",
     tools: [OUTCOME, ...(await voiceTools())],
-  });
-});
+  };
+}
+app.get("/voice/brief", async (c) => c.json(await brief(c.req.query("from") ?? "")));
 app.post("/voice/tool", async (c) => {
   const { from = "", name = "", args = {}, ref = "" } = await body(c);
+  return c.json(await voiceTool(from, name, args, ref));
+});
+async function voiceTool(from: string, name: string, args: any, ref: string): Promise<{ result: string; hangup?: boolean }> {
   const p = ref ? placed.get(ref) : undefined;
   const key = ref || `in-${digits(from)}`;
   // The call is over (sent by the voice agent at hang-up, whoever hung up). A call with the customer
@@ -320,12 +383,12 @@ app.post("/voice/tool", async (c) => {
     const summary = summaries.get(key);
     summaries.delete(key);
     if (from && (!ref || p?.customer)) callEnded(from, String(args.transcript ?? ""), summary).catch((e) => console.error("call ended:", e));
-    return c.json({ result: "ok" });
+    return { result: "ok" };
   }
   if (name === "call_failed") {
     if (ref) placed.delete(ref);
     p?.report(`The call did not connect: ${args.reason ?? "no answer"}.`);
-    return c.json({ result: "ok", hangup: true });
+    return { result: "ok", hangup: true };
   }
   if (name === OUTCOME.name) {
     if (p && !p.customer) {
@@ -333,10 +396,10 @@ app.post("/voice/tool", async (c) => {
       placed.delete(ref);
       p.report(`The call ended. ${args.summary ?? ""}`, args);
     } else if (args.summary) summaries.set(key, String(args.summary));
-    return c.json({ result: "ok", hangup: true });
+    return { result: "ok", hangup: true };
   }
-  return c.json({ result: await voiceAct(from, name, args, metaSend).catch((e) => `Failed: ${e instanceof Error ? e.message : e}`) });
-});
+  return { result: String(await voiceAct(from, name, args, metaSend).catch((e) => `Failed: ${e instanceof Error ? e.message : e}`)) };
+}
 
 // The website's browser voice session ended (web/app/talk.tsx): kept only for a WhatsApp number given in it.
 app.post("/voice/web", async (c) => {
@@ -350,6 +413,7 @@ app.post("/call-me", async (c) => {
   const b = await body(c);
   const linked = b.clerk ? await phoneOf(String(b.clerk)) : null;
   if (b.clerk && !linked) return c.json({ error: "Message Pariti on WhatsApp first." }, 400);
+  if (linked && isWeb(linked)) return c.json({ error: "Pariti has no phone number for you. Talk to it by voice at pariti.co/talk." }, 400);
   const to = linked ? `+${linked}` : String(b.to ?? "");
   if (!/^\+[1-9]\d{7,14}$/.test(to)) return c.json({ error: "Enter the number with its country code, like +36 20 123 4567." }, 400);
   const now = Date.now();
