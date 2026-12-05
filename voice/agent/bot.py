@@ -171,15 +171,16 @@ async def converse(transport, caller: str, brief: dict, http: aiohttp.ClientSess
                 "started_at": int(begun * 1000), "duration_s": round(time.time() - begun)}
         body = {"from": caller, "name": "call_ended", "args": {"transcript": text, "call": call}, "ref": ref}
         try:
-            async with http.post(f"{SERVER}/voice/tool", json=body, headers=SECRET):
-                pass
+            async with http.post(f"{SERVER}/voice/tool", json=body, headers=SECRET) as r:
+                if r.status != 200:
+                    logger.error(f"call_ended: {r.status} {(await r.text())[:200]}")
         except Exception as e:
             logger.error(f"call_ended: {e}")
         await asyncio.sleep(0.3)  # the last chunk of audio is handed over when the pipeline closes
         try:
             data = await asyncio.to_thread(rec.close)
             if data:
-                async with http.post(f"{SERVER}/voice/recording", params={"id": call_id, "ext": "ogg"}, data=data, headers=SECRET) as r:
+                async with http.post(f"{SERVER}/voice/recording", params={"id": call_id, "ext": "ogg", "from": caller, "direction": call["direction"], "kind": kind}, data=data, headers=SECRET) as r:
                     if r.status != 200:
                         logger.error(f"recording upload: {r.status}")
         except Exception as e:

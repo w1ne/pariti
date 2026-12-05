@@ -10,7 +10,7 @@ import { serve } from "@hono/node-server";
 import { PLAIN } from "./plain.ts";
 import { dailySigned, dialinSecret } from "./daily.ts";
 import { NEGOTIATION_OUTCOME, callInstructions, type Acceptance, type Negotiation, type Retention } from "../web/lib/negotiator.ts";
-import { dealOf, ownerOf, type Call } from "./calls.ts";
+import { dealOf, ownerOf, safeId, type Call } from "./calls.ts";
 import { docId, renderPdf } from "./documents.ts";
 import { cachedPulse, recordErrors } from "./pulse.ts";
 import { health } from "./health.ts";
@@ -494,6 +494,7 @@ async function voiceTool(from: string, name: string, args: any, ref: string): Pr
     // The record of the call (kept even when there is no audio): its audio arrives next, at /voice/recording.
     const c = args.call ?? {};
     const customer = ownerOf(ref, from);
+    console.log(`call ${String(c.id ?? "?").slice(0, 8)} ended: ${c.direction ?? "?"} ${c.kind ?? "?"} …${customer.slice(-4) || "nobody"}, ${c.duration_s ?? "?"}s${customer && typeof c.id === "string" ? "" : " (not saved: no number or id)"}`);
     if (customer && typeof c.id === "string")
       await calls
         .save({ id: c.id, owner: customer, counterpart: String(c.counterpart ?? ""), direction: c.direction, kind: ref.includes("~") ? "negotiation" : c.kind, deal_id: dealOf(ref), started_at: Number(c.started_at) || undefined, duration_s: Number(c.duration_s) || 0, transcript: String(args.transcript ?? ""), summary: String(outcome?.summary ?? ""), outcome })
@@ -543,7 +544,17 @@ app.post("/voice/negotiate", async (c) => {
   }
 });
 app.post("/voice/recording", async (c) => {
-  const call = await calls.attach(c.req.query("id") ?? "", c.req.query("ext") ?? "", Buffer.from(await c.req.arrayBuffer()));
+  const id = c.req.query("id") ?? "";
+  const data = Buffer.from(await c.req.arrayBuffer());
+  let call = await calls.attach(id, c.req.query("ext") ?? "", data);
+  // Every call is kept, whoever it was with: when its record is missing (call_ended did not save it), the
+  // recording makes one, under the number on the line (an unknown caller too, e.g. a verification-code call).
+  if (!call && safeId(id)) {
+    const from = digits(c.req.query("from") ?? "");
+    console.warn(`call ${id.slice(0, 8)}: no record at upload; saving it under …${from.slice(-4) || "unknown"}`);
+    await calls.save({ id, owner: from || "unknown", counterpart: from, direction: c.req.query("direction") === "out" ? "out" : "in", kind: (["daily", "phone", "whatsapp"].includes(c.req.query("kind") ?? "") ? c.req.query("kind") : "phone") as Call["kind"], deal_id: null, started_at: Date.now(), duration_s: 0, transcript: "", summary: "", outcome: null }).catch((e) => console.error("call record:", e));
+    call = await calls.attach(id, c.req.query("ext") ?? "", data);
+  }
   if (call) fillTranscript(call).then(sendCallFiles).catch((e) => console.error("call files:", e.message));
   return call ? c.json({ ok: true }) : c.json({ error: "No such call." }, 404);
 });
