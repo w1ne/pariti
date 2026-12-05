@@ -41,7 +41,7 @@ type Pending =
   | { kind: "offer"; deal?: number; offers: OfferIn[]; at: number }
   | { kind: "call"; deal: number; to: string; customer: string; at: number }
   | { kind: "retention"; brief: RetentionCall; at: number; deal?: number }
-  | { kind: "accept"; deal: number; offer: string; at: number };
+  | { kind: "accept"; deal: number; offer: string; to: string; at: number };
 // A retention script call (call_provider in agent.ts), waiting for the person's tap. Never dialed without it.
 export type RetentionCall = { to: string; customer: string; job: string; language?: string; retention: Retention };
 // An offer as the agent or a call reports it. Amounts come from the other side, never from the model's sums.
@@ -784,8 +784,9 @@ export async function tap(id: string, c: TapCtx): Promise<boolean | string> {
   if (p.kind === "accept") {
     if (b !== "call") return void (await c.send(c.from, t.cancelled)), true;
     const d = c.deals.find((x) => x.id === p.deal);
-    const to = d?.otherPhone ? callableNumber(d.otherPhone) : null;
-    if (!d || !to || !inCallCountry(to)) return void (await c.send(c.from, t.blockedNumber)), true;
+    // Only the number shown on the button, and only while the deal still has that number.
+    const to = callableNumber(p.to);
+    if (!d || !to || !inCallCountry(to) || !d.otherPhone || callableNumber(d.otherPhone) !== to) return void (await c.send(c.from, t.expired)), true;
     if (!c.phone) return void (await c.send(c.from, t.noPhoneLine)), true;
     if (!callAllowed(c.from)) return void (await c.send(c.from, t.tooManyCalls)), true;
     const who = d.other ?? d.what;
@@ -870,8 +871,10 @@ export async function tap(id: string, c: TapCtx): Promise<boolean | string> {
   if (d && callable && inCallCountry(callable) && c.phone) {
     const offer = [o.amount != null ? `${price(o.amount, d.currency, c.lang)} ${t.perMonth}` : cut(o.label, 40), (o.lockInMonths ?? 0) > 0 ? t.lockShort(o.lockInMonths!) : t.noLock, o.permanent === false ? t.tempShort : ""].filter(Boolean).join(", ");
     const n = nonce();
-    (c.state.pending ??= {})[n] = { kind: "accept", deal: d.id, offer, at: Date.now() };
-    await sendRich(c.from, { kind: "buttons", body: t.acceptHow(name, d.other ?? d.what), buttons: [{ id: `a:${n}:call`, title: t.callBack }, { id: `w:${d.id}`, title: t.writeThem }, { id: "x", title: t.notNow }] }, c.send, c.state, c.lang);
+    (c.state.pending ??= {})[n] = { kind: "accept", deal: d.id, offer, to: callable, at: Date.now() };
+    // The number is on the button: the tap approves exactly this number.
+    await sendRich(c.from, { kind: "buttons", body: `${t.acceptHow(name, d.other ?? d.what)}
+📞 ${callable}`, buttons: [{ id: `a:${n}:call`, title: cut(`📞 ${callable}`, LIMITS.buttonTitle) }, { id: `w:${d.id}`, title: t.writeThem }, { id: "x", title: t.notNow }] }, c.send, c.state, c.lang);
     return true;
   }
   await c.agent(`[They picked offer ${name}${o.detail ? ` (${o.detail})` : ""}${p.deal ? ` for deal #${p.deal}` : ""}. Write the short message to ${d?.other ?? "the other side"} accepting exactly this offer, in their language, and show it with approve_draft. Nothing is accepted until they approve.]`);
