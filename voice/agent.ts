@@ -655,7 +655,9 @@ export async function closeLoop(from: string) {
 export async function start(send: Send, phone?: Phone) {
   io = { send, phone };
   await mastra.startWorkers();
-  await mastra.restartAllActiveWorkflowRuns();
+  // Not awaited: it resolves only when every restarted run has finished, and a follow-up sleeps until it is due
+  // (days), so awaiting it kept the server from listening after any restart longer than the 15-second lease.
+  mastra.restartAllActiveWorkflowRuns().catch((e) => console.error("restart workflow runs:", e));
 }
 
 // --- One turn of the agent for one person: what they wrote, or a follow-up that fell due. ---
