@@ -37,7 +37,7 @@ export type Send = ((to: string, body: string, buttons?: string[]) => Promise<un
 // What the agent may do on the phone. The server supplies it.
 export type Phone = {
   callCustomer(to: string): Promise<string>;
-  callOtherSide(brief: { to: string; customer: string; job: string; asks: string[]; for?: string; language?: string; retention?: Retention; acceptance?: Acceptance; anyNumber?: boolean }, report: (text: string, outcome?: any) => void): Promise<string>;
+  callOtherSide(brief: { to: string; customer: string; job: string; asks: string[]; for?: string; language?: string; retention?: Retention; acceptance?: Acceptance; anyNumber?: boolean; deal?: number }, report: (text: string, outcome?: any) => void): Promise<string>;
 };
 
 // --- Memory: one thread per person, keyed by their phone digits. ---
@@ -546,7 +546,8 @@ const callOtherSide = createTool({
     const p = await profile(from);
     const deal = (p.deals ?? []).find((x) => !x.otherPhone && x.other?.toLowerCase() === d.extraction.vendor.name.toLowerCase());
     if (deal) await saveDeals(from, (p.deals ?? []).map((x) => (x === deal ? { ...x, otherPhone: brief.to } : x)));
-    return phone.callOtherSide(brief, (t, o) => void otherSideEnded(from, t, o).catch((e) => console.error("call result:", e)));
+    // The call is stored with its deal (calls.deal_id), so the dashboard shows it in that deal.
+    return phone.callOtherSide({ ...brief, deal: deal?.id ?? (p.deals ?? []).find((x) => x.other?.toLowerCase() === d.extraction.vendor.name.toLowerCase())?.id }, (t, o) => void otherSideEnded(from, t, o).catch((e) => console.error("call result:", e)));
   },
 });
 
@@ -926,7 +927,8 @@ export async function account(from: string) {
     // Newest first. The other side is a deal's provider when its phone number is known, otherwise the number.
     calls: (await calls.list(from)).map(({ audio_path, ...c }) => ({
       ...c,
-      with: (p.deals ?? []).find((d) => d.otherPhone && digits(d.otherPhone) === c.counterpart)?.other ?? "",
+      // deal_id: the deal a negotiation call was about (calls.ts dealOf); the name shown is that deal's provider.
+      with: (c.deal_id != null ? (p.deals ?? []).find((d) => d.id === c.deal_id)?.other : (p.deals ?? []).find((d) => d.otherPhone && digits(d.otherPhone) === c.counterpart)?.other) ?? "",
       audio: !!audio_path,
     })),
     chat: messages

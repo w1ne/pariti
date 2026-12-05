@@ -10,7 +10,7 @@ import { serve } from "@hono/node-server";
 import { PLAIN } from "./plain.ts";
 import { dailySigned, dialinSecret } from "./daily.ts";
 import { NEGOTIATION_OUTCOME, callInstructions, type Acceptance, type Negotiation, type Retention } from "../web/lib/negotiator.ts";
-import { ownerOf, type Call } from "./calls.ts";
+import { dealOf, ownerOf, type Call } from "./calls.ts";
 import { docId, renderPdf } from "./documents.ts";
 import { cachedPulse, recordErrors } from "./pulse.ts";
 import { health } from "./health.ts";
@@ -127,9 +127,10 @@ const asked = new Map<string, { brief: Brief; p: Placed }>(); // WhatsApp: their
 const summaries = new Map<string, string>(); // a customer call's report_outcome summary, until the call ends
 const outcomes = new Map<string, any>(); // every call's report_outcome arguments, until the call ends (kept with its record)
 
-async function ring(brief: Brief, via: "phone" | "whatsapp" | "mock", p: Placed, owner = "", mock?: { provider: string; instructions: string }) {
-  // A negotiation call carries its customer in the ref, so its result still reaches them after a restart.
-  const ref = owner ? `${randomUUID()}~${digits(owner)}` : randomUUID();
+async function ring(brief: Brief, via: "phone" | "whatsapp" | "mock", p: Placed, owner = "", mock?: { provider: string; instructions: string }, deal?: number) {
+  // A negotiation call carries its customer (and its deal, when known) in the ref, so its result still reaches them
+  // after a restart and its record is stored with the deal (calls.ts dealOf).
+  const ref = owner ? `${randomUUID()}~${digits(owner)}${deal != null && Number.isInteger(deal) ? `~${deal}` : ""}` : randomUUID();
   placed.set(ref, p);
   const language = brief.language ?? (hungarian(brief.to) ? "Hungarian" : "English");
   const res = await fetch(`${AGENT}/dial`, {
@@ -211,12 +212,12 @@ const phone: Phone = {
     if (mockTarget(b.to)) {
       const provider = await providerOf({ ...b, to: asked });
       const language = b.language ?? (hungarian(b.to) ? "Hungarian" : "English"); // as ring() picks it
-      await ring(b, "mock", p, b.for, { provider, instructions: mockPersona(provider, language) });
+      await ring(b, "mock", p, b.for, { provider, instructions: mockPersona(provider, language) }, b.deal);
       return `The call to ${provider} (a mock provider, for testing) is being placed. The customer gets the result when it ends.`;
     }
     // A real phone line rings anyone; WhatsApp only people who agreed to be called.
     if (PHONE) {
-      await ring(b, "phone", p, b.for);
+      await ring(b, "phone", p, b.for, undefined, b.deal);
       return "The call is being placed from our number. The customer gets the result when it ends.";
     }
     return viaWhatsapp(b, p);
@@ -454,7 +455,7 @@ async function voiceTool(from: string, name: string, args: any, ref: string): Pr
     const customer = ownerOf(ref, from);
     if (customer && typeof c.id === "string")
       await calls
-        .save({ id: c.id, owner: customer, counterpart: String(c.counterpart ?? ""), direction: c.direction, kind: ref.includes("~") ? "negotiation" : c.kind, started_at: Number(c.started_at) || undefined, duration_s: Number(c.duration_s) || 0, transcript: String(args.transcript ?? ""), summary: String(outcome?.summary ?? ""), outcome })
+        .save({ id: c.id, owner: customer, counterpart: String(c.counterpart ?? ""), direction: c.direction, kind: ref.includes("~") ? "negotiation" : c.kind, deal_id: dealOf(ref), started_at: Number(c.started_at) || undefined, duration_s: Number(c.duration_s) || 0, transcript: String(args.transcript ?? ""), summary: String(outcome?.summary ?? ""), outcome })
         .catch((e) => console.error("call record:", e));
     // A negotiation call that ended before report_outcome (they hung up): report it from the transcript.
     if (p && !p.customer && (placed.has(ref) || owner) && !reported.has(ref)) p.report(`No outcome was recorded. Transcript:\n${String(args.transcript ?? "").slice(-8000)}`);
@@ -491,7 +492,9 @@ app.post("/voice/negotiate", async (c) => {
   const b = await body(c);
   const owner = digits(String(b.for ?? ""));
   if (!owner || !b.to) return c.json({ error: "for and to are needed" }, 400);
-  const brief = { to: String(b.to), customer: String(b.customer ?? "the customer"), job: String(b.job ?? ""), asks: Array.isArray(b.asks) ? b.asks.map(String) : [], for: owner };
+  // The deal: given, or the customer's open deal with the named provider.
+  const deal = Number.isInteger(b.deal) ? Number(b.deal) : b.provider ? ((await profile(owner)).deals ?? []).find((d) => d.other?.toLowerCase() === String(b.provider).toLowerCase() && !["agreed", "no_deal", "dropped"].includes(d.status))?.id : undefined;
+  const brief = { to: String(b.to), customer: String(b.customer ?? "the customer"), job: String(b.job ?? ""), asks: Array.isArray(b.asks) ? b.asks.map(String) : [], for: owner, deal };
   try {
     return c.json({ result: await phone.callOtherSide(brief, (t, o) => void otherSideEnded(owner, t, o).catch((e) => console.error("call result:", e))) });
   } catch (e) {

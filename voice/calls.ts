@@ -19,6 +19,7 @@ export type Call = {
   summary: string;
   outcome: unknown;
   audio_path: string;
+  deal_id: number | null; // the deal a negotiation call was about (its ref), else null
 };
 export type CallInput = Partial<Omit<Call, "owner" | "audio_path">> & { owner: string };
 
@@ -30,6 +31,11 @@ export const safeId = (id: string) => /^[A-Za-z0-9-]{8,64}$/.test(id);
 export function ownerOf(ref: string, from: string) {
   return digits(ref.includes("~") ? ref.split("~")[1] : from);
 }
+// The deal of a negotiation call: its ref is `<uuid>~<customerDigits>~<dealId>` when the caller knew the deal.
+export function dealOf(ref: string) {
+  const n = ref.split("~")[2];
+  return n && /^\d{1,9}$/.test(n) ? Number(n) : null;
+}
 
 export function callStore(dir: string) {
   const files = join(dir, "calls");
@@ -38,18 +44,20 @@ export function callStore(dir: string) {
   const ready = db.execute(
     `CREATE TABLE IF NOT EXISTS calls (id TEXT PRIMARY KEY, owner TEXT NOT NULL, counterpart TEXT NOT NULL DEFAULT '', direction TEXT NOT NULL DEFAULT 'in', kind TEXT NOT NULL DEFAULT 'phone',
       started_at INTEGER NOT NULL, duration_s INTEGER NOT NULL DEFAULT 0, transcript TEXT NOT NULL DEFAULT '', summary TEXT NOT NULL DEFAULT '', outcome TEXT, audio_path TEXT NOT NULL DEFAULT '')`,
-  ).then(() => db.execute("CREATE INDEX IF NOT EXISTS calls_owner ON calls (owner, started_at)"));
-  const row = (r: any): Call => ({ ...r, outcome: r.outcome ? JSON.parse(r.outcome) : null, started_at: Number(r.started_at), duration_s: Number(r.duration_s) });
+  ).then(() => db.execute("CREATE INDEX IF NOT EXISTS calls_owner ON calls (owner, started_at)"))
+    // Added later: the deal a call was about. Nullable, so older rows stay as they are.
+    .then(() => db.execute("ALTER TABLE calls ADD COLUMN deal_id INTEGER").catch((e) => { if (!/duplicate column/i.test(String(e?.message))) throw e; }));
+  const row = (r: any): Call => ({ ...r, outcome: r.outcome ? JSON.parse(r.outcome) : null, started_at: Number(r.started_at), duration_s: Number(r.duration_s), deal_id: r.deal_id == null ? null : Number(r.deal_id) });
 
   return {
     async save(c: CallInput) {
       await ready;
       const id = c.id && safeId(c.id) ? c.id : crypto.randomUUID();
       await db.execute({
-        sql: `INSERT OR REPLACE INTO calls (id, owner, counterpart, direction, kind, started_at, duration_s, transcript, summary, outcome, audio_path)
-              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE((SELECT audio_path FROM calls WHERE id = ?), ''))`,
+        sql: `INSERT OR REPLACE INTO calls (id, owner, counterpart, direction, kind, started_at, duration_s, transcript, summary, outcome, deal_id, audio_path)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE((SELECT audio_path FROM calls WHERE id = ?), ''))`,
         args: [id, digits(c.owner), digits(c.counterpart ?? ""), c.direction === "out" ? "out" : "in", c.kind ?? "phone", c.started_at ?? Date.now(), Math.round(c.duration_s ?? 0),
-          c.transcript ?? "", c.summary ?? "", c.outcome == null ? null : JSON.stringify(c.outcome), id],
+          c.transcript ?? "", c.summary ?? "", c.outcome == null ? null : JSON.stringify(c.outcome), c.deal_id ?? null, id],
       });
       return id;
     },

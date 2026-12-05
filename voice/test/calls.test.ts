@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { callStore, ownerOf } from "../calls.ts";
+import { callStore, dealOf, ownerOf } from "../calls.ts";
 
 const store = () => callStore(mkdtempSync(join(tmpdir(), "pariti-calls-")));
 
@@ -49,4 +49,17 @@ test("saving again keeps the audio, and deleting removes row and file", async ()
   assert.ok(await s.remove(id, "36201234567"));
   assert.equal(await s.get(id, "36201234567"), null);
   assert.equal(await s.audio(id, "36201234567"), null);
+});
+
+test("a negotiation call is stored with the deal named in its ref", async () => {
+  const s = callStore(mkdtempSync(join(tmpdir(), "calls-")));
+  assert.equal(dealOf("3f2a~36201234567~4"), 4);
+  assert.equal(dealOf("3f2a~36201234567"), null);
+  assert.equal(dealOf("3f2a"), null);
+  assert.equal(dealOf("3f2a~36201234567~x; DROP"), null);
+  await s.save({ id: "call-with-deal-1", owner: "36201234567", kind: "negotiation", deal_id: dealOf("3f2a~36201234567~4") });
+  await s.save({ id: "call-without-deal", owner: "36201234567", kind: "phone" });
+  const list = await s.list("36201234567");
+  assert.equal(list.find((c) => c.id === "call-with-deal-1")?.deal_id, 4);
+  assert.equal(list.find((c) => c.id === "call-without-deal")?.deal_id, null);
 });

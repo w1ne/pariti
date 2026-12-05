@@ -41,6 +41,7 @@ console.log(
   (
     await post("/voice/negotiate", {
       for: CUSTOMER,
+      provider: PROVIDER, // the server stores the call with this deal
       to: "+3612651234",
       customer: "Kiss Anna",
       job: `${PROVIDER} ${WHAT}, ${COST}, the loyalty period has ended. Kiss Anna wants to pay less.`,
@@ -64,6 +65,7 @@ if (call) {
   console.log(`  outcome: ${call.outcome}`);
   console.log("  transcript:\n    " + String(call.transcript).split("\n").join("\n    "));
   check("kind is negotiation", call.kind === "negotiation");
+  check("stored with its deal", call.deal_id != null);
   check("transcript has both voices", /^Pariti:/m.test(call.transcript) && /^Them:/m.test(call.transcript));
   check("audio file is there", size > 10_000);
 }

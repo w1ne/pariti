@@ -702,7 +702,7 @@ export type TapCtx = {
   setName(name: string): Promise<void>;
   agent(note: string): Promise<unknown>; // wake the agent with a note, if it is free
   // The existing call_other_side path (Phone.callOtherSide in whatsapp.ts); absent where calls are not possible.
-  call?: (brief: { to: string; customer: string; job: string; asks: string[] }, report: (text: string, outcome?: any) => void) => Promise<string>;
+  call?: (brief: { to: string; customer: string; job: string; asks: string[]; deal?: number }, report: (text: string, outcome?: any) => void) => Promise<string>;
   phone?: Phone;
 };
 
@@ -793,7 +793,7 @@ export async function tap(id: string, c: TapCtx): Promise<boolean | string> {
     await c.send(c.from, t.calling(who));
     try {
       await c.phone.callOtherSide(
-        { to, customer: c.name ?? "the customer", job: `the offer for ${d.what}`, asks: [], for: c.from.replace(/\D/g, ""), acceptance: { provider: who, offer: p.offer }, anyNumber: true },
+        { to, customer: c.name ?? "the customer", job: `the offer for ${d.what}`, asks: [], for: c.from.replace(/\D/g, ""), acceptance: { provider: who, offer: p.offer }, anyNumber: true, deal: d.id },
         (text, outcome) => void A.otherSideEnded(c.from, text, outcome).catch((e) => console.error("call result:", e)),
       );
     } catch (e) {
@@ -811,7 +811,7 @@ export async function tap(id: string, c: TapCtx): Promise<boolean | string> {
     try {
       // The person approved this exact number and brief: only now may it pass the test lock (anyNumber).
       const dealId = p.deal;
-      const result = await c.phone.callOtherSide({ ...p.brief, to, asks: [], for: c.from.replace(/\D/g, ""), anyNumber: true }, (text, outcome) =>
+      const result = await c.phone.callOtherSide({ ...p.brief, to, asks: [], for: c.from.replace(/\D/g, ""), anyNumber: true, deal: dealId }, (text, outcome) =>
         void (dealId != null ? reportedCall(c.from, dealId, text, outcome, c.send, c.phone) : A.otherSideEnded(c.from, text, outcome)).catch((e) => console.error("call result:", e)),
       );
       if (dealId != null) await c.setDeal(dealId, { status: "negotiating" });
@@ -835,7 +835,7 @@ export async function tap(id: string, c: TapCtx): Promise<boolean | string> {
     try {
       // Its result comes back later: with several offers, as the offers card and a choice.
       // The result comes much later: it works on fresh state from storage, not on this tap's.
-      result = await c.call({ to, customer: p.customer, job: brief.job, asks: brief.asks }, (text, outcome) =>
+      result = await c.call({ to, customer: p.customer, job: brief.job, asks: brief.asks, deal: d.id }, (text, outcome) =>
         void reportedCall(c.from, d.id, text, outcome, c.send, c.phone).catch((e) => console.error("call result:", e)),
       );
     } catch (e) {
