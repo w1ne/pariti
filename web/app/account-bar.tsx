@@ -1,7 +1,7 @@
 "use client";
 
 // A thin bar at the top of every page rendered by the app (the home page is a plain HTML file).
-// There is no sign-in form: the account is the WhatsApp number, and Pariti sends the sign-in link there.
+// Sign-in and sign-up are on /app. WhatsApp people can also sign in with the link Pariti sends there.
 import { Show, UserButton } from "@clerk/nextjs";
 
 export function AccountBar() {

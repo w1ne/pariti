@@ -2,9 +2,10 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { AccountView, type Account } from "../settings/account";
-import { WhatsappFirst } from "./whatsapp-first";
+import { Chat } from "./chat";
 
-// Everything Pariti keeps for the signed-in person. A signed-in user that did not come from WhatsApp has no data.
+// The signed-in person's Pariti: the chat, then everything Pariti keeps for them.
+// People who signed up here get a website account on the first visit; WhatsApp people see the same conversation as there.
 export function Dashboard() {
   const [a, setA] = useState<(Account & { linked: true }) | { linked: false } | null>(null);
   const [error, setError] = useState("");
@@ -32,5 +33,11 @@ export function Dashboard() {
 
   if (error && !a) return <main className="page py-16">{error}</main>;
   if (!a) return <main className="page py-16 text-muted">Loading…</main>;
-  return a.linked ? <AccountView a={a} change={change} justConnected={justConnected} callMe={callMe} /> : <WhatsappFirst />;
+  // Everything was deleted (and the website account with it).
+  if (!a.linked) return <main className="page py-16">Deleted. <a className="link" href="/">Back to Pariti</a></main>;
+  return (
+    <AccountView a={a} change={change} justConnected={justConnected} callMe={callMe}>
+      <Chat history={a.chat} web={a.web} />
+    </AccountView>
+  );
 }
