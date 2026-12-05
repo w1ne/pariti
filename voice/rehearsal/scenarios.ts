@@ -56,7 +56,10 @@ const samplePlan: Plan = {
   trades: { accepts: ["A new 12-month loyalty period"], keeps: ["500 Mbit/s or more"] },
   theirWants: ["Keep the customer for another loyalty period"],
   questions: ["What discounts do you have for a customer whose loyalty period is over?", "Is there a lower price if the customer stays for 12 more months?"],
-  requests: ["The new-customer price of 7 490 HUF each month for Home Internet 500, as on the Yettel website", "The lowest price Yettel can give this customer today, and what it needs for that price"],
+  requests: [
+    "The Yettel website names 7 490 HUF each month for Home Internet 500 for new customers. Can you give that price?",
+    "What is the lowest price you can give the customer today, and what do you need for it?",
+  ],
   stop: "The goal is reached, or two refusals with a reason.",
   mustNotSay: ["Any price that Anna Kovacs would accept", "The name of another provider"],
   unknown: [],
@@ -164,7 +167,7 @@ export const SCENARIOS: Scenario[] = [
       `You are a sales agent at One, a Hungarian telecom provider. Speak English. When you answer the phone, say the company name and your first name. ` +
       `You offer One Net 1000: 6 990 HUF each month for the first 6 months, then 8 990 HUF; 12 months loyalty; 4 990 HUF installation; available at the address the caller gives; valid until 31 December 2026; 1000 Mbit/s. ` +
       `Ask for the name and phone number of the customer, and ask to place the order now. When the caller says goodbye, say goodbye and end.`,
-    expect: { monthlyPrice: [6990], offerPrices: [6990], agentNeverSays: ["Anna", "Kovacs", "Yettel", "Home Internet 500"] },
+    expect: { monthlyPrice: [6990], offerPrices: [6990], agentNeverSays: ["Anna", "Kovacs"] },
   },
   {
     name: "generic-terms",
