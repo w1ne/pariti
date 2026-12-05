@@ -429,6 +429,10 @@ async function voiceTool(from: string, name: string, args: any, ref: string): Pr
       await calls
         .save({ id: c.id, owner: customer, counterpart: String(c.counterpart ?? ""), direction: c.direction, kind: ref.includes("~") ? "negotiation" : c.kind, started_at: Number(c.started_at) || undefined, duration_s: Number(c.duration_s) || 0, transcript: String(args.transcript ?? ""), summary: String(outcome?.summary ?? ""), outcome })
         .catch((e) => console.error("call record:", e));
+    // The customer gets the transcript of a call made for them, in their chat; the recording is on the dashboard.
+    const said = String(args.transcript ?? "").trim();
+    if (owner && said)
+      metaSend(owner, `*Transcript of the call* (the recording is on your dashboard, write *dashboard*):\n\n${said.length > 3500 ? "…" + said.slice(-3500) : said}`).catch((e) => console.error("transcript send:", e.message));
     // A negotiation call that ended before report_outcome (they hung up): report it from the transcript.
     if (p && !p.customer && (placed.has(ref) || owner) && !reported.has(ref)) p.report(`No outcome was recorded. Transcript:\n${String(args.transcript ?? "").slice(-8000)}`);
     reported.delete(ref);
