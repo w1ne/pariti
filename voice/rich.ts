@@ -598,7 +598,7 @@ async function towardsCall(d: Deal, c: TapCtx) {
   const cost = dealCost(d, c.lang) || "?";
   const max = d.maxPrice != null ? price(d.maxPrice, d.currency, c.lang) : undefined;
   if (d.amount != null)
-    await sendCard(c.from, { kind: "plan", ...base(d, c.lang), amount: d.amount, walkAway: d.maxPrice, channel: "call", steps: d.goal === "cancel" ? t.cancelSteps(d.other ?? d.what, c.name) : t.planSteps(d.other ?? d.what, c.name, cost, max) }, c.send);
+    await sendCard(c.from, { kind: "plan", ...base(d, c.lang), amount: d.amount, target: d.target, walkAway: d.maxPrice, channel: "call", steps: d.goal === "cancel" ? t.cancelSteps(d.other ?? d.what, c.name) : t.planSteps(d.other ?? d.what, c.name, cost, max) }, c.send);
   await sendRich(c.from, callCard(c.state, c.lang, d, c.name), c.send, c.state, c.lang);
 }
 
