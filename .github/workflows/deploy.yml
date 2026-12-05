@@ -33,11 +33,12 @@ jobs:
       - if: github.ref_name == 'dev'
         run: |
           npx wrangler deploy --env dev
-          node -e 'const s={GEMINI_API_KEY:process.env.G,VOICE_SECRET:process.env.V,CLERK_SECRET_KEY:process.env.C,VOICE_URL:"https://pariti-dev.162-19-181-210.sslip.io"}; console.log(JSON.stringify(Object.fromEntries(Object.entries(s).filter(([,v])=>v))))' | npx wrangler secret bulk --env dev
+          node -e 'const s={GEMINI_API_KEY:process.env.G,VOICE_SECRET:process.env.V,CLERK_SECRET_KEY:process.env.C,ADMIN_EMAILS:process.env.A,VOICE_URL:"https://pariti-dev.162-19-181-210.sslip.io"}; console.log(JSON.stringify(Object.fromEntries(Object.entries(s).filter(([,v])=>v))))' | npx wrangler secret bulk --env dev
         env:
           G: ${{ secrets.GEMINI_API_KEY }}
           V: ${{ secrets.VOICE_SECRET }}
           C: ${{ secrets.CLERK_SECRET_KEY }}
+          A: ${{ secrets.ADMIN_EMAILS }} # who may open /admin (web/lib/admin.ts); kept out of the public repo
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: 53f45abe9550f62856af4475880e0a77
       - if: github.ref_name == 'main'
@@ -48,10 +49,11 @@ jobs:
       # The Worker's secrets come from the repository's secrets.
       # Empty values are left out, so a missing secret does not overwrite one set by hand.
       - if: github.ref_name == 'main'
-        run: node -e 'const s={GEMINI_API_KEY:process.env.G,VOICE_SECRET:process.env.V,CLERK_SECRET_KEY:process.env.C,VOICE_URL:"https://pariti.162-19-181-210.sslip.io"}; console.log(JSON.stringify(Object.fromEntries(Object.entries(s).filter(([,v])=>v))))' | npx wrangler secret bulk
+        run: node -e 'const s={GEMINI_API_KEY:process.env.G,VOICE_SECRET:process.env.V,CLERK_SECRET_KEY:process.env.C,ADMIN_EMAILS:process.env.A,VOICE_URL:"https://pariti.162-19-181-210.sslip.io"}; console.log(JSON.stringify(Object.fromEntries(Object.entries(s).filter(([,v])=>v))))' | npx wrangler secret bulk
         env:
           G: ${{ secrets.GEMINI_API_KEY }}
           V: ${{ secrets.VOICE_SECRET }}
           C: ${{ secrets.CLERK_LIVE_SECRET_KEY || secrets.CLERK_SECRET_KEY }}
+          A: ${{ secrets.ADMIN_EMAILS }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: 53f45abe9550f62856af4475880e0a77
