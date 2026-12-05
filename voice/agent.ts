@@ -1117,5 +1117,5 @@ export async function voiceAct(from: string, name: string, args: any, send: Send
   if (name === "web_search") return webSearch(String(args?.query ?? "")).catch((e) => `Failed: ${e instanceof Error ? e.message : e}`);
   const g = (await googleTools(from, [...GOOGLE_READ, ...GOOGLE_WRITE]))[name];
   if (g) return JSON.stringify(await g.execute!(args, {} as any)).slice(0, 20000);
-  return name.startsWith("G") ? "Google is not connected: tell them to write 'settings' and connect Google." : "Unknown tool.";
+  return name.startsWith("G") ? "Google is not connected: tell them to write 'dashboard' and connect Google there." : "Unknown tool.";
 }

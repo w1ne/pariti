@@ -5,7 +5,7 @@
 // The person is the seeded DEMO person (scripts/seed-demo.ts); chats go to voice/.data/fake-meta-chats.json.
 //
 //   node scripts/fake-meta.ts                 type messages yourself (see "help")
-//   node scripts/fake-meta.ts demo            my deals → pick Yettel → Negotiate → Write to them → Approve
+//   node scripts/fake-meta.ts demo            deals → pick Yettel → Negotiate → Write to them → Approve
 //   node scripts/fake-meta.ts edit            … → Edit → the change → Approve v2 → Cancel an old button
 //   node scripts/fake-meta.ts call            … → Negotiate → Call them → the number → call card → Approve call
 //   node scripts/fake-meta.ts call-result     … → Approve call → they allow the call → a call result with 2 offers → offers card
@@ -288,14 +288,14 @@ const step = async (f: () => Promise<unknown>) => {
 };
 const flows: Record<string, () => Promise<void>> = {
   async demo() {
-    await step(() => say(HU ? "szerződéseim" : "my deals"));
+    await step(() => say("deals"));
     await step(() => tapOn("Yettel"));
     await step(() => tapOn(1)); // Negotiate
     await step(() => tapOn(2)); // Write to them
     await step(() => tapOn(1)); // Approve
   },
   async call() {
-    await step(() => say(HU ? "szerződéseim" : "my deals"));
+    await step(() => say("deals"));
     await step(() => tapOn("Yettel"));
     await step(() => tapOn(1)); // Negotiate
     await step(() => tapOn(1)); // Call them: no number on the deal yet
@@ -313,12 +313,12 @@ const flows: Record<string, () => Promise<void>> = {
     await step(() => tapOn(1)); // Approve the yes
   },
   async "demo-command"() {
-    // DEMO_COMMAND=1 (the dev server): "demo" loads the five DEMO deals into the person's own list, "demo off" removes only them.
+    // "demo" (on unless DEMO_COMMAND=0) loads the five DEMO deals into the person's own list, "demo off" removes only them.
     await step(() => say("demo off"));
     await step(() => say("demo"));
   },
   async edit() {
-    await step(() => say(HU ? "szerződéseim" : "my deals"));
+    await step(() => say("deals"));
     await step(() => tapOn("Yettel"));
     await step(() => tapOn(1)); // Negotiate
     await step(() => tapOn(2)); // Write to them
@@ -331,7 +331,7 @@ const flows: Record<string, () => Promise<void>> = {
     await step(() => tapOn(3));
   },
   async busy() {
-    await step(() => say(HU ? "szerződéseim" : "my deals"));
+    await step(() => say("deals"));
     await step(() => tapOn("n8n"));
     await step(() => tapOn(1)); // Negotiate
     await step(() => tapOn(2)); // Write to them → draft with Approve
@@ -348,7 +348,7 @@ const flows: Record<string, () => Promise<void>> = {
     // The Twilio path: a plain sender without buttons. Messages print as WhatsApp text.
     const plain = async (to: string, body: string) => console.log(`\n${bold("← Pariti")} ${dim("[Twilio text]")}\n${body.replace(/^/gm, "  ")}`);
     const send = (body: string) => (console.log(`\n${bold("→ You")}  ${body}`), whatsapp({ From: DEMO_NUMBER, Body: body, NumMedia: "0" }, plain));
-    await send(HU ? "szerződéseim" : "my deals");
+    await send("deals");
     await send("1"); // Yettel
     await send("1"); // Negotiate
     await send("2"); // Write to them

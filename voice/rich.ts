@@ -90,7 +90,7 @@ const T = {
     approved: "Approved. Here is the exact message: forward it, or copy and send it yourself.",
     editAsk: "What should I change? Write it in your own words.",
     cancelled: "Cancelled. Nothing was sent.",
-    expired: "That button has expired or was already used. Write “my deals” to start again.",
+    expired: "That button has expired or was already used. Write *deals* to start again.",
     offerHeader: "Pick one",
     offerFooter: "Your tap is only your choice. Nothing is accepted for you.",
     decline: "Decline both",
@@ -172,7 +172,7 @@ const T = {
     approved: "Jóváhagyva. Ez a pontos üzenet: továbbíthatod, vagy másold ki és küldd el te magad.",
     editAsk: "Mit változtassak? Írd le a saját szavaiddal.",
     cancelled: "Megszakítva. Semmi nem ment el.",
-    expired: "Ez a gomb lejárt vagy már használtad. Írd be: „szerződéseim”, és kezdjük újra.",
+    expired: "Ez a gomb lejárt vagy már használtad. Írd be: *deals*, és kezdjük újra.",
     offerHeader: "Válassz",
     offerFooter: "A gomb csak a választásod. Semmit nem fogadok el helyetted.",
     decline: "Egyik sem",
@@ -978,10 +978,11 @@ export const HANDS_OVER = new Set(["show_deals", "approve_draft", "offer_choice"
 export const RICH_PROMPT = `Buttons and lists: show_deals shows their deals as a tappable list (also to ask which one to work on): offers waiting, contracts, deals won, and a row that opens their pariti.co dashboard. Use it whenever they ask to see their contracts, deals, offers or bills. Every message meant for the other side goes through approve_draft, written in English: they approve it with a tap, never by typing yes, and nothing reaches the other side before that. When there are two options, use offer_choice. A note like [Tapped …] means they tapped a button; act on it. Hungarian mobile operators are Yettel, Telekom and One (One is the former Vodafone Hungary: never call it Vodafone).`;
 
 // Typed commands that show the deals list.
-export const DEALS_COMMAND = /^((show( me)?( all)?( my)? )?(deals|contracts|offers|bills)|my (deals|contracts|offers|bills)|show|menu|mutasd|menü|ajánlatok|szerződéseim|szerződések|előfizetéseim)[.!]?$/i;
+// The commands code answers by itself, one word each: deals, dashboard, demo, demo off, new. Anything else goes to the agent.
+export const DEALS_COMMAND = /^deals[.!]?$/i;
 
 // --- Demo deals: "demo" loads five clearly labelled DEMO deals into the person's own list, "demo off" removes only them.
-// Only with DEMO_COMMAND=1 (the dev server), so testers have deals to show without real contracts.
+// On unless DEMO_COMMAND=0: a person can load clearly marked demo deals into their own list, and remove only them.
 export const DEMO_DEALS: Omit<Deal, "id">[] = [
   { demo: true, what: "mobile plan 20 GB", other: "Yettel", cost: "9 990 Ft a month", amount: 9990, currency: "HUF", period: "month", status: "found", goal: "negotiate" },
   { demo: true, what: "home internet", other: "Telekom", cost: "12 990 Ft a month", amount: 12990, currency: "HUF", period: "month", renews: "March 2027 (loyalty ends)", status: "found", goal: "remind" },
@@ -989,7 +990,7 @@ export const DEMO_DEALS: Omit<Deal, "id">[] = [
   { demo: true, what: "subscription", other: "Make.com", cost: "$29 a month", amount: 29, currency: "USD", period: "month", status: "found", goal: "cancel" },
   { demo: true, what: "freelance retainer (income)", other: "Client (demo)", cost: "400 000 Ft a month", amount: 400000, currency: "HUF", period: "month", status: "found", goal: "negotiate" },
 ];
-export const DEMO_COMMAND = /^demo( off| ki)?[.!]?$/i;
+export const DEMO_COMMAND = /^demo( off)?[.!]?$/i;
 export async function loadDemo(from: string) {
   const deals = (await A.dealsOf(from)).filter((d) => !d.demo);
   let id = Math.max(0, ...deals.map((d) => d.id));
@@ -1049,14 +1050,14 @@ export async function first(p: Record<string, string>, send: Send, phone?: Phone
   const media = Number(p.NumMedia ?? 0) > 0;
   const peek: RichState = (await A.meta(from)).rich ?? {};
   const reply = p.Reply ?? (media ? undefined : numbered(peek, body));
-  const demo = process.env.DEMO_COMMAND === "1" && DEMO_COMMAND.test(body);
+  const demo = process.env.DEMO_COMMAND !== "0" && DEMO_COMMAND.test(body);
   if (!reply && !demo && !DEALS_COMMAND.test(body) && !peek.editing && !peek.awaiting) return undefined; // nothing for us
   await A.setMeta(from, { lastHeard: Date.now() });
   const { ctx, lang, save, ran } = await context(from, send, phone, p.ProfileName);
   let state = ctx.state;
   const t = T[lang];
   if (demo) {
-    const off = /off|ki/i.test(body);
+    const off = /off/i.test(body);
     await (off ? removeDemo(from) : loadDemo(from));
     await send(from, off ? t.demoOff : t.demoOn);
     if (!off) await richAct("show_deals", {}, { from, lang, state, deals: await A.dealsOf(from), send });

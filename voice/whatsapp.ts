@@ -254,7 +254,7 @@ export async function whatsapp(p: Record<string, string>, send: Send, phone?: Ph
   const from = p.From;
   // Read ticks and "typing…" at once, so they see Pariti is on it (Meta clears it on our reply or after 25 s).
   if (p.Id) graph("messages", { status: "read", message_id: p.Id, typing_indicator: { type: "text" } }).catch(() => {});
-  // voice/rich.ts first: taps on its buttons and lists, "my deals", the demo command, the change after Edit,
+  // voice/rich.ts first: taps on its buttons and lists, "deals", the demo command, the change after Edit,
   // a phone number it asked for. They are answered by code, even while the agent is busy.
   const quick = await R.first(p, send, phone).catch((e) => (console.error("rich:", e), undefined));
   if (quick === true) return;
@@ -276,14 +276,14 @@ export async function whatsapp(p: Record<string, string>, send: Send, phone?: Ph
       A.setDocument(from, { files });
       text = `[The customer attached ${n} file(s): ${files.map((f) => f.type).join(", ")}]\n${text}`;
     } else if (text.length > 300 && !text.startsWith("[")) A.setDocument(from, { pasted: text }); // a [Tapped …] note is not a document
-    if (/^(dashboard|settings|account|beállítások|my data)$/i.test(text)) {
+    if (/^dashboard[.!]?$/i.test(text)) {
       if (A.clerkOn()) {
         const link = await A.dashboardLink(from).catch((e) => (console.error("dashboard link:", e.message), ""));
         if (link) return await send(from, `Your Pariti dashboard: ${link}\nIt works for 7 days. Write *dashboard* any time for a new one.`);
       }
       return await send(from, `Your settings and everything I keep about you: ${settingsLink(from)}\nThe link is only for you and works for ${LINK_DAYS} days.`);
     }
-    if (/^(new|reset|start over)$/i.test(text)) {
+    if (/^new[.!]?$/i.test(text)) {
       await A.clearChat(from);
       return await send(from, "Cleared. Send me the next document.");
     }

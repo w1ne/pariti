@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import "../agent.ts"; // loads rich.ts in the order the server does
-import { DEALS_COMMAND, dealCard, dealsList, sameCurrency } from "../rich.ts";
+import { DEALS_COMMAND, DEMO_COMMAND, dealCard, dealsList, sameCurrency } from "../rich.ts";
 import type { Deal } from "../agent.ts";
 
 const deals: Deal[] = [
@@ -39,8 +39,9 @@ test("a deal with offers shows See offers; a won deal shows the dashboard", () =
   assert.equal((dealCard(deals[1], "English") as any).buttons[0].id, "n:2");
 });
 
-test("ways to ask for the list, and Ft is HUF", () => {
-  for (const s of ["show", "show my deals", "Show me my contracts", "my offers", "contracts", "menu", "mutasd", "szerződéseim"]) assert.ok(DEALS_COMMAND.test(s), s);
-  assert.ok(!DEALS_COMMAND.test("show me how to cancel"));
+test("one command each, and Ft is HUF", () => {
+  for (const s of ["deals", "Deals", "deals."]) assert.ok(DEALS_COMMAND.test(s), s);
+  for (const s of ["show", "menu", "my deals", "show me my contracts", "szerződéseim"]) assert.ok(!DEALS_COMMAND.test(s), s); // these go to the agent
+  assert.ok(DEMO_COMMAND.test("demo") && DEMO_COMMAND.test("demo off") && !DEMO_COMMAND.test("demo ki"));
   assert.ok(sameCurrency("Ft", "HUF") && sameCurrency("forint", "huf") && !sameCurrency("EUR", "HUF"));
 });
