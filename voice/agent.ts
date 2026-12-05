@@ -3,7 +3,7 @@
 // Our own code here is the prompt and the tools that are Pariti's own work.
 
 import { mkdirSync } from "node:fs";
-import { randomInt } from "node:crypto";
+import { randomInt, randomUUID } from "node:crypto";
 import { Mastra } from "@mastra/core";
 import { Agent } from "@mastra/core/agent";
 import type { ProcessOutputResultArgs } from "@mastra/core/processors";
@@ -83,6 +83,9 @@ const memory = new Memory({
 });
 
 export const digits = (from: string) => from.replace(/\D/g, "");
+// People who signed up on the website have no phone number. Their key is "0" and 14 random digits: no phone number
+// starts with 0 in international form, so it can never collide with a WhatsApp number, and code keyed by digits works unchanged.
+export const isWeb = (from: string) => digits(from).startsWith("0");
 const threadOf = (from: string) => `chat-${digits(from)}`;
 const where = (from: string) => ({ threadId: threadOf(from), resourceId: digits(from) });
 
@@ -312,6 +315,22 @@ async function readReply(from: string, theirs: string) {
     .join("\n\n");
 }
 
+// --- The website chat (voice/server.ts /web/chat). While a chat request is open, what Pariti sends goes into its
+// response stream. A message sent outside a turn (a call's result, Google connected) is saved in their thread,
+// and the page shows it from history. Inside a turn the agent's own words are saved by Mastra already.
+const live = new Map<string, (text: string, buttons?: string[]) => void>();
+export function openWebChat(from: string, write: (text: string, buttons?: string[]) => void) {
+  live.set(digits(from), write);
+  return () => live.get(digits(from)) === write && live.delete(digits(from));
+}
+export async function webSend(to: string, body: string, buttons?: string[]) {
+  const write = live.get(digits(to));
+  if (write) return write(body, buttons);
+  if (busy(to)) return; // a follow-up turn: its words are in the thread already
+  await thread(to);
+  await memory.saveMessages({ messages: [{ id: randomUUID(), role: "assistant", createdAt: new Date(), ...where(to), content: { format: 2, parts: [{ type: "text", text: body }] } } as any] });
+}
+
 // --- Tools. Each run carries who it is for, and how to reach them, in its request context. ---
 type Who = { from: string; send: Send; phone?: Phone };
 const who = (c: { requestContext?: RequestContext }) => c.requestContext!.get("who") as Who;
@@ -427,6 +446,7 @@ const callCustomer = createTool({
   inputSchema: none,
   execute: async (_, c) => {
     const { from, phone } = who(c);
+    if (isWeb(from)) return "FAILED: they use Pariti in the website chat and have no phone number here. They can talk to you by voice at pariti.co/talk.";
     if (!phone) return "FAILED: phone calls are not available.";
     return phone.callCustomer("+" + digits(from)).catch((e) => `FAILED: ${e instanceof Error ? e.message : e}`);
   },
@@ -522,6 +542,11 @@ Write like a person on WhatsApp: short, in the customer's language, no headings.
 
 ${R.RICH_PROMPT}`;
 
+// For people in the website chat instead of WhatsApp.
+const WEB_NOTE = `
+
+This person writes to you in the chat on the Pariti website, not WhatsApp. They signed up there, so there is nothing to sign up for either. Buttons and lists work the same. They attach bills with the paperclip next to the message box. You cannot phone them: for a voice talk, send them to pariti.co/talk. Everything else, including calling the other side, works as on WhatsApp; results show up in this chat.`;
+
 // After every turn: a deal that is still open and has no follow-up planned gets one in two days.
 const loopIsClosed = {
   id: "every-open-deal-has-a-follow-up",
@@ -535,7 +560,7 @@ const loopIsClosed = {
 const agent = new Agent({
   id: "pariti",
   name: "Pariti",
-  instructions: () => `${SYSTEM}\n\nNow: ${new Date().toISOString().slice(0, 16)} UTC. Their time zone is ${env("GOOGLE_TZ", "Europe/Budapest")} unless they say otherwise.`,
+  instructions: ({ requestContext }) => `${SYSTEM}${isWeb((requestContext.get("who") as Who | undefined)?.from ?? "") ? WEB_NOTE : ""}\n\nNow: ${new Date().toISOString().slice(0, 16)} UTC. Their time zone is ${env("GOOGLE_TZ", "Europe/Budapest")} unless they say otherwise.`,
   model: google(env("GEMINI_TEXT_MODEL", "gemini-flash-latest")),
   memory,
   tools: async ({ requestContext }) => ({ ...TOOLS, ...(await googleTools((requestContext.get("who") as Who).from).catch(() => ({}))) }),
@@ -668,7 +693,16 @@ export async function account(from: string) {
     }),
     checkIn: next.find((x) => x.weekly)?.at ?? null,
     chat: messages
-      .map((x) => ({ who: x.role === "user" ? "you" : "pariti", text: (x.content?.parts ?? []).filter((q: any) => q.type === "text").map((q: any) => q.text).join("\n").trim() }))
+      .map((x) => ({
+        who: x.role === "user" ? "you" : "pariti",
+        // Text, and what tools sent them themselves (a document check, the message for the other side).
+        text: (x.content?.parts ?? [])
+          .map((q: any) => (q.type === "text" ? q.text : String(q.toolInvocation?.result ?? "").match(/^Sent to the customer:\n([\s\S]*)/)?.[1] ?? ""))
+          .filter(Boolean)
+          .join("\n\n")
+          .replace(/^\[The customer attached (\d+) file\(s\)[^\]]*\]/, "📎 $1 file(s)")
+          .trim(),
+      }))
       // Notes the server writes for the agent (follow-ups, check-ins, a call, an email) are not shown as the person's words.
       .filter((x) => x.text && (x.who === "pariti" || !/^\[(Your own|Your weekly|The voice call|An email)/.test(x.text))),
     document: m.doc ? `${m.doc.extraction.title} from ${m.doc.extraction.vendor.name}` : null,
@@ -728,7 +762,8 @@ export async function dashboardLink(from: string) {
   const { token } = await clerk("/sign_in_tokens", { user_id: await clerkUser(from), expires_in_seconds: 7 * 86400 });
   return `${env("APP_URL", WEB)}/app/welcome?ticket=${encodeURIComponent(token)}`;
 }
-// The phone digits of a Clerk user (its external_id), or null for a user that did not come from WhatsApp.
+// The key of a Clerk user (its external_id): phone digits for WhatsApp people, a web key for people who signed up
+// on the website. null for a user with neither.
 const phones = new Map<string, string | null>();
 export async function phoneOf(clerkId: string) {
   if (!phones.has(clerkId)) {
@@ -736,6 +771,23 @@ export async function phoneOf(clerkId: string) {
     phones.set(clerkId, /^\d{8,15}$/.test(n) ? n : null);
   }
   return phones.get(clerkId)!;
+}
+// The key of someone signed in on the website. A user who signed up there gets a web key, kept as their external_id.
+const making = new Map<string, Promise<string>>(); // the page asks twice at once on the first visit: one key
+export async function keyOf(clerkId: string) {
+  const known = await phoneOf(clerkId);
+  if (known) return known;
+  if (!making.has(clerkId))
+    making.set(
+      clerkId,
+      (async () => {
+        const key = "0" + Array.from({ length: 14 }, () => randomInt(10)).join("");
+        await clerk(`/users/${encodeURIComponent(clerkId)}`, { external_id: key }, "PATCH");
+        phones.set(clerkId, key);
+        return key;
+      })().finally(() => making.delete(clerkId)),
+    );
+  return making.get(clerkId)!;
 }
 async function deleteClerkUser(from: string) {
   if (!clerkOn()) return;
