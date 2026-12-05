@@ -90,7 +90,7 @@ const threadOf = (from: string) => `chat-${digits(from)}`;
 const where = (from: string) => ({ threadId: threadOf(from), resourceId: digits(from) });
 
 // Per-person data that is not for the model: settings, the document being negotiated, Google email, bills address id.
-type Meta = { push?: object[]; rich?: R.RichState; settings?: Settings; doc?: { extraction: Extraction; audit: Audit; sent?: string; review?: ReplyReview }; google?: string; lastHeard?: number; mail?: string; seen?: string[] };
+type Meta = { push?: object[]; mailed?: number; rich?: R.RichState; settings?: Settings; doc?: { extraction: Extraction; audit: Audit; sent?: string; review?: ReplyReview }; google?: string; lastHeard?: number; mail?: string; seen?: string[] };
 async function thread(from: string) {
   return (await memory.getThreadById({ threadId: threadOf(from) })) ?? (await memory.createThread({ ...where(from), title: digits(from) }));
 }
@@ -815,6 +815,13 @@ export async function keyOf(clerkId: string) {
       })().finally(() => making.delete(clerkId)),
     );
   return making.get(clerkId)!;
+}
+// The email address someone signed up with on the website (Clerk's primary one); null for WhatsApp placeholders.
+export async function emailOf(from: string): Promise<string | null> {
+  if (!clerkOn()) return null;
+  const u = (await clerk(`/users?external_id=${digits(from)}`).catch(() => []))[0];
+  const email = u?.email_addresses?.find((e: { id: string }) => e.id === u.primary_email_address_id)?.email_address as string | undefined;
+  return email && !email.includes("@whatsapp.") ? email : null;
 }
 async function deleteClerkUser(from: string) {
   if (!clerkOn()) return;
