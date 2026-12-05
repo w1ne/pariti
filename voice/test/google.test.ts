@@ -99,7 +99,7 @@ test("an attachment makes a multipart mail with the file as base64", () => {
 });
 
 test("the Picker token is a refresh narrowed to drive.file, and a wider answer is refused", async () => {
-  await tokenStore(process.env.DATA_DIR!).save("36200000009", "a@example.com", "1//refresh", [...SCOPES, GMAIL_SCOPE, GMAIL_SEND_SCOPE].join(" "));
+  await tokenStore(process.env.DATA_DIR!).save("000000000000009", "a@example.com", "1//refresh", [...SCOPES, GMAIL_SCOPE, GMAIL_SEND_SCOPE].join(" "));
   const real = globalThis.fetch;
   const asked: { url: string; body: URLSearchParams }[] = [];
   let scope = "https://www.googleapis.com/auth/drive.file";
@@ -108,12 +108,12 @@ test("the Picker token is a refresh narrowed to drive.file, and a wider answer i
     return Response.json({ access_token: "ya29.narrow", scope, expires_in: 3599 });
   }) as typeof fetch;
   try {
-    assert.equal(await pickerToken("36200000009"), "ya29.narrow");
+    assert.equal(await pickerToken("000000000000009"), "ya29.narrow");
     assert.equal(asked[0].url, "https://oauth2.googleapis.com/token");
     assert.deepEqual(Object.fromEntries(asked[0].body), { grant_type: "refresh_token", refresh_token: "1//refresh", client_id: "id", client_secret: "secret", scope: "https://www.googleapis.com/auth/drive.file" });
     scope = `https://www.googleapis.com/auth/drive.file ${GMAIL_SCOPE}`;
-    await assert.rejects(pickerToken("36200000009"), /did not narrow/);
-    assert.equal(await pickerToken("36200000010"), null); // not connected
+    await assert.rejects(pickerToken("000000000000009"), /did not narrow/);
+    assert.equal(await pickerToken("000000000000010"), null); // not connected
   } finally {
     globalThis.fetch = real;
   }

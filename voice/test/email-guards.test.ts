@@ -24,13 +24,13 @@ function person(from: string) {
 }
 
 test("the first email to a business is a card for their tap; the tap sends it and trusts the business", async () => {
-  const p = person("36200000001");
+  const p = person("000000000000001");
   sent.length = 0;
   assert.match(await p.email("support@provider.example"), /approval \(new recipient\)/);
   assert.deepEqual(sent, []);
   const ok = p.cards[0].action.buttons[0].reply.id as string;
-  const state = (await A.meta("36200000001")).rich!;
-  const ctx = { from: "36200000001", lang: "English", state, deals: [], send: p.send, setDeal: async () => {}, setName: async () => {}, agent: async () => {}, mail: (m: any, d?: number) => A.sendApprovedEmail("36200000001", m, d, { approved: true, send: p.send }) } as unknown as import("../rich.ts").TapCtx;
+  const state = (await A.meta("000000000000001")).rich!;
+  const ctx = { from: "000000000000001", lang: "English", state, deals: [], send: p.send, setDeal: async () => {}, setName: async () => {}, agent: async () => {}, mail: (m: any, d?: number) => A.sendApprovedEmail("000000000000001", m, d, { approved: true, send: p.send }) } as unknown as import("../rich.ts").TapCtx;
   assert.equal(await R.tap(ok, ctx), true);
   assert.deepEqual(sent, ["support@provider.example"]);
   assert.ok(p.said.includes("Sent from your Gmail to support@provider.example: Lower my price"));
@@ -44,15 +44,15 @@ test("the first email to a business is a card for their tap; the tap sends it an
 });
 
 test("a tap on a webmail address trusts that address only", async () => {
-  await A.setMeta("36200000002", { trustedTo: [A.recipientKey("landlord@gmail.com")] });
-  const p = person("36200000002");
+  await A.setMeta("000000000000002", { trustedTo: [A.recipientKey("landlord@gmail.com")] });
+  const p = person("000000000000002");
   sent.length = 0;
   assert.match(await p.email("someone.else@gmail.com"), /new recipient/);
   assert.match(await p.email("Landlord@gmail.com"), /^Sent to/);
 });
 
 test("at most five emails a person in 24 hours", async () => {
-  const from = "36200000003";
+  const from = "000000000000003";
   const now = Date.now();
   await A.setMeta(from, { emailsSent: [now - 25 * 3600_000, now - 1000, now - 2000, now - 3000, now - 4000] });
   sent.length = 0;
