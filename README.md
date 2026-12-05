@@ -96,12 +96,11 @@ flowchart LR
   web -- voice in the browser --> live
 ```
 
-There are six ways in, and one agent behind them.
+There are five ways in, and one agent behind them.
 
 | Way in | Path |
 |---|---|
 | Website | The landing page's buttons say "Chat with Pariti on WhatsApp" (`/wa` opens wa.me with Pariti's number and "Hi Pariti!"). "Talk to Pariti" (`app/talk.tsx`) is not on it at the moment. |
-| Web chat | `/app`: sign up or sign in with Clerk (email or Google), then chat with the same agent in the browser and attach bills. `web/app/app/chat.tsx` uses the AI SDK's `useChat`; `/api/chat` passes the newest message to the server's `/web/chat`, which runs it like a WhatsApp message and streams back what Pariti sends (AI SDK UI message stream, buttons as a `data-buttons` part). Someone who signed up on the website gets a web key instead of a phone number (`0` and 14 digits, kept as the Clerk user's `external_id`), so memory, deals and follow-ups work unchanged; messages to them go to the web chat instead of WhatsApp (`metaSend`); while the page is closed they are kept in the Mastra thread and a browser notification is sent (`voice/push.ts`, `web-push`, `web/public/sw.js`). They talk to Pariti by voice in the browser (*Talk to Pariti* on `/app`: Gemini Live with their own brief and tools, `/web/brief` and `/web/tool`). Cards show as pictures in the chat. WhatsApp people who sign in with their link see the same conversation, and get answers in the web chat while it is open. |
 | WhatsApp chat | Meta posts each message to `voice/server.ts` (`/meta`). An agent with tools decides what to do and answers in the chat. |
 | WhatsApp call | Meta posts the caller's WebRTC offer. The server forwards it to `voice/agent/bot.py`, which answers the call and runs Gemini Live. |
 | Phone call | The Zadarma SIP line rings `voice/agent/bot.py` (Pipecat), the same voice agent as WhatsApp calls. Calls to the Daily number (+1 209 593 2469) reach the server as Daily's dial-in webhook (`/daily/dialin`); the voice agent opens a Daily room, Daily puts the held call into it, and the same conversation runs. |

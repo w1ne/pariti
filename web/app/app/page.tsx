@@ -1,4 +1,4 @@
-// The web app: chat with Pariti and see what it keeps. Signed out: sign up or sign in (or the link Pariti sends on WhatsApp).
+// The dashboard. People get here from the sign-in link Pariti sends on WhatsApp; anyone else is asked to message Pariti.
 import { auth } from "@clerk/nextjs/server";
 import { notFound } from "next/navigation";
 import { clerkServerOn } from "@/lib/clerk";

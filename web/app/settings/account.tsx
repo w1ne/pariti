@@ -3,7 +3,7 @@
 // What Pariti keeps about one person, and their settings. Shown on the settings page (WhatsApp link)
 // and on the dashboard (/app, signed in on the website).
 
-import { useState, type ReactNode } from "react";
+import { useState } from "react";
 
 export type Account = {
   number: string;
@@ -11,15 +11,13 @@ export type Account = {
   settings: { voice?: string; language?: string };
   memory: string[];
   deals: { id: number; what: string; other?: string; cost?: string; renews?: string; status: string; evidence?: string; next?: string; at?: number }[];
-  chat: { who: "you" | "pariti"; text: string; image?: string; buttons?: string[] }[];
+  chat: { who: "you" | "pariti"; text: string }[];
   document: string | null;
   email?: string;
   checkIn?: number | null;
   google: string | null;
   googleConnect: string | null;
   integrations: { name: string; state: "connected" | "waiting"; detail: string }[];
-  web?: boolean; // signed up on the website: no phone number
-
   error?: string;
 };
 
@@ -28,8 +26,7 @@ const card = "card";
 const h2 = "label";
 
 // `callMe` is given on the dashboard: a button that has Pariti ring the person's linked number.
-// `children` is the dashboard's chat: shown at the top, in place of the read-only conversation.
-export function AccountView({ a, change, justConnected, callMe, children }: { a: Account; change: (body: object) => Promise<unknown>; justConnected: boolean; callMe?: () => Promise<string>; children?: ReactNode }) {
+export function AccountView({ a, change, justConnected, callMe }: { a: Account; change: (body: object) => Promise<unknown>; justConnected: boolean; callMe?: () => Promise<string> }) {
   const [saved, setSaved] = useState(false);
   const [calling, setCalling] = useState("");
 
@@ -47,9 +44,7 @@ export function AccountView({ a, change, justConnected, callMe, children }: { a:
         <span className="text-sm text-muted">{a.number}</span>
       </header>
 
-      {children}
-
-      {callMe && !a.web && (
+      {callMe && (
         <section className={card}>
           <div className="flex items-center justify-between gap-4">
             <p className="text-sm">A three-minute call: Pariti asks what you pay for, and carries on in WhatsApp.</p>
@@ -158,7 +153,7 @@ export function AccountView({ a, change, justConnected, callMe, children }: { a:
             </li>
           ))}
         </ul>
-        {a.checkIn && <p className="mt-3 text-sm text-muted">Weekly check-in {a.web ? "in the chat" : "on WhatsApp"}: next on {new Date(a.checkIn).toLocaleDateString()}.</p>}
+        {a.checkIn && <p className="mt-3 text-sm text-muted">Weekly check-in on WhatsApp: next on {new Date(a.checkIn).toLocaleDateString()}.</p>}
       </section>
 
       <section className={card}>
@@ -177,7 +172,7 @@ export function AccountView({ a, change, justConnected, callMe, children }: { a:
         {a.document && <p className="mt-4 text-sm text-muted">Current document: {a.document}</p>}
       </section>
 
-      {!children && <section className={card}>
+      <section className={card}>
         <h2 className={h2}>Conversation</h2>
         {a.chat.length === 0 && <p className="mt-3 text-sm text-muted">No messages yet.</p>}
         <div className="mt-3 max-h-96 space-y-2 overflow-y-auto">
@@ -187,7 +182,7 @@ export function AccountView({ a, change, justConnected, callMe, children }: { a:
             </div>
           ))}
         </div>
-      </section>}
+      </section>
 
       <button
         className="danger text-sm underline"

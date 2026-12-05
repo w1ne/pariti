@@ -3,7 +3,7 @@
 // Our own code here is the prompt and the tools that are Pariti's own work.
 
 import { mkdirSync } from "node:fs";
-import { randomInt, randomUUID } from "node:crypto";
+import { randomInt } from "node:crypto";
 import { Mastra } from "@mastra/core";
 import { Agent } from "@mastra/core/agent";
 import type { ProcessOutputResultArgs } from "@mastra/core/processors";
@@ -26,7 +26,7 @@ const WEB = env("WEB_URL", "https://pariti.co");
 // Sends a WhatsApp message; with `buttons` (up to 3, 20 characters each) as reply buttons.
 export type Send = ((to: string, body: string, buttons?: string[]) => Promise<unknown>) & {
   rich?: (to: string, interactive: object) => Promise<unknown>; // a list or bound reply buttons (voice/rich.ts), Meta only
-  card?: (to: string, url: string) => Promise<unknown>; // a card picture (voice/rich.ts), drawn by the website at `url`
+  image?: (to: string, png: Uint8Array) => Promise<unknown>; // a card picture (voice/rich.ts), Meta only
 };
 // What the agent may do on the phone. The server supplies it.
 export type Phone = {
@@ -83,14 +83,11 @@ const memory = new Memory({
 });
 
 export const digits = (from: string) => from.replace(/\D/g, "");
-// People who signed up on the website have no phone number. Their key is "0" and 14 random digits: no phone number
-// starts with 0 in international form, so it can never collide with a WhatsApp number, and code keyed by digits works unchanged.
-export const isWeb = (from: string) => digits(from).startsWith("0");
 const threadOf = (from: string) => `chat-${digits(from)}`;
 const where = (from: string) => ({ threadId: threadOf(from), resourceId: digits(from) });
 
 // Per-person data that is not for the model: settings, the document being negotiated, Google email, bills address id.
-type Meta = { push?: object[]; rich?: R.RichState; settings?: Settings; doc?: { extraction: Extraction; audit: Audit; sent?: string; review?: ReplyReview }; google?: string; lastHeard?: number; mail?: string; seen?: string[] };
+type Meta = { rich?: R.RichState; settings?: Settings; doc?: { extraction: Extraction; audit: Audit; sent?: string; review?: ReplyReview }; google?: string; lastHeard?: number; mail?: string; seen?: string[] };
 async function thread(from: string) {
   return (await memory.getThreadById({ threadId: threadOf(from) })) ?? (await memory.createThread({ ...where(from), title: digits(from) }));
 }
@@ -315,31 +312,6 @@ async function readReply(from: string, theirs: string) {
     .join("\n\n");
 }
 
-// --- The website chat (voice/server.ts /web/chat). While a chat request is open, what Pariti sends goes into its
-// response stream instead of WhatsApp. Outside one, people who signed up on the website get a browser notification
-// and see it in the chat (conversation.ts keeps it). voice/whatsapp.ts metaSend decides.
-export type Out = { text?: string; buttons?: string[]; image?: string };
-const live = new Map<string, (m: Out) => void>();
-export function openWebChat(from: string, write: (m: Out) => void) {
-  live.set(digits(from), write);
-  return () => live.get(digits(from)) === write && live.delete(digits(from));
-}
-export const inWebChat = (to: string) => live.has(digits(to));
-// A message sent outside a turn of the agent (a call's result, a tap answered by code, a card) is added to the thread
-// (Mastra memory), so the website chat shows it and the agent knows it was said. Inside a turn Mastra saves the agent's words.
-export async function keep(to: string, m: Out) {
-  if (busy(to)) return;
-  await thread(to);
-  const parts = [...(m.image ? [{ type: "file", data: m.image, mimeType: "image/png" }] : []), ...(m.text ? [{ type: "text", text: m.buttons?.length ? `${m.text}\n[${m.buttons.join(" | ")}]` : m.text }] : [])];
-  await memory.saveMessages({ messages: [{ id: randomUUID(), role: "assistant", createdAt: new Date(), ...where(to), content: { format: 2, parts } } as any] }).catch((e) => console.error("keep:", e.message));
-}
-// True when the message went to an open website chat.
-export function toWebChat(to: string, m: Out) {
-  const write = live.get(digits(to));
-  write?.(m);
-  return !!write;
-}
-
 // --- Tools. Each run carries who it is for, and how to reach them, in its request context. ---
 type Who = { from: string; send: Send; phone?: Phone };
 const who = (c: { requestContext?: RequestContext }) => c.requestContext!.get("who") as Who;
@@ -455,7 +427,6 @@ const callCustomer = createTool({
   inputSchema: none,
   execute: async (_, c) => {
     const { from, phone } = who(c);
-    if (isWeb(from)) return "FAILED: they use Pariti in the website chat and have no phone number. Tell them to tap *Talk to Pariti* on the page: it is a voice call with you in the browser. Or they can connect WhatsApp there, and then you can call them.";
     if (!phone) return "FAILED: phone calls are not available.";
     return phone.callCustomer("+" + digits(from)).catch((e) => `FAILED: ${e instanceof Error ? e.message : e}`);
   },
@@ -551,11 +522,6 @@ Write like a person on WhatsApp: short, in the customer's language, no headings.
 
 ${R.RICH_PROMPT}`;
 
-// For people in the website chat instead of WhatsApp.
-const WEB_NOTE = `
-
-This person writes to you in the chat on the Pariti website, not WhatsApp. They signed up there, so there is nothing to sign up for either. Buttons and lists work the same. They attach bills with the paperclip next to the message box. You cannot ring their phone: for a voice call, they tap *Talk to Pariti* on the page and talk to you in the browser. They can connect their WhatsApp on the page too, and then everything also works there. Everything else, including calling the other side, works as on WhatsApp; results show up in this chat, and they get a notification if they turned them on.`;
-
 // After every turn: a deal that is still open and has no follow-up planned gets one in two days.
 const loopIsClosed = {
   id: "every-open-deal-has-a-follow-up",
@@ -569,7 +535,7 @@ const loopIsClosed = {
 const agent = new Agent({
   id: "pariti",
   name: "Pariti",
-  instructions: ({ requestContext }) => `${SYSTEM}${isWeb((requestContext.get("who") as Who | undefined)?.from ?? "") ? WEB_NOTE : ""}\n\nNow: ${new Date().toISOString().slice(0, 16)} UTC. Their time zone is ${env("GOOGLE_TZ", "Europe/Budapest")} unless they say otherwise.`,
+  instructions: () => `${SYSTEM}\n\nNow: ${new Date().toISOString().slice(0, 16)} UTC. Their time zone is ${env("GOOGLE_TZ", "Europe/Budapest")} unless they say otherwise.`,
   model: google(env("GEMINI_TEXT_MODEL", "gemini-flash-latest")),
   memory,
   tools: async ({ requestContext }) => ({ ...TOOLS, ...(await googleTools((requestContext.get("who") as Who).from).catch(() => ({}))) }),
@@ -709,27 +675,9 @@ export async function account(from: string) {
     }),
     checkIn: next.find((x) => x.weekly)?.at ?? null,
     chat: messages
-      .flatMap((x): { who: string; text: string; image?: string; buttons?: string[] }[] => {
-        const parts: any[] = x.content?.parts ?? [];
-        // A question with buttons the agent sent with ask_with_buttons.
-        const asked = parts.map((q) => q.toolInvocation).find((t) => t?.toolName === "ask_with_buttons")?.args;
-        return [
-          ...parts.filter((q) => q.type === "file" && String(q.data).startsWith("http")).map((q) => ({ who: "pariti", text: "", image: String(q.data) })),
-          {
-            who: x.role === "user" ? "you" : "pariti",
-            // Text, and what tools sent them themselves (a document check, the message for the other side).
-            text: parts
-              .map((q) => (q.type === "text" ? q.text : String(q.toolInvocation?.result ?? "").match(/^Sent to the customer:\n([\s\S]*)/)?.[1] ?? ""))
-              .filter(Boolean)
-              .join("\n\n")
-              .replace(/^\[The customer attached (\d+) file\(s\)[^\]]*\]/, "📎 $1 file(s)")
-              .trim(),
-          },
-          ...(asked?.text ? [{ who: "pariti", text: String(asked.text), buttons: asked.buttons }] : []),
-        ];
-      })
+      .map((x) => ({ who: x.role === "user" ? "you" : "pariti", text: (x.content?.parts ?? []).filter((q: any) => q.type === "text").map((q: any) => q.text).join("\n").trim() }))
       // Notes the server writes for the agent (follow-ups, check-ins, a call, an email) are not shown as the person's words.
-      .filter((x) => (x.text || x.image) && (x.who === "pariti" || !/^\[(Your own|Your weekly|The voice call|An email)/.test(x.text))),
+      .filter((x) => x.text && (x.who === "pariti" || !/^\[(Your own|Your weekly|The voice call|An email)/.test(x.text))),
     document: m.doc ? `${m.doc.extraction.title} from ${m.doc.extraction.vendor.name}` : null,
   };
 }
@@ -787,8 +735,7 @@ export async function dashboardLink(from: string) {
   const { token } = await clerk("/sign_in_tokens", { user_id: await clerkUser(from), expires_in_seconds: 7 * 86400 });
   return `${env("APP_URL", WEB)}/app/welcome?ticket=${encodeURIComponent(token)}`;
 }
-// The key of a Clerk user (its external_id): phone digits for WhatsApp people, a web key for people who signed up
-// on the website. null for a user with neither.
+// The phone digits of a Clerk user (its external_id), or null for a user that did not come from WhatsApp.
 const phones = new Map<string, string | null>();
 export async function phoneOf(clerkId: string) {
   if (!phones.has(clerkId)) {
@@ -796,23 +743,6 @@ export async function phoneOf(clerkId: string) {
     phones.set(clerkId, /^\d{8,15}$/.test(n) ? n : null);
   }
   return phones.get(clerkId)!;
-}
-// The key of someone signed in on the website. A user who signed up there gets a web key, kept as their external_id.
-const making = new Map<string, Promise<string>>(); // the page asks twice at once on the first visit: one key
-export async function keyOf(clerkId: string) {
-  const known = await phoneOf(clerkId);
-  if (known) return known;
-  if (!making.has(clerkId))
-    making.set(
-      clerkId,
-      (async () => {
-        const key = "0" + Array.from({ length: 14 }, () => randomInt(10)).join("");
-        await clerk(`/users/${encodeURIComponent(clerkId)}`, { external_id: key }, "PATCH");
-        phones.set(clerkId, key);
-        return key;
-      })().finally(() => making.delete(clerkId)),
-    );
-  return making.get(clerkId)!;
 }
 async function deleteClerkUser(from: string) {
   if (!clerkOn()) return;

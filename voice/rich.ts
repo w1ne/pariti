@@ -370,12 +370,13 @@ export function dealPicture(d: Deal, l: Lang, next?: { why: string; at: number }
 // (no Meta, no secret, the site not reachable): the caller then puts everything in the text.
 export async function sendCard(to: string, card: Card, send: Send) {
   const secret = process.env.VOICE_SECRET;
-  if (!send.card || !secret) return false;
+  if (!send.image || !secret) return false;
   try {
     // The site that draws cards: WEB_URL, else APP_URL (dev: https://dev.pariti.co), else production.
-    // The address stays valid for a year: the website chat shows the card again in its history.
     const site = process.env.WEB_URL || process.env.APP_URL || "https://pariti.co";
-    await send.card(to, await cardUrl(site, card, secret, 365));
+    const res = await fetch(await cardUrl(site, card, secret));
+    if (!res.ok) throw new Error(`card ${card.kind}: ${res.status} ${(await res.text()).slice(0, 120)}`);
+    await send.image(to, new Uint8Array(await res.arrayBuffer()));
     return true;
   } catch (e) {
     console.error("card picture:", e instanceof Error ? e.message : e);

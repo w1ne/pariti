@@ -1,16 +1,5 @@
 import { PLAIN } from "@/lib/plain";
 import { GoogleGenAI, Modality } from "@google/genai";
-import { auth } from "@clerk/nextjs/server";
-import { clerkServerOn } from "@/lib/clerk";
-
-// A signed-in person's own call (`mine`): the agent server's brief for them, with their memory and the same tools as a
-// phone call. The browser hands each tool call back through /api/talk/tool.
-async function ownBrief() {
-  const userId = clerkServerOn() ? (await auth()).userId : null;
-  if (!userId || !process.env.VOICE_URL || !process.env.VOICE_SECRET) return null;
-  const res = await fetch(`${process.env.VOICE_URL}/web/brief`, { method: "POST", headers: { "Content-Type": "application/json", "x-voice-secret": process.env.VOICE_SECRET }, body: JSON.stringify({ clerk: userId }) }).catch(() => null);
-  return res?.ok ? ((await res.json()) as { instructions: string; voice: string; tools: { name: string; description: string; parameters: object }[] }) : null;
-}
 
 // Hands the browser a short-lived, single-use pass for one voice session, so the real key
 // never leaves the server. The agent's instructions are fixed here, not in the browser.
@@ -31,18 +20,12 @@ function instructions(context: string, hungarian: boolean) {
 export async function POST(req: Request) {
   const key = process.env.GEMINI_API_KEY;
   if (!key) return Response.json({ error: "Voice is not set up on this server." }, { status: 500 });
-  const { context = "", mine = false } = (await req.json().catch(() => ({}))) as { context?: string; mine?: boolean };
-  const own = mine ? await ownBrief() : null;
-  if (mine && !own) return Response.json({ error: "Sign in first." }, { status: 401 });
+  const { context = "" } = (await req.json().catch(() => ({}))) as { context?: string };
   const config = {
     responseModalities: [Modality.AUDIO],
-    systemInstruction: own ? `${own.instructions}\nThis call is in their web browser on the Pariti website.` : instructions(String(context).slice(0, 6000), /^hu/i.test(req.headers.get("accept-language") ?? "")),
+    systemInstruction: instructions(String(context).slice(0, 6000), /^hu/i.test(req.headers.get("accept-language") ?? "")),
     inputAudioTranscription: {},
     outputAudioTranscription: {},
-    ...(own && {
-      tools: [{ functionDeclarations: own.tools.map((t) => ({ name: t.name, description: t.description, parametersJsonSchema: t.parameters })) }],
-      ...(own.voice && own.voice !== "auto" && { speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: own.voice } } } }),
-    }),
   };
   try {
     const ai = new GoogleGenAI({ apiKey: key, httpOptions: { apiVersion: "v1alpha" } });
