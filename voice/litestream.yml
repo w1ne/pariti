@@ -1,5 +1,6 @@
 # Litestream: every write to the database goes to Cloudflare R2 within a second (compose.yml `backup`).
 # Restore: see compose.yml.
+addr: ":9090" # metrics, read by the server's /health (health.ts)
 dbs:
   - path: /data/pariti.db
     replicas:

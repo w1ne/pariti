@@ -3,6 +3,7 @@
 // that really have one; the rest say so plainly.
 
 import { createHash, createHmac } from "node:crypto";
+import { backupHealth } from "./health.ts";
 
 type Env = Record<string, string | undefined>;
 const get = async (url: string, headers: Record<string, string>) => {
@@ -175,12 +176,13 @@ export function funnel(rows: CallRow[], chats: Chat[], now: number) {
 }
 
 export async function pulse(env: Env, rows: CallRow[], chats: Chat[] = [], now = Date.now()) {
-  const [zad, dai, wa, usr, site] = await Promise.all([zadarma(env), daily(env), whatsapp(env), users(env, now), cloudflare(env, now)]);
+  const [zad, dai, wa, usr, site, backup] = await Promise.all([zadarma(env), daily(env), whatsapp(env), users(env, now), cloudflare(env, now), backupHealth(env, now)]);
   const lines = [wa, zad, dai];
   const threshold = Number(env.ALERT_BALANCE ?? 5) || 5;
   return {
     at: now,
-    alerts: alerts(lines as any, threshold),
+    alerts: [...(backup.ok ? [] : [`Backups: ${backup.detail}`]), ...alerts(lines as any, threshold)],
+    backup,
     lines,
     other: [
       NO_API("Gemini", "chat, documents and call voice", !!env.GEMINI_API_KEY, "aistudio.google.com > billing"),
@@ -199,7 +201,7 @@ let cache: { at: number; value: Awaited<ReturnType<typeof pulse>> } | null = nul
 export async function cachedPulse(env: Env, rows: () => Promise<CallRow[]>, chats: () => Promise<Chat[]>) {
   if (cache && Date.now() - cache.at < 60_000) return cache.value;
   const value = await pulse(env, await rows(), await chats());
-  for (const a of value.alerts) console.warn(`low balance: ${a}`);
+  for (const a of value.alerts) console.warn(`pulse alert: ${a}`);
   cache = { at: Date.now(), value };
   return value;
 }
