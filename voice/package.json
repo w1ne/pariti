@@ -4,7 +4,7 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "test": "node --test test/",
+    "test": "node --test \"test/*.test.ts\"",
     "rehearse": "node --env-file=.env rehearsal/run.ts",
     "rehearse:me": "node --env-file=.env rehearsal/run.ts --interactive",
     "start": "node --env-file=.env server.ts"
