@@ -179,6 +179,7 @@ export async function reviewPicked(from: string, ids: string[]) {
   return { count: files.length, skipped: files.filter((f) => f.type !== "application/pdf" && !f.type.startsWith("image/")).map((f) => f.name) };
 }
 export const googleToken = (from: string) => G.accessToken(digits(from));
+export const pickerToken = (from: string) => G.pickerToken(digits(from)); // for the browser: Drive files only
 
 // The title of a saved document (to show what is attached), or null.
 export const documentTitle = async (from: string, id: string) => (await documents.get(id, from))?.title ?? null;

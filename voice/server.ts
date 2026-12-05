@@ -17,7 +17,7 @@ import { health } from "./health.ts";
 import { runBilling, stripeEvent, stripeOn, verifyStripe } from "./stripe.ts";
 import { mockPersona, mockTarget } from "./mock.ts";
 import { checkTalkCall, talkCalls } from "./talk-calls.ts";
-import { VOICES, billing, prices, calls, documents, dashboardOwner, openLink, profile, otherSideEnded, account, isWeb, keyOf, openWebChat, callEnded, webCallEnded, changeAccount, digits, disconnectGoogle, googleOn, googleToken, reviewPicked, meta, memoryOf, phoneOf, start, voiceAct, voiceContext, voiceTools, type Phone } from "./agent.ts";
+import { VOICES, billing, prices, calls, documents, dashboardOwner, openLink, profile, otherSideEnded, account, isWeb, keyOf, openWebChat, callEnded, webCallEnded, changeAccount, digits, disconnectGoogle, googleOn, googleToken, pickerToken, reviewPicked, meta, memoryOf, phoneOf, start, voiceAct, voiceContext, voiceTools, type Phone } from "./agent.ts";
 import { emailIn, googleConnectUrl, googleFinish, googleStartUrl, graph, linkOwner, metaCallReplies, metaFailures, metaMessages, metaSend, metaSigned, sendFile, token, transcribe, whatsapp } from "./whatsapp.ts";
 
 recordErrors(); // keeps the last error lines for /admin/pulse
@@ -393,10 +393,10 @@ app.on(["GET", "POST"], "/account", async (c) => {
   return c.json({ linked: true, ...(await settingsPage(who, googleConnectUrl(token(who, 3600), "app"), googleConnectUrl(token(who, 3600), "app", true))) });
 });
 
-// Google Drive: a short-lived token for the Picker, and the files the person picked (checked like any bill).
+// Google Drive: a short-lived token for the Picker (narrowed to Drive files: it goes to the browser), and the files the person picked (checked like any bill).
 app.get("/account/google-token", async (c) => {
   const who = await asker(askerOf(c, {}));
-  const token = who && (await googleToken(who).catch(() => null));
+  const token = who && (await pickerToken(who).catch((e) => (console.error("picker token:", e.message), null)));
   return token ? c.json({ token }) : c.json({ error: "Google is not connected." }, 404);
 });
 app.post("/account/google-files", async (c) => {

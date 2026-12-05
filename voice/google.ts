@@ -113,6 +113,23 @@ export async function accessToken(owner: string) {
     return null;
   }
 }
+// For the Google Picker, which runs in the browser: a token narrowed to drive.file (a refresh may ask for fewer scopes
+// than were granted), so the browser never holds one that reads or sends their Gmail. Not cached in `tokens`.
+const DRIVE_FILE = "https://www.googleapis.com/auth/drive.file";
+export async function pickerToken(owner: string) {
+  const row = await store.get(owner);
+  if (!row) return null;
+  const res = await fetch("https://oauth2.googleapis.com/token", {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ grant_type: "refresh_token", refresh_token: row.refresh, client_id: env("GOOGLE_CLIENT_ID"), client_secret: env("GOOGLE_CLIENT_SECRET"), scope: DRIVE_FILE }),
+    signal: AbortSignal.timeout(15_000),
+  });
+  const out = (await res.json().catch(() => ({}))) as { access_token?: string; scope?: string; error?: string };
+  if (!res.ok || !out.access_token) throw new Error(`Google answered ${res.status} ${out.error ?? ""}`.trim());
+  if (out.scope && out.scope.split(" ").some((s) => s !== DRIVE_FILE)) throw new Error("Google did not narrow the Picker token to Drive files.");
+  return out.access_token;
+}
 export async function disconnect(owner: string) {
   const row = await store.get(owner);
   if (row) await client().revokeToken(row.refresh).catch(() => {});
