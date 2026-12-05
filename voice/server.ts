@@ -162,12 +162,17 @@ async function ring(brief: Brief, via: "phone" | "whatsapp" | "mock", p: Placed,
   }
 }
 
+const lastRung = new Map<string, number>(); // when each person was last called on WhatsApp
 // WhatsApp lets a business call only people who agreed to it: ring them if they did, otherwise ask them.
 async function viaWhatsapp(brief: Brief, p: Placed): Promise<string> {
   if (!env("META_PHONE_ID")) throw new Error("Calls are not set up on this server: no phone line and no WhatsApp number.");
   const to = digits(brief.to);
+  // One call at a time: a second call while the first rings makes WhatsApp drop both.
+  if (Date.now() - (lastRung.get(to) ?? 0) < 90_000) return "Not called again: a call to them started less than 90 seconds ago and may still be ringing. Tell them to pick it up.";
   const may = await graph(`call_permissions?user_wa_id=${to}`).catch(() => null);
   if (may?.actions?.find((a: any) => a.action_name === "start_call")?.can_perform_action) {
+    asked.delete(to); // an earlier "may we call?" must not start a second call when they tap allow
+    lastRung.set(to, Date.now());
     await ring(brief, "whatsapp", p);
     return "The WhatsApp call is being placed.";
   }
@@ -300,6 +305,8 @@ app.post("/meta", async (c) => {
     const o = asked.get(r.from);
     if (!o) continue;
     asked.delete(r.from);
+    if (r.yes && Date.now() - (lastRung.get(r.from) ?? 0) < 90_000) continue; // already called them meanwhile
+    if (r.yes) lastRung.set(r.from, Date.now());
     if (r.yes) ring(o.brief, "whatsapp", o.p).catch((e) => o.p.report(e instanceof Error ? e.message : "The call could not start."));
     else o.p.report("They declined the call on WhatsApp.");
   }
