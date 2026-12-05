@@ -14,7 +14,6 @@ export const metadata: Metadata = {
   authors: [{ name: "Pariti" }],
   openGraph: { title: meta.title, description: meta.ogDescription, type: "website" },
   twitter: { card: "summary" },
-  icons: { icon: [{ url: "/favicon.ico", type: "image/x-icon" }] },
 };
 
 function render(b: Block, i: number) {
