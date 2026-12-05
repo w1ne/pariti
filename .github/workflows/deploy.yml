@@ -20,8 +20,9 @@ jobs:
       - run: npm ci
       - run: npx opennextjs-cloudflare build
         env:
-          # Built into the page; without it the site has no sign-in (Clerk).
-          NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: ${{ secrets.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY }}
+          # Built into the page; without it the site has no sign-in (Clerk). main uses Clerk's production instance
+          # (clerk.pariti.co), dev its development instance.
+          NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: ${{ github.ref_name == 'main' && secrets.CLERK_LIVE_PUBLISHABLE_KEY || secrets.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY }}
       # dev: the test copy at https://dev.pariti.co (Worker pariti-dev), talking to the dev agent server.
       - if: github.ref_name == 'dev'
         run: |
@@ -45,6 +46,6 @@ jobs:
         env:
           G: ${{ secrets.GEMINI_API_KEY }}
           V: ${{ secrets.VOICE_SECRET }}
-          C: ${{ secrets.CLERK_SECRET_KEY }}
+          C: ${{ secrets.CLERK_LIVE_SECRET_KEY }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: 53f45abe9550f62856af4475880e0a77

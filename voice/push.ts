@@ -1,5 +1,6 @@
-// Browser notifications (Web Push, the `web-push` library) for people who chat on the website:
-// when Pariti writes while their page is closed. Subscriptions are kept in their thread's metadata.
+// Telling people who chat on the website that Pariti wrote while their page was closed: a browser notification
+// (Web Push, the `web-push` library; subscriptions kept in their thread's metadata) and an email through the
+// website (web/app/api/mail, Cloudflare Email Service), at most one every MAIL_GAP so a burst of messages is one email.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import webpush, { type PushSubscription } from "web-push";
 import * as A from "./agent.ts";
@@ -22,8 +23,30 @@ export async function subscribe(person: string, sub: PushSubscription) {
   const subs = ((await A.meta(person)).push ?? []) as PushSubscription[];
   await A.setMeta(person, { push: [...subs.filter((s) => s.endpoint !== sub.endpoint), sub].slice(-5) });
 }
-// A notification on each browser they turned them on in; subscriptions the browser dropped are removed.
+const MAIL_GAP = 30 * 60_000;
+const WEB = env("WEB_URL", "https://pariti.co");
+
+// A notification on each browser they turned them on in (subscriptions the browser dropped are removed), and an email.
 export async function notify(person: string, text: string) {
+  await Promise.all([pushAll(person, text), mail(person, text)]);
+}
+
+async function mail(person: string, text: string) {
+  const m = await A.meta(person);
+  if (m.mailed && Date.now() - m.mailed < MAIL_GAP) return;
+  const to = await A.emailOf(person).catch(() => null);
+  if (!to || !env("VOICE_SECRET")) return;
+  await A.setMeta(person, { mailed: Date.now() });
+  const body = `${text.replace(/\*/g, "").slice(0, 2000)}\n\nReply in your chat: ${env("APP_URL", WEB)}/app\n\n— Pariti`;
+  const res = await fetch(`${env("APP_URL", WEB)}/api/mail`, {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-voice-secret": env("VOICE_SECRET") },
+    body: JSON.stringify({ to, subject: "Pariti wrote to you", text: body }),
+  }).catch((e) => ({ ok: false, status: 0, text: async () => String(e) }) as const);
+  if (!res.ok) console.error(`email to …${A.digits(person).slice(-4)}: ${res.status} ${(await res.text()).slice(0, 200)}`);
+}
+
+async function pushAll(person: string, text: string) {
   const subs = ((await A.meta(person)).push ?? []) as PushSubscription[];
   const gone: string[] = [];
   for (const sub of subs)
