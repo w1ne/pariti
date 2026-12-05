@@ -1,4 +1,5 @@
-// Clerk (sign-in) and the account bar, for the pages that use them: admin, settings, talk, privacy, the sign-in on /app.
+// Clerk (sign-in) and the account bar, for the pages that use them: admin, settings, /app/welcome, the sign-in on /app.
+// The public pages ((site): home, privacy, talk) have their own header and no Clerk.
 // Not in the root layout: ClerkProvider loads Clerk's scripts on every page it wraps, and the dashboard opened from
 // the WhatsApp link (a cookie, lib/session.ts) needs none. Without Clerk keys the pages are exactly as before.
 import { ClerkProvider } from "@clerk/nextjs";
