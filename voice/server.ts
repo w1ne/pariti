@@ -149,6 +149,8 @@ async function viaWhatsapp(brief: Brief, p: Placed): Promise<string> {
   return "A call request was sent on WhatsApp. The call starts by itself when they tap allow.";
 }
 
+// Our own test phones (the team's), the only numbers a negotiation call may ring for now.
+const TEST_PHONES = env("NEGOTIATION_TEST_NUMBERS", "36202339984,36705916605") === "off" ? [] : env("NEGOTIATION_TEST_NUMBERS", "36202339984,36705916605").split(",").map((n) => digits(n)).filter(Boolean);
 // What the chat agent may do on the phone.
 const phone: Phone = {
   async callCustomer(to) {
@@ -161,6 +163,12 @@ const phone: Phone = {
     return "Their phone is ringing.";
   },
   async callOtherSide(b, report) {
+    // Test lock: until we call real businesses, every negotiation call rings one of our own test phones instead.
+    // NEGOTIATION_TEST_NUMBERS=off lifts it.
+    if (TEST_PHONES.length && !TEST_PHONES.includes(digits(b.to))) {
+      console.log(`negotiation call to …${digits(b.to).slice(-4)} redirected to test phone …${TEST_PHONES[0].slice(-4)}`);
+      b = { ...b, to: "+" + TEST_PHONES[0] };
+    }
     // A real phone line rings anyone; WhatsApp only people who agreed to be called.
     const p = { report };
     if (PHONE) {
