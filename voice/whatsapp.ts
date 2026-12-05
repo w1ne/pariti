@@ -58,7 +58,8 @@ export async function googleFinish(state: string, code: string) {
   return doneUrl(kind, n);
 }
 export const googleConnectUrl = (t: string, back = "", gmail = false) =>
-  googleOn() ? `${env("PUBLIC_URL")}/google/start?${new URLSearchParams({ t, ...(back && { back }), ...(gmail && { gmail: "1" }) })}` : null;
+  // On the website (APP_URL/g, web/app/g) when there is one: a pariti.co link reads better in a chat than the server's.
+  googleOn() ? `${env("APP_URL") ? `${env("APP_URL")}/g` : `${env("PUBLIC_URL")}/google/start`}?${new URLSearchParams({ t, ...(back && { back }), ...(gmail && { gmail: "1" }) })}` : null;
 
 // WhatsApp from Meta (Cloud API).
 const GRAPH = `https://graph.facebook.com${env("META_GRAPH_VERSION") && "/" + env("META_GRAPH_VERSION")}`;
