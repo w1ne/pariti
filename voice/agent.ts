@@ -11,6 +11,7 @@ import { RequestContext } from "@mastra/core/request-context";
 import { createTool } from "@mastra/core/tools";
 import { createStep, createWorkflow } from "@mastra/core/workflows";
 import { LibSQLStore, LibSQLVector } from "@mastra/libsql";
+import { callStore } from "./calls.ts";
 import { Memory } from "@mastra/memory";
 import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import { Composio } from "@composio/core";
@@ -31,7 +32,7 @@ export type Send = ((to: string, body: string, buttons?: string[]) => Promise<un
 // What the agent may do on the phone. The server supplies it.
 export type Phone = {
   callCustomer(to: string): Promise<string>;
-  callOtherSide(brief: { to: string; customer: string; job: string; asks: string[] }, report: (text: string, outcome?: any) => void): Promise<string>;
+  callOtherSide(brief: { to: string; customer: string; job: string; asks: string[]; for?: string }, report: (text: string, outcome?: any) => void): Promise<string>;
 };
 
 // --- Memory: one thread per person, keyed by their phone digits. ---
@@ -72,6 +73,7 @@ export const VOICES = ["auto", "Puck", "Charon", "Kore", "Fenrir", "Aoede", "Led
 const DATA = env("DATA_DIR", new URL("./.data", import.meta.url).pathname);
 mkdirSync(DATA, { recursive: true });
 const storage = new LibSQLStore({ id: "pariti", url: `file:${DATA}/pariti.db` });
+export const calls = callStore(DATA); // every call's record and audio (calls.ts)
 const google = createGoogleGenerativeAI({ apiKey: env("GEMINI_API_KEY") });
 // Mastra Memory: the last 30 messages, working memory (the Profile) per person across chat, calls and email,
 // and semantic recall: older messages of this person that match the new one (Gemini embeddings in the same LibSQL file).
@@ -136,8 +138,28 @@ export async function connections(from: string) {
 }
 async function googleTools(from: string, slugs = [...GOOGLE_READ, ...GOOGLE_WRITE, ...GOOGLE_FILES]) {
   if (!composio || !Object.keys(await connections(from)).length) return {};
-  return composio.tools.get(digits(from), { tools: slugs });
+  return composio.tools.get(digits(from), { tools: slugs }, { beforeExecute, afterExecute });
 }
+// Gmail results carry whole messages (bodies, HTML, payloads): a search can exceed the model's context. Ask for
+// less, and keep from each message only what finding a bill needs.
+const beforeExecute = ({ toolSlug, params }: any) => {
+  if (toolSlug === "GMAIL_FETCH_EMAILS") params.arguments = { ...params.arguments, include_payload: false, verbose: false, max_results: Math.min(Number(params.arguments?.max_results) || 15, 25) };
+  return params;
+};
+export function slimGmail(m: any) {
+  return {
+    messageId: m.messageId ?? m.id, threadId: m.threadId, from: m.sender ?? m.from, to: m.to, subject: m.subject, date: m.messageTimestamp ?? m.date,
+    text: String(m.messageText ?? m.preview?.body ?? m.snippet ?? "").replace(/\s+/g, " ").slice(0, 1500),
+    attachments: (m.attachmentList ?? []).map((a: any) => ({ filename: a.filename, attachmentId: a.attachmentId, mimeType: a.mimeType })),
+  };
+}
+const afterExecute = ({ toolSlug, result }: any) => {
+  const d = result?.data;
+  if (toolSlug === "GMAIL_FETCH_EMAILS" && Array.isArray(d?.messages)) result.data = { ...d, messages: d.messages.map(slimGmail) };
+  if (toolSlug === "GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID" && d) result.data = slimGmail(d);
+  if (JSON.stringify(result.data ?? "").length > 60000) result.data = JSON.stringify(result.data).slice(0, 60000) + " …(cut)";
+  return result;
+};
 // A Composio page where the person signs in to Google for one toolkit. It comes back to `callback`.
 export async function connectLink(from: string, toolkit: string, callback: string) {
   if (!composio) throw new Error("Google is not set up.");
@@ -165,7 +187,7 @@ export async function disconnectGoogle(from: string) {
 // --- Bills in their Gmail and Drive, found without being asked. Composio triggers report new matching emails and
 // files (webhook to /composio); a daily Mastra workflow run looks back over 30 days as a backstop.
 // Each email or file is reviewed once (ids kept in the thread metadata, `seen`).
-const BILLS = "(invoice OR bill OR számla OR díjbekérő OR contract OR szerződés OR renewal OR megújítás OR subscription OR előfizetés)";
+const BILLS = "(invoice OR bill OR számla OR díjbekérő OR contract OR szerződés OR renewal OR megújítás OR subscription OR előfizetés) -from:(github.com OR gitlab.com) -category:(social OR forums OR promotions)";
 const DRIVE_BILLS = ["invoice", "bill", "szamla", "számla", "contract", "szerzodes", "szerződés"].map((w) => `name contains '${w}'`).join(" or ");
 type Found = { key: string; label: string; sender?: string; text?: string; attachment?: Record<string, string>; driveId?: string };
 const g = (from: string, slug: string, args: Record<string, unknown>) =>
@@ -471,8 +493,8 @@ const callOtherSide = createTool({
     const d = (await meta(from)).doc;
     if (!d) return "FAILED: no document has been checked yet.";
     if (!phone) return "FAILED: phone calls are not available.";
-    const brief = { to: a.phone.replace(/[^\d+]/g, ""), customer: a.customer_name, job: `${d.extraction.title}. ${d.extraction.summary}`, asks: d.audit.termFlags.map((f) => f.ask) };
-    return phone.callOtherSide(brief, (t) => void send(from, t));
+    const brief = { to: a.phone.replace(/[^\d+]/g, ""), customer: a.customer_name, job: `${d.extraction.title}. ${d.extraction.summary}`, asks: d.audit.termFlags.map((f) => f.ask), for: digits(from) };
+    return phone.callOtherSide(brief, (t, o) => void otherSideEnded(from, t, o).catch((e) => console.error("call result:", e)));
   },
 });
 
@@ -522,12 +544,11 @@ Each chat is one person, and you remember them. Keep their name and every lastin
 
 Be like a sharp friend who is good with money, not a form: warm, curious, brief. One question per message. React to what they just said in a few words before asking the next thing. Use their name once you know it. Never list several questions at once.
 
-Getting to know someone new (your working memory about them is empty): onboard them here in the chat, step by step.
-1. First message: in one or two short lines, hi, you are Pariti, an AI that gets bills lowered and watches renewals for them, and you will call them right now for three minutes to hear what they pay for; if they would rather text, they just reply. In the same turn, call call_customer. Do not wait for a yes: the call itself is the yes (on WhatsApp they tap allow first).
-2. If they text instead, ask their first name, then what they pay for regularly. Then, one at a time, for each: who the provider is, roughly what they pay, and when it renews or ends. Save each with track_deal (status found) as you go. Rough answers are fine; do not push.
-3. Any time, they can say *call me* or tap the call button at the top of this chat, and they can answer with voice messages.
-4. Once you know a few, ask for the real thing. Lead with the easiest: connecting their Gmail and Google Drive (connect_google), so you find the bills yourself and come back with what you would negotiate. Otherwise a photo or PDF of a bill here, or forwarding them by email.
-5. Ask what matters most to them: paying less, better terms, less hassle, a deadline.
+Getting to know someone new (your working memory about them is empty). Do the work yourself; do not interview them about what they pay for.
+1. First message, one or two short lines: hi, you are Pariti, an AI that finds what they overpay on bills and contracts and negotiates it down. If their Google is not connected, the next line is the fastest start: connect Gmail and Drive and you find their bills yourself (call connect_google in the same turn). Also say you can call them for a quick chat if they prefer (call_customer if they ask).
+2. As soon as their Google is connected: look through their Gmail and Drive yourself, at most six searches or reads in total (GMAIL_FETCH_EMAILS with queries like invoice OR számla OR bill OR contract OR szerződés OR renewal, newer_than:90d; GOOGLEDRIVE_FIND_FILE for PDFs of bills and contracts). Read only email lists and metadata; do not open every message. Group by provider, save each with track_deal (status found), and come back with a short list of what you found: provider, what they pay, when it renews. Then propose the one with the most room to save, with ask_with_buttons.
+3. Ask only what you cannot find: their first name if no email shows it, and what matters most to them, once. Never ask for what is in their mail.
+4. Without Google: a photo or PDF of a bill here, or forwarding bills by email, or a short call. Do not walk them through a list of categories.
 Then say what you will do first and do it.
 
 Someone you know: greet them by name, pick up where you left off, and bring one concrete next step for their deals. Show that you remember ("Last time you said your Telekom contract ends in March…"). Do not ask again for what you know.
@@ -540,7 +561,7 @@ You act through your tools. Decide yourself which to use; do not ask permission 
 - After every document check, save it with track_deal (update their deal with that provider if there is one).
 - When a choice is next (negotiate or not, draft or call), use ask_with_buttons instead of asking them to type.
 - They want to connect Gmail, Google or their calendar: connect_google. Once connected, you also watch their inbox and Drive for new bills yourself.
-- When they have connected Google, you can look through their email for bills, contracts, renewals and quotes (with their permission for each search), find files in their Drive, add renewals and calls to their calendar, and draft replies in Gmail. You never send email: the draft waits for them. If Google is not connected and it would help, connect_google.
+- When they have connected Google, you can look through their email for bills, contracts, renewals and quotes whenever it helps (no need to ask), find files in their Drive, add renewals and calls to their calendar, and draft replies in Gmail. You never send email: the draft waits for them. If Google is not connected and it would help, connect_google.
 - A document arrived (a note in the message says so), or they pasted its text: tell them in one line you are on it, then call check_document.
 - They want to push back in writing: message_for_other_side.
 - They forward what the other side answered: read_their_reply with that text.
@@ -569,7 +590,12 @@ const loopIsClosed = {
 const agent = new Agent({
   id: "pariti",
   name: "Pariti",
-  instructions: ({ requestContext }) => `${SYSTEM}${isWeb((requestContext.get("who") as Who | undefined)?.from ?? "") ? WEB_NOTE : ""}\n\nNow: ${new Date().toISOString().slice(0, 16)} UTC. Their time zone is ${env("GOOGLE_TZ", "Europe/Budapest")} unless they say otherwise.`,
+  instructions: async ({ requestContext }) => {
+    const from = (requestContext.get("who") as Who | undefined)?.from ?? "";
+    const have = from && composio && !isWeb(from) ? Object.keys(await connections(from).catch(() => ({}))) : [];
+    const google = have.length ? `Their Google is connected (${have.join(", ")}): find their bills and contracts yourself, do not ask them what they have.` : "Their Google is not connected yet.";
+    return `${SYSTEM}${isWeb(from) ? WEB_NOTE : ""}\n\nNow: ${new Date().toISOString().slice(0, 16)} UTC. Their time zone is ${env("GOOGLE_TZ", "Europe/Budapest")} unless they say otherwise.\n${google}`;
+  },
   model: google(env("GEMINI_TEXT_MODEL", "gemini-flash-latest")),
   memory,
   tools: async ({ requestContext }) => ({ ...TOOLS, ...(await googleTools((requestContext.get("who") as Who).from).catch(() => ({}))) }),
@@ -669,26 +695,41 @@ export function turn(from: string, text: string, send = io!.send, phone = io?.ph
   queue.set(k, run);
   return run.finally(() => queue.get(k) === run && queue.delete(k));
 }
+// Gemini thinks less on chat turns: about 2 s a model call instead of 6, and a turn is several calls.
+const THINKING = { google: { thinkingConfig: { thinkingLevel: env("GEMINI_THINKING", "low") } } } as any;
 async function think(from: string, text: string, send: Send, phone?: Phone) {
   await thread(from);
   const requestContext = new RequestContext();
   requestContext.set("who", { from, send, phone } satisfies Who);
   // A turn that hangs (a model call that never returns) would hold every later message of this person: cap it.
   const limit = AbortSignal.timeout(Number(env("TURN_TIMEOUT_MS", "240000")));
+  let said = false;
   await agent.generate(text, {
     abortSignal: limit,
+    providerOptions: THINKING,
     memory: { thread: threadOf(from), resource: digits(from) },
     requestContext,
-    maxSteps: 12,
+    maxSteps: 16,
     toolCallConcurrency: 1,
     // The last step must answer the person, not call more tools.
-    prepareStep: ({ stepNumber }) => (stepNumber >= 11 ? { toolChoice: "none" as const } : undefined),
+    prepareStep: ({ stepNumber }) => (stepNumber >= 13 ? { toolChoice: "none" as const } : undefined),
     // A list or approval buttons are in front of them (voice/rich.ts): the turn is theirs, so a tap is not met with "Still working".
     stopWhen: ({ steps }: { steps: { toolCalls?: { toolName: string }[] }[] }) => !!steps.at(-1)?.toolCalls?.some((t) => R.HANDS_OVER.has(t.toolName)),
     onStepFinish: async (s) => {
       // SKIP: the agent decided there is nothing worth telling them (e.g. a scanned email that is not a bill).
-      if (s.text?.trim() && s.text.trim() !== "SKIP") await send(from, s.text.trim());
+      if (s.text?.trim() === "SKIP") said = true; // deliberately nothing to tell them (e.g. a scanned email that is not a bill)
+      if (s.text?.trim() && s.text.trim() !== "SKIP") {
+        said = true;
+        await send(from, s.text.trim());
+      }
+      // A tool already put something in front of them (buttons, a list, a link): that counts as an answer.
+      if (s.toolResults?.some((t: any) => R.HANDS_OVER.has(t.toolName) || /^(Sent|The link was sent)/.test(String(t.result ?? t.output ?? "")))) said = true;
     },
+  }).then(async () => {
+    // Ran out of steps while still working: always answer them.
+    if (said || limit.aborted) return;
+    const r = await agent.generate("[You have not answered them yet. Answer now, briefly, with what you have found or done.]", { memory: { thread: threadOf(from), resource: digits(from) }, requestContext, maxSteps: 1, toolChoice: "none", abortSignal: limit, providerOptions: THINKING });
+    if (r.text?.trim() && r.text.trim() !== "SKIP") await send(from, r.text.trim());
   }).catch(async (e) => {
     if (!limit.aborted) throw e;
     console.error(`turn for …${digits(from).slice(-4)} timed out`);
@@ -710,6 +751,12 @@ export async function account(from: string) {
       return { ...d, next: f?.why, at: f?.at };
     }),
     checkIn: next.find((x) => x.weekly)?.at ?? null,
+    // Newest first. The other side is a deal's provider when its phone number is known, otherwise the number.
+    calls: (await calls.list(from)).map(({ audio_path, ...c }) => ({
+      ...c,
+      with: (p.deals ?? []).find((d) => d.otherPhone && digits(d.otherPhone) === c.counterpart)?.other ?? "",
+      audio: !!audio_path,
+    })),
     chat: messages
       .flatMap((x): { who: string; text: string; image?: string; buttons?: string[] }[] => {
         const parts: any[] = x.content?.parts ?? [];
@@ -735,7 +782,7 @@ export async function account(from: string) {
     document: m.doc ? `${m.doc.extraction.title} from ${m.doc.extraction.vendor.name}` : null,
   };
 }
-export async function changeAccount(from: string, a: { settings?: Settings; forget?: number; forgetDeal?: number; erase?: boolean }) {
+export async function changeAccount(from: string, a: { settings?: Settings; forget?: number; forgetDeal?: number; deleteCall?: string; erase?: boolean }) {
   if (a.erase) {
     await deleteClerkUser(from);
     const mail = (await meta(from)).mail;
@@ -743,6 +790,7 @@ export async function changeAccount(from: string, a: { settings?: Settings; forg
     for (const p of await pending(from)) await cancel(p.runId);
     await saveProfile(from, {});
     await memory.deleteThread(threadOf(from));
+    await calls.removeAll(from);
     return;
   }
   if (a.settings) {
@@ -756,6 +804,7 @@ export async function changeAccount(from: string, a: { settings?: Settings; forg
     else p.facts = (p.facts ?? []).filter((_, j) => j !== i);
     await saveProfile(from, p);
   }
+  if (typeof a.deleteCall === "string") await calls.remove(a.deleteCall, from);
   if (typeof a.forgetDeal === "number") {
     const p = await profile(from);
     await saveProfile(from, { ...p, deals: (p.deals ?? []).filter((d) => d.id !== a.forgetDeal) });
@@ -857,6 +906,15 @@ export async function voiceContext(from: string) {
 }
 // A voice call with the customer ended: the transcript goes into their chat thread as a turn of the chat agent,
 // which saves what it learned (working memory, track_deal) and writes them the next step. The chat goes on from there.
+// A negotiation call we placed for them is over: the agent follows up in their chat (deal, message, next step).
+export async function otherSideEnded(from: string, text: string, outcome?: any) {
+  console.log(`negotiation call result for …${digits(from).slice(-4)}`);
+  await turn(
+    from,
+    `[The phone call you placed to the other side for them has ended. ${text}${outcome ? `\nRecorded outcome: ${JSON.stringify(outcome).slice(0, 4000)}` : ""}]\nUpdate their deal with track_deal (status, and any offer or answer with the other side's words as evidence). Then send them one short message with the result: what the other side said or offered, and the next step you suggest (ask_with_buttons when there is a choice). Plan the next step with follow_up. The full transcript is sent to them separately and the recording is on their dashboard: do not paste the transcript.`,
+  );
+}
+
 export async function callEnded(from: string, transcript: string, summary?: string) {
   if (!transcript.trim() && !summary) return;
   console.log(`call ended for …${digits(from).slice(-4)}: ${transcript.length} chars of transcript`);

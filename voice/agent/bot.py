@@ -10,6 +10,7 @@ import asyncio
 import os
 import re
 import time
+import uuid
 import wave
 
 import aiohttp
@@ -22,6 +23,7 @@ from loguru import logger
 from pipecat.adapters.schemas.function_schema import FunctionSchema
 from pipecat.adapters.schemas.tools_schema import ToolsSchema
 from pipecat.frames.frames import InputAudioRawFrame, LLMRunFrame
+from pipecat.processors.audio.audio_buffer_processor import AudioBufferProcessor
 from pipecat.processors.frame_processor import FrameProcessor
 from pipecat.pipeline.pipeline import Pipeline
 from pipecat.pipeline.runner import PipelineRunner
@@ -41,6 +43,7 @@ from pipecat.transports.whatsapp.client import WhatsAppClient
 from pipecat.transports.daily.transport import DailyParams, DailyTransport
 from pipecat.transports.daily.utils import DailyRESTHelper, DailyRoomParams, DailyRoomProperties, DailyRoomSipParams
 
+from recording import OggRecording
 from phone import dialin_call, dialout_failure, gemini_schema, phone_line
 
 SERVER = os.environ.get("SERVER_URL", "http://127.0.0.1:8787")
@@ -103,14 +106,26 @@ def gemini_for(brief: dict) -> "Gemini":
 
 
 async def converse(transport, caller: str, brief: dict, http: aiohttp.ClientSession, hang_up, started=None,
-                   greet_on="on_client_connected", stop: asyncio.Event | None = None, log_transcript=False):
+                   greet_on="on_client_connected", stop: asyncio.Event | None = None, log_transcript=False, kind="phone"):
     """Run one conversation on any transport: the call's audio <-> Gemini Live, tools via the server.
-    The agent starts speaking on `greet_on`; setting `stop` ends the call."""
+    The agent starts speaking on `greet_on`; setting `stop` ends the call. Every call is recorded (both sides, mono)
+    and kept with its transcript by the server; `kind` is the line it came in on: whatsapp, phone or daily."""
     ref = brief.get("ref")
+    call_id, begun = str(uuid.uuid4()), time.time()
+    rec = OggRecording()
+    audio = AudioBufferProcessor(sample_rate=16000, num_channels=1, buffer_size=16000 * 2 * 30, auto_start_recording=True)
+
+    @audio.event_handler("on_audio_data")
+    async def on_audio(_p, pcm, rate, _channels):
+        try:
+            rec.write(pcm, rate)
+        except Exception as e:
+            logger.error(f"recording: {e}")
+
     llm = gemini_for(brief)
     context = LLMContext([{"role": "user", "content": "The call has just been answered. Start speaking now."}])
     pair = LLMContextAggregatorPair(context)
-    task = PipelineTask(Pipeline([transport.input(), pair.user(), llm, transport.output(), pair.assistant()]))
+    task = PipelineTask(Pipeline([transport.input(), pair.user(), llm, transport.output(), audio, pair.assistant()]))
 
     async def tool(p: FunctionCallParams):
         body = {"from": caller, "name": p.function_name, "args": dict(p.arguments or {}), "ref": ref}
@@ -152,12 +167,23 @@ async def converse(transport, caller: str, brief: dict, http: aiohttp.ClientSess
         text = transcript(context)
         if log_transcript:
             logger.info("daily call transcript: " + (text.replace("\n", " | ") or "(nothing said)"))
-        body = {"from": caller, "name": "call_ended", "args": {"transcript": text}, "ref": ref}
+        call = {"id": call_id, "counterpart": caller, "direction": "out" if ref else "in", "kind": kind,
+                "started_at": int(begun * 1000), "duration_s": round(time.time() - begun)}
+        body = {"from": caller, "name": "call_ended", "args": {"transcript": text, "call": call}, "ref": ref}
         try:
             async with http.post(f"{SERVER}/voice/tool", json=body, headers=SECRET):
                 pass
         except Exception as e:
             logger.error(f"call_ended: {e}")
+        await asyncio.sleep(0.3)  # the last chunk of audio is handed over when the pipeline closes
+        try:
+            data = await asyncio.to_thread(rec.close)
+            if data:
+                async with http.post(f"{SERVER}/voice/recording", params={"id": call_id, "ext": "ogg"}, data=data, headers=SECRET) as r:
+                    if r.status != 200:
+                        logger.error(f"recording upload: {r.status}")
+        except Exception as e:
+            logger.error(f"recording: {e}")
 
 
 def transcript(context: LLMContext) -> str:
@@ -180,7 +206,7 @@ async def talk(connection, caller: str, http: aiohttp.ClientSession, brief: dict
         webrtc_connection=connection,
         params=TransportParams(audio_in_enabled=True, audio_out_enabled=True),
     )
-    await converse(transport, caller, brief, http, connection.disconnect)
+    await converse(transport, caller, brief, http, connection.disconnect, kind="whatsapp")
 
 
 # ---- Ordinary phone calls through a SIP provider (Zadarma): one SIP connection per call.
@@ -229,7 +255,7 @@ async def sip_listen(http: aiohttp.ClientSession, calls: set):
             try:
                 brief = await fetch_brief(http, caller)
                 transport = SIPTransport(connection, SIPParams(audio_in_enabled=True, audio_out_enabled=True, auto_answer=False))
-                await converse(transport, caller, brief, http, connection.hangup, started=connection.answer)
+                await converse(transport, caller, brief, http, connection.hangup, started=connection.answer, kind="phone")
             except Exception as e:
                 logger.error(f"SIP call: {e}")
                 await connection.disconnect()
@@ -275,7 +301,7 @@ async def sip_dial(brief: dict, http: aiohttp.ClientSession, failed):
         await failed(brief, data.get("message") or "the call failed")
 
     connection.add_event_handler("call_failed", call_failed)
-    await converse(transport, brief["to"], brief, http, connection.hangup, started=place)
+    await converse(transport, brief["to"], brief, http, connection.hangup, started=place, kind="phone")
 
 
 # ---- Ordinary phone calls through our Daily (daily.co) number: one Daily room per call, the phone joins it.
@@ -432,7 +458,7 @@ async def daily_call(http, url: str, token: str, caller: str, brief: dict, setup
 
     watch = asyncio.create_task(watchdog())
     try:
-        await converse(transport, caller, brief, http, hang_up, stop=stop, **kw)
+        await converse(transport, caller, brief, http, hang_up, stop=stop, kind="daily", **kw)
     finally:
         watch.cancel()
         try:
@@ -500,6 +526,77 @@ async def daily_dial(brief: dict, http: aiohttp.ClientSession, failed):
     await daily_call(http, url, token, brief["to"], brief, setup=setup, greet_on="on_dialout_answered")
 
 
+# ---- A mock provider for tests: no phone. Pariti and a pretend customer-service agent (Gemini Live, its own
+# voice, no tools) talk in one Daily room. Pariti's side is the normal call (recording, transcript, call_ended,
+# report_outcome); the mock side keeps nothing.
+MOCK_VOICE = os.environ.get("MOCK_VOICE", "Charon")
+MOCK_MAX_SECS = float(os.environ.get("MOCK_MAX_SECS", "420"))
+MOCK_PERSONA = (
+    "You work in customer service at {provider}, answering the phone. Speak {language}, short natural phone sentences. "
+    "The caller says they act for a customer. First check that: ask the customer's name and what the call is about. "
+    "Refuse the first request politely (the price is the price). When they push back or mention leaving, offer one concrete "
+    "cheaper plan or a discount with a number, then answer their questions about it. When they are done, say goodbye."
+)
+
+
+async def mock_provider(url: str, token: str, mock: dict, language: str, done: asyncio.Event):
+    """The other side of a mock call: listens first, answers as the provider. Ends when `done` is set or Pariti leaves."""
+    provider = mock.get("provider") or "the provider"
+    transport = DailyTransport(url, token, provider, DailyParams(api_key=os.environ["DAILY_API_KEY"], api_url=DAILY_API,
+                                                                  audio_in_enabled=True, audio_out_enabled=True))
+    llm = Gemini(
+        api_key=os.environ["GEMINI_API_KEY"],
+        system_instruction=mock.get("instructions") or MOCK_PERSONA.format(provider=provider, language=language),
+        settings=GeminiLiveLLMService.Settings(model=os.environ.get("GEMINI_MODEL", "gemini-4-live"), language=language,
+                                               voice=mock.get("voice") or MOCK_VOICE),
+        inference_on_context_initialization=False,  # the caller speaks first
+        http_options=HttpOptions(api_version="v1beta"),
+    )
+    context = LLMContext([{"role": "user", "content": "You just picked up the phone. Wait for the caller to speak, then answer."}])
+    pair = LLMContextAggregatorPair(context)
+    task = PipelineTask(Pipeline([transport.input(), pair.user(), llm, transport.output(), pair.assistant()]), enable_rtvi=False)  # no RTVI chatter to Pariti
+
+    @transport.event_handler("on_client_connected")
+    async def connected(_t, _c):
+        await task.queue_frames([LLMRunFrame()])
+
+    @transport.event_handler("on_client_disconnected")
+    async def gone(_t, _c):
+        done.set()
+
+    runner = asyncio.create_task(PipelineRunner(handle_sigint=False).run(task))
+    try:
+        await asyncio.wait_for(done.wait(), MOCK_MAX_SECS)
+    except TimeoutError:
+        logger.warning("mock provider: call too long, ending it")
+    finally:
+        await task.cancel()
+        await runner
+
+
+async def mock_dial(brief: dict, http: aiohttp.ClientSession):
+    """A negotiation call to a mock provider: one Daily room; Pariti joins, then the mock; the room is deleted after."""
+    url, token = await daily_room(http)
+    mock_token = await daily_rest(http).get_token(url, 3600)
+    done = asyncio.Event()
+    mock: asyncio.Task | None = None
+    logger.info(f"mock call to {brief['mock'].get('provider')}")
+
+    def setup(transport, stop: asyncio.Event):
+        @transport.event_handler("on_joined")
+        async def joined(_t, _data):  # the mock answers once Pariti is in the room, so Pariti sees it join
+            nonlocal mock
+            mock = asyncio.create_task(mock_provider(url, mock_token, brief["mock"], brief.get("language") or "en-US", done))
+            mock.add_done_callback(lambda _m: stop.set())  # the mock gave up (too long, or failed): end the call
+
+    try:
+        await daily_call(http, url, token, brief["to"], brief, setup=setup)  # deletes the room at the end
+    finally:
+        done.set()
+        if mock:
+            await asyncio.gather(mock, return_exceptions=True)
+
+
 async def main():
     http = aiohttp.ClientSession()
     whatsapp = WhatsAppClient(
@@ -507,6 +604,19 @@ async def main():
         phone_number_id=os.environ["META_PHONE_ID"],
         session=http,
     )
+    # A call is answered as the number it was made to: the app may carry more than one number
+    # (the registered one and Meta's test number), and only some of them have calling on.
+    clients = {os.environ["META_PHONE_ID"]: whatsapp}
+
+    def client_for(body: dict) -> WhatsAppClient:
+        for entry in body.get("entry", []):
+            for change in entry.get("changes", []):
+                pid = str(change.get("value", {}).get("metadata", {}).get("phone_number_id") or "")
+                if pid:
+                    if pid not in clients:
+                        clients[pid] = WhatsAppClient(whatsapp_token=os.environ["META_TOKEN"], phone_number_id=pid, session=http)
+                    return clients[pid]
+        return whatsapp
     calls: set[asyncio.Task] = set()
 
     def start(connection, number, brief=None):
@@ -531,6 +641,21 @@ async def main():
         if req.headers.get("x-voice-secret") != SECRET["x-voice-secret"]:
             return web.json_response({}, status=401)
         brief = await req.json()
+        if brief.get("via") == "mock":
+            if not os.environ.get("DAILY_API_KEY"):
+                return web.json_response({"error": "Mock calls need DAILY_API_KEY."}, status=503)
+
+            async def run_mock():
+                try:
+                    await mock_dial(brief, http)
+                except Exception as e:
+                    logger.error(f"mock call: {e}")
+                    await failed(brief, f"the mock call failed ({e})")
+
+            t = asyncio.create_task(run_mock())
+            calls.add(t)
+            t.add_done_callback(calls.discard)
+            return web.json_response({"ok": True})
         if brief.get("via") == "phone":
             line = phone_line()
             if not line:
@@ -582,7 +707,7 @@ async def main():
         try:
             body = await req.json()
             if not await ours(body):
-                await whatsapp.handle_webhook_request(WhatsAppWebhookRequest(**body), on_call)
+                await client_for(body).handle_webhook_request(WhatsAppWebhookRequest(**body), on_call)
         except Exception as e:
             logger.error(f"call webhook: {e}")
             return web.json_response({"error": str(e)}, status=500)
