@@ -4,6 +4,7 @@
 import { createHmac } from "node:crypto";
 import { GoogleGenAI } from "@google/genai";
 import PostalMime from "postal-mime";
+import { notify } from "./push.ts";
 import * as A from "./agent.ts";
 import * as R from "./rich.ts";
 import type { Phone, Send } from "./agent.ts";
@@ -81,9 +82,13 @@ export async function sendTemplate(to: string, body: string) {
     .catch((e) => console.error(`whatsapp: template ${name} to …${to.slice(-4)} failed: ${e.message}`));
 }
 
-// Every message to a person goes through here. People who signed up on the website get it in the website chat.
+// Every message to a person goes through here. Someone in the website chat right now gets it there; people who
+// signed up on the website see it in the chat later (kept in their thread) and get a browser notification;
+// everyone else gets it on WhatsApp.
 export const metaSend: Send = async (to, body, buttons) => {
-  if (A.isWeb(to)) return A.webSend(to, body, buttons);
+  if (A.isWeb(to) || A.inWebChat(to)) await A.keep(to, { text: body, buttons });
+  if (A.toWebChat(to, { text: body, buttons })) return;
+  if (A.isWeb(to)) return void (await notify(to, body));
   const n = A.digits(to);
   // A server without WhatsApp keys (local, dev) logs the start of each message instead of sending it.
   if (!env("META_TOKEN") || !env("META_PHONE_ID")) return console.log(`whatsapp: not set up on this server; skipped a message to …${n.slice(-4)}: ${JSON.stringify(body.slice(0, 1000))}${buttons ? ` [${buttons.join(" | ")}]` : ""}`);
@@ -111,7 +116,8 @@ export const metaSend: Send = async (to, body, buttons) => {
 // skipped without WhatsApp keys, and outside the 24-hour window the text goes as the template.
 const offline = (n: string, what: string) => !env("META_TOKEN") || !env("META_PHONE_ID") ? (console.log(`whatsapp: not set up on this server; skipped ${what} to …${n.slice(-4)}`), true) : false;
 metaSend.rich = async (to, interactive: any) => {
-  if (A.isWeb(to)) throw new Error("website chat: sent as text"); // rich.ts falls back to numbered text
+  // The website chat has plain reply buttons only: rich.ts falls back to numbered text, which metaSend logs.
+  if (A.isWeb(to) || A.inWebChat(to)) throw new Error("website chat: sent as text");
   const n = A.digits(to);
   if (offline(n, `a ${interactive.type} message`)) return;
   const out = await graph("messages", { recipient_type: "individual", to: n, type: "interactive", interactive }).catch(async (e: Error & { code?: number }) => {
@@ -120,10 +126,16 @@ metaSend.rich = async (to, interactive: any) => {
   });
   if (out?.messages?.[0]?.id) recent.set(out.messages[0].id, { to: n, body: interactive.body?.text ?? "" });
 };
-metaSend.image = async (to, png) => {
-  if (A.isWeb(to)) throw new Error("website chat: no pictures yet");
+// A card picture, drawn by the website at `url`: shown in the website chat, uploaded to WhatsApp otherwise.
+metaSend.card = async (to, url) => {
+  if (A.isWeb(to) || A.inWebChat(to)) await A.keep(to, { image: url });
+  if (A.toWebChat(to, { image: url })) return;
+  if (A.isWeb(to)) return; // seen in the chat next time; the message after it notifies
   const n = A.digits(to);
   if (offline(n, "a card picture")) return;
+  const card = await fetch(url);
+  if (!card.ok) throw new Error(`card: ${card.status} ${(await card.text()).slice(0, 120)}`);
+  const png = new Uint8Array(await card.arrayBuffer());
   const form = new FormData();
   form.append("messaging_product", "whatsapp");
   form.append("type", "image/png");

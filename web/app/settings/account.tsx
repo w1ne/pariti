@@ -11,7 +11,7 @@ export type Account = {
   settings: { voice?: string; language?: string };
   memory: string[];
   deals: { id: number; what: string; other?: string; cost?: string; renews?: string; status: string; evidence?: string; next?: string; at?: number }[];
-  chat: { who: "you" | "pariti"; text: string }[];
+  chat: { who: "you" | "pariti"; text: string; image?: string; buttons?: string[] }[];
   document: string | null;
   email?: string;
   checkIn?: number | null;

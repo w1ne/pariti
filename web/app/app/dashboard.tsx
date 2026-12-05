@@ -37,7 +37,7 @@ export function Dashboard() {
   if (!a.linked) return <main className="page py-16">Deleted. <a className="link" href="/">Back to Pariti</a></main>;
   return (
     <AccountView a={a} change={change} justConnected={justConnected} callMe={callMe}>
-      <Chat history={a.chat} />
+      <Chat history={a.chat} web={a.web} />
     </AccountView>
   );
 }
