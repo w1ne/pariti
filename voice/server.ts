@@ -15,7 +15,7 @@ import { cachedPulse, recordErrors } from "./pulse.ts";
 import { runBilling, stripeEvent, stripeOn, verifyStripe } from "./stripe.ts";
 import { mockPersona, mockTarget } from "./mock.ts";
 import { VOICES, billing, calls, openLink, profile, otherSideEnded, account, isWeb, keyOf, openWebChat, callEnded, composioEvent, verifyComposio, webCallEnded, changeAccount, digits, disconnectGoogle, googleOn, meta, memoryOf, phoneOf, start, voiceAct, voiceContext, voiceTools, type Phone } from "./agent.ts";
-import { emailIn, googleConnectUrl, googleFinish, googleStartUrl, graph, linkOwner, metaCallReplies, metaFailures, metaMessages, metaSend, metaSigned, sendFile, token, whatsapp } from "./whatsapp.ts";
+import { emailIn, googleConnectUrl, googleFinish, googleStartUrl, graph, linkOwner, metaCallReplies, metaFailures, metaMessages, metaSend, metaSigned, sendFile, token, transcribe, whatsapp } from "./whatsapp.ts";
 
 recordErrors(); // keeps the last error lines for /admin/pulse
 const env = (k: string, d = "") => process.env[k] || d;
@@ -479,7 +479,7 @@ app.post("/voice/negotiate", async (c) => {
 });
 app.post("/voice/recording", async (c) => {
   const call = await calls.attach(c.req.query("id") ?? "", c.req.query("ext") ?? "", Buffer.from(await c.req.arrayBuffer()));
-  if (call) sendCallFiles(call).catch((e) => console.error("call files:", e.message));
+  if (call) fillTranscript(call).then(sendCallFiles).catch((e) => console.error("call files:", e.message));
   return call ? c.json({ ok: true }) : c.json({ error: "No such call." }, 404);
 });
 // A short dashboard link (links.ts): where it goes, for the website's /l/<code> to redirect to.
@@ -487,6 +487,17 @@ app.get("/link/:code", async (c) => {
   const url = await openLink(c.req.param("code")).catch((e) => (console.error("link:", e.message), null));
   return url ? c.json({ url }) : c.json({ error: "This link has expired." }, 404);
 });
+// The live transcript misses what is not a person talking (a carrier's recorded announcement, a menu):
+// when it has nothing from the other side, it is written again from the recording.
+const CALL_TRANSCRIPT = "Write down everything audible in this phone call, word for word, in the language spoken. One line per turn: 'Pariti: ' for the AI assistant that placed the call, 'Them: ' for the other side, and '[Recording] ' for a recorded announcement, menu or voicemail greeting. Output only the lines.";
+async function fillTranscript(c: Call) {
+  if (/^Them:/m.test(c.transcript) || !c.audio_path) return c;
+  const audio = await calls.audio(c.id, c.owner);
+  const text = audio && (await transcribe(audio.data, audio.type, CALL_TRANSCRIPT).catch((e) => (console.error("call transcript:", e.message), "")));
+  if (!text) return c;
+  await calls.setTranscript(c.id, text);
+  return { ...c, transcript: text };
+}
 // A negotiation call's recording and transcript go to the customer in WhatsApp, each as its own message.
 async function sendCallFiles(c: Call) {
   if (c.kind !== "negotiation" || isWeb(c.owner) || c.duration_s < 3) return;

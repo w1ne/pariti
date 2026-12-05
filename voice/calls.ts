@@ -63,6 +63,10 @@ export function callStore(dir: string) {
       await db.execute({ sql: "UPDATE calls SET audio_path = ? WHERE id = ?", args: [`${id}.${ext}`, id] });
       return { ...row(rows[0]), audio_path: `${id}.${ext}` };
     },
+    async setTranscript(id: string, transcript: string) {
+      await ready;
+      await db.execute({ sql: "UPDATE calls SET transcript = ? WHERE id = ?", args: [transcript, id] });
+    },
     // Every call since a time: the owner's pulse (admin page). No transcripts.
     async since(ms: number): Promise<{ kind: string; direction: string; started_at: number; duration_s: number }[]> {
       await ready;
