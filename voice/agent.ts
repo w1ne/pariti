@@ -585,7 +585,7 @@ const callProvider = createTool({
     target_price: z.number().describe("The monthly price to aim for"),
     walkaway_price: z.number().describe("The highest monthly price they would still consider. Never said on the call"),
     currency: z.string().max(60).optional().describe('Default "Ft"'),
-    language: z.enum(["English", "Hungarian"]).optional().describe("The language of the call. Default English; Hungarian only if they explicitly ask for a Hungarian call"),
+    language: z.enum(["English", "Hungarian"]).optional().describe("The language to open the call in, if they asked for one. Default: Hungarian for +36 numbers, else English"),
   }),
   execute: async (a, c) => {
     const { from, send, phone } = who(c);

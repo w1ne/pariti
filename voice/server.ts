@@ -41,8 +41,10 @@ type Brief = {
   acceptance?: Acceptance; // a call back to accept the offer the customer picked: see acceptanceScript
 };
 
-// Every call is in English unless the person chose Hungarian on their settings page (calls with the customer only).
-const hungarian = (_n: string) => false;
+// A call to the other side opens in the language of the number's country: Hungarian for +36, else English.
+// The caller follows the other side when they speak another language (web/lib/negotiator.ts language).
+// A call with the customer uses the language of their settings page: see lang.
+const hungarian = (n: string) => digits(n).startsWith("36");
 // You speak first, so pick the opening language from the caller's country code, then follow the caller.
 // A language the person chose on their settings page wins.
 const lang = async (number: string) => {
