@@ -2,13 +2,14 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { AccountView, type Account } from "../settings/account";
+import { SignOutButton } from "@clerk/nextjs";
 import { TalkButton } from "./talk-button";
 
 // The signed-in person's Pariti: everything Pariti keeps for them.
 // People who signed up here get a website account on the first visit; WhatsApp people see the same conversation as there.
 // `initial` is the account as the server rendered it (page.tsx); the page fetches it itself only when that failed.
 type Loaded = (Account & { linked: true }) | { linked: false };
-export function Dashboard({ initial = null, initialError = "", accountView = false }: { initial?: Loaded | null; initialError?: string; accountView?: boolean }) {
+export function Dashboard({ initial = null, initialError = "", accountView = false, linkSession = false }: { initial?: Loaded | null; initialError?: string; accountView?: boolean; linkSession?: boolean }) {
   const [a, setA] = useState<Loaded | null>(initial);
   const [error, setError] = useState(initialError);
   const [justConnected, setJustConnected] = useState(false);
@@ -39,7 +40,7 @@ export function Dashboard({ initial = null, initialError = "", accountView = fal
   if (!a.linked) return <main className="page py-16">Deleted. <a className="link" href="/">Back to Pariti</a></main>;
   // No chat on the page itself: "Talk to Pariti" opens it, with the voice call (talk-button.tsx).
   return (
-    <AccountView actionError={error} picker accountView={accountView} a={a} change={change} justConnected={justConnected} callMe={callMe} audioUrl={(id) => `/api/account/calls/${id}/audio`} docUrl={(id) => `/api/account/documents/${id}`}>
+    <AccountView signOut={accountView ? (linkSession ? <form action="/api/account/logout" method="POST"><button className="btn-quiet" type="submit">Sign out</button></form> : <SignOutButton redirectUrl="/"><button type="button" className="btn-quiet">Sign out</button></SignOutButton>) : undefined} actionError={error} picker accountView={accountView} a={a} change={change} justConnected={justConnected} callMe={callMe} audioUrl={(id) => `/api/account/calls/${id}/audio`} docUrl={(id) => `/api/account/documents/${id}`}>
       {!accountView && <TalkButton callMe={callMe} web={a.web} />}
     </AccountView>
   );

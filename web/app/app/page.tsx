@@ -30,9 +30,9 @@ export default async function AppPage({ searchParams }: { searchParams: Promise<
   if (res.ok) delete body.chat;
   const dashboard = (
     <SiteLook>
-      <Dashboard accountView={accountView} initial={res.ok ? body : null} initialError={res.ok ? "" : (body.error ?? "Failed.")} />
+      <Dashboard accountView={accountView} linkSession={"owner" in w} initial={res.ok ? body : null} initialError={res.ok ? "" : (body.error ?? "Failed.")} />
     </SiteLook>
   );
   // Opened from the WhatsApp link (a cookie): no Clerk on the page at all.
-  return "owner" in w ? dashboard : <WithClerk>{dashboard}</WithClerk>;
+  return "owner" in w ? dashboard : <WithClerk accountBar={false}>{dashboard}</WithClerk>;
 }
