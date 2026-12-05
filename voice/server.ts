@@ -227,7 +227,7 @@ const phone: Phone = {
 await start(metaSend, phone); // follow-ups and check-ins wake the agent and reach people on WhatsApp
 
 // What the settings page and the dashboard show for one person.
-async function settingsPage(who: string, googleConnect: string | null) {
+async function settingsPage(who: string, googleConnect: string | null, gmailConnect: string | null) {
   const a = await account(who);
   const web = isWeb(who);
   return {
@@ -238,10 +238,11 @@ async function settingsPage(who: string, googleConnect: string | null) {
       web
         ? { name: "WhatsApp", state: "waiting", detail: "You chat with Pariti here on the website." }
         : { name: "WhatsApp", state: "connected", detail: "Chat and calls with Pariti on this number." },
-      { name: "Google", state: a.google ? "connected" : "waiting", detail: googleOn() ? (a.google ? `The Drive files you choose, of ${a.google}. Pariti only sees files you pick.` : "Lets you hand Pariti bills from Google Drive. Pariti only sees files you pick.") : "Google sign-in is being set up." },
+      { name: "Google", state: a.google ? "connected" : "waiting", detail: googleOn() ? (a.google ? `The Drive files you choose, of ${a.google}. Pariti only sees files you pick.${a.gmail ? " Gmail is read-only and used only to find bills." : ""}` : "Lets you hand Pariti bills from Google Drive. Pariti only sees files you pick.") : "Google sign-in is being set up." },
       { name: "Phone calls", state: PHONE ? "connected" : "waiting", detail: PHONE ? "Pariti calls and answers from its own number." : "Pariti's own phone number is being set up." },
     ],
     googleConnect,
+    gmailConnect: a.google && !a.gmail ? gmailConnect : null, // the Gmail step, once Google is connected
     ...a,
   };
 }
@@ -321,7 +322,7 @@ app.post("/daily/dialin", async (c) => {
 
 // Google sign-in. The browser comes here directly; the signed token and state are the proof.
 app.get("/google/start", async (c) => {
-  const to = await googleStartUrl(c.req.query("t") ?? "", c.req.query("back") ?? "").catch(() => null);
+  const to = await googleStartUrl(c.req.query("t") ?? "", c.req.query("back") ?? "", c.req.query("gmail") === "1").catch(() => null);
   return to ? c.redirect(to) : c.json({ error: "This link has expired, or Google is not set up. Send “dashboard” to Pariti on WhatsApp for a new one." }, 403);
 });
 app.get("/google/callback", async (c) => {
@@ -350,7 +351,7 @@ app.on(["GET", "POST"], "/settings", async (c) => {
   const who = linkOwner(t);
   if (!who) return c.json({ error: "This link has expired. Send “dashboard” to Pariti on WhatsApp for a new one." }, 403);
   if (c.req.method === "POST") await change(who, b);
-  return c.json(await settingsPage(who, googleConnectUrl(t)));
+  return c.json(await settingsPage(who, googleConnectUrl(t), googleConnectUrl(t, "", true)));
 });
 
 // The website dashboard (web/app/app). The website checks who is asking (web/lib/who.ts) and sends owner or clerk;
@@ -364,7 +365,7 @@ app.on(["GET", "POST"], "/account", async (c) => {
   if (c.req.method === "POST") await change(who, b);
   if (b.erase) return c.json({ linked: false });
   // Google sign-in opens in the browser, so it gets a token of its own that works for one hour.
-  return c.json({ linked: true, ...(await settingsPage(who, googleConnectUrl(token(who, 3600), "app"))) });
+  return c.json({ linked: true, ...(await settingsPage(who, googleConnectUrl(token(who, 3600), "app"), googleConnectUrl(token(who, 3600), "app", true))) });
 });
 
 // Google Drive: a short-lived token for the Picker, and the files the person picked (checked like any bill).

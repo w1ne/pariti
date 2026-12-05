@@ -32,6 +32,8 @@ export type Account = {
   checkIn?: number | null;
   google: string | null;
   googleConnect: string | null;
+  gmail?: boolean;
+  gmailConnect?: string | null;
   integrations: { name: string; state: "connected" | "waiting"; detail: string }[];
   web?: boolean; // signed up on the website: no phone number
 
@@ -431,6 +433,11 @@ export function AccountView({ a, change, justConnected, callMe, audioUrl, docUrl
                   <div>{i.name}</div>
                   <div className={muted}>{i.detail}</div>
                   {picker && PICKER_KEY && i.name === "Google" && a.google && <DrivePicker />}
+                  {i.name === "Google" && a.google && a.gmailConnect && (
+                    <a className={`${primary} mt-2 inline-block`} href={a.gmailConnect}>
+                      Let Pariti find bills in Gmail
+                    </a>
+                  )}
                 </div>
                 {i.name === "Google" && a.google ? (
                   <button className={`shrink-0 ${small}`} onClick={() => change({ disconnectGoogle: true })}>

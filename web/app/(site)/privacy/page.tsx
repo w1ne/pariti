@@ -23,7 +23,7 @@ export default function Privacy() {
       <p className="mt-3">
         Documents, messages and voice are processed by Google (Gemini). WhatsApp messages and calls pass through Meta,
         phone calls through Zadarma. If you connect Google, Pariti sees your email address and only the Google Drive
-        files you pick. It never reads your Gmail. The access token is stored encrypted, and you can revoke it at
+        files you pick. Gmail is a separate choice that you make on your dashboard ("Let Pariti find bills in Gmail"): then Pariti has read-only access, searches only for messages that look like bills, contracts or renewals, and sends the bill or its attachment to Google (Gemini) to read it. It cannot send, change or delete email. Pariti keeps what it extracts (provider, price, renewal date) and the ids of messages it has looked at, not the emails themselves. The access token is stored encrypted, and you can revoke it at
         any time: disconnect Google on your dashboard, or remove Pariti in your Google account. Website sign-in is run by Clerk. Card payments are run by Stripe. The site runs on Cloudflare.
       </p>
       <h2 className="mt-8 font-serif text-xl font-medium text-ink">How long we keep it</h2>
