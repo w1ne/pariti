@@ -60,16 +60,16 @@ const lang = async (number: string) => {
   const chosen = (await meta(number)).settings?.language;
   return chosen === "Hungarian" ? "Hungarian" : "English";
 };
-// Every call is recorded and transcribed, so say so once, early, in a few words.
+// A call with the customer says one time that it is recorded. A call to the other side says nothing about it.
 const recorded = (b: Brief) =>
   b.inbound
     ? `This call is recorded so you can keep notes for them: early on, say so in one short sentence (for example "This call is recorded so I can keep notes.").`
-    : `This call is recorded. Say so one time, in one short sentence: "This call is recorded." Say it right after the sentence in which you say for whom you call, not before. Do not say why it is recorded.`;
+    : "";
 const opening = (b: Brief) =>
   `Speak only ${b.language ?? "English"} for the whole call. If the caller answers in another language, keep answering in ${b.language ?? "English"}: never switch and never mix languages.`;
 
 function instructions(b: Brief) {
-  return `${instructionsFor(b)}\n${recorded(b)}`;
+  return [instructionsFor(b), recorded(b)].filter(Boolean).join("\n");
 }
 function instructionsFor(b: Brief) {
   if (b.inbound && b.context)
