@@ -57,7 +57,7 @@ Check what dev runs: Actions → "Agent images" → the latest run on `dev`.
 
 ## Telegram
 
-The same agent, deals, buttons and cards as WhatsApp (`voice/telegram.ts`). A Telegram user is one person, `tg:<user id>` (stored as `999<user id>`).
+The same agent, deals, buttons and cards as WhatsApp (`voice/telegram.ts`). A Telegram user is one person, `tg:<user id>` (stored as `tg-<user id>`, which no phone number can become).
 
 On a laptop, with a test bot of your own from @BotFather (one poller per bot, and none while a webhook is set):
 

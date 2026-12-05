@@ -170,7 +170,7 @@ const phone: Phone = {
 };
 // Follow-ups, check-ins and email reach each person on their own channel: Telegram (telegram.ts) or WhatsApp.
 const send = T.route(metaSend);
-await start(send, phone); // follow-ups and check-ins wake the agent and reach people on WhatsApp
+await start(send, T.routePhone(phone)); // follow-ups and check-ins wake the agent and reach each person on their channel
 if (env("TELEGRAM_POLL") === "1" && T.telegramOn()) T.poll(phone).catch((e) => console.error(e instanceof Error ? e.message : e)); // a laptop: no webhook needed
 
 // What the settings page and the dashboard show for one person.

@@ -1,7 +1,7 @@
 // Telegram: a second channel into the same agent, deals, rich flows and cards as WhatsApp.
 //
-// A Telegram user is one person, keyed "tg:<user id>". agent.ts turns that key into "999<user id>"
-// (A.digits): +999 is an unassigned country code, so it can never be a real phone number.
+// A Telegram user is one person, keyed "tg:<user id>". agent.ts stores that as "tg-<user id>" (A.digits):
+// not digits, so no phone number from outside can ever become a Telegram person's key.
 // Incoming messages, files and voice notes go through the same handler as WhatsApp (whatsapp.ts),
 // taps on buttons too, so rich.ts and the agent work the same here.
 //
@@ -38,9 +38,9 @@ export async function tg(method: string, body?: object | FormData): Promise<any>
   return out.result;
 }
 
-// --- Who: "tg:<id>" outside, "999<id>" in storage. ---
-export const isTelegram = (to: string) => to.startsWith("tg:") || A.digits(to).startsWith(A.TG_PREFIX);
-const chatOf = (to: string) => (to.startsWith("tg:") ? to.slice(3) : A.digits(to).slice(A.TG_PREFIX.length));
+// --- Who: "tg:<id>" outside, "tg-<id>" in storage. ---
+export const isTelegram = (to: string) => /^tg[:-]/.test(to);
+const chatOf = (to: string) => A.digits(to).slice(A.TG_PREFIX.length);
 
 // --- Text: WhatsApp's *bold* and _italic_ as Telegram HTML; long messages split on line breaks. ---
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -108,6 +108,11 @@ tgSend.image = async (to, png) => {
   form.append("photo", new Blob([new Uint8Array(png)], { type: "image/png" }), "card.png");
   await tg("sendPhoto", form);
 };
+
+// The phone, for every channel: nobody can ring a Telegram person (no number), wherever the request comes from
+// (a follow-up, the agent, a scheduled check-in). Calls to the other side are not affected.
+export const routePhone = (phone?: Phone): Phone | undefined =>
+  phone && { ...phone, callCustomer: (to) => (isTelegram(to) ? Promise.resolve("FAILED: this person uses Telegram, where calls to them are not possible yet. Tell them plainly.") : phone.callCustomer(to)) };
 
 // One Send for every channel: Telegram people get Telegram, everyone else WhatsApp, as before.
 export function route(wa: Send): Send {

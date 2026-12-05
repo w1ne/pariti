@@ -82,10 +82,11 @@ const memory = new Memory({
   options: { lastMessages: 30, semanticRecall: { topK: 3, messageRange: 1, scope: "resource" }, workingMemory: { enabled: true, scope: "resource", schema: Profile } },
 });
 
-// A Telegram person ("tg:<user id>", telegram.ts) is stored as "999<user id>": +999 is an unassigned
-// country code, so a Telegram user can never share a key with a phone number.
-export const TG_PREFIX = "999";
-export const digits = (from: string) => (from.startsWith("tg:") ? TG_PREFIX + from.slice(3).replace(/\D/g, "") : from.replace(/\D/g, ""));
+// A Telegram person ("tg:<user id>", telegram.ts) is stored as "tg-<user id>": not digits, so no phone number
+// typed or spoken anywhere (call me, a voice session, a webhook's "from") can ever turn into a Telegram person's key.
+// Idempotent: digits("tg-42") is "tg-42" again.
+export const TG_PREFIX = "tg-";
+export const digits = (from: string) => (/^tg[:-]/.test(from) ? TG_PREFIX + from.slice(3).replace(/\D/g, "") : from.replace(/\D/g, ""));
 const threadOf = (from: string) => `chat-${digits(from)}`;
 const where = (from: string) => ({ threadId: threadOf(from), resourceId: digits(from) });
 
