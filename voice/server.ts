@@ -478,8 +478,9 @@ async function brief(from: string) {
 }
 app.get("/voice/brief", async (c) => c.json(await brief(c.req.query("from") ?? "")));
 app.post("/voice/tool", async (c) => {
-  const { from = "", name = "", args = {}, ref = "" } = await body(c);
-  return c.json(await voiceTool(from, name, args, ref));
+  const b = await body(c);
+  // A call someone made to us has no ref: the voice agent sends null, which must not reach the string code below.
+  return c.json(await voiceTool(String(b.from ?? ""), String(b.name ?? ""), b.args ?? {}, String(b.ref ?? "")));
 });
 async function voiceTool(from: string, name: string, args: any, ref: string): Promise<{ result: string; hangup?: boolean }> {
   // After a restart the map is empty: a negotiation call's ref still names its customer.
