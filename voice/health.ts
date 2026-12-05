@@ -1,11 +1,14 @@
 // /health: is the database answering, and are the backups to R2 keeping up (compose.yml `backup`)?
 // Litestream's metrics give how far it has read the database (shadow WAL) and how far it has uploaded (replica).
-// Uploads trailing the reads for more than five minutes, or no Litestream at all, means backups have stopped.
+// Backups have stopped when Litestream is not running, or when the database moved on between two checks
+// but the upload position did not, for more than five minutes. (The server writes every few seconds, and
+// Litestream uploads every second, so a healthy upload position always moves between checks.)
 
 const LAG_LIMIT = 5 * 60_000;
-let behindSince: number | null = null;
+let last: { read: string; sent: string } | null = null;
+let stuckSince: number | null = null;
 
-const metric = (text: string, name: string) => Number(text.match(new RegExp(`^${name}\\{[^}]*\\} (\\S+)`, "m"))?.[1] ?? NaN);
+const metric = (text: string, name: string) => text.match(new RegExp(`^${name}\\{[^}]*\\} (\\S+)`, "m"))?.[1] ?? "";
 
 export async function backupHealth(env: Record<string, string | undefined> = process.env, now = Date.now()) {
   if (!env.BACKUP_NAME) return { ok: true, detail: "backups are off on this server (no BACKUP_NAME)" };
@@ -13,14 +16,14 @@ export async function backupHealth(env: Record<string, string | undefined> = pro
     .then((r) => (r.ok ? r.text() : ""))
     .catch(() => "");
   if (!text) return { ok: false, detail: "Litestream is not running" };
-  const read = [metric(text, "litestream_shadow_wal_index"), metric(text, "litestream_shadow_wal_size")];
-  const sent = [metric(text, "litestream_replica_wal_index"), metric(text, "litestream_replica_wal_offset")];
-  // Right after a start Litestream has no position yet; the server writes every few seconds, so that soon changes.
-  const behind = [...read, ...sent].some(Number.isNaN) || sent[0] < read[0] || (sent[0] === read[0] && sent[1] < read[1]);
-  behindSince = behind ? (behindSince ?? now) : null;
-  const lag = behindSince ? now - behindSince : 0;
+  const read = `${metric(text, "litestream_shadow_wal_index")}:${metric(text, "litestream_shadow_wal_size")}`;
+  const sent = `${metric(text, "litestream_replica_wal_index")}:${metric(text, "litestream_replica_wal_offset")}`;
+  const stuck = last !== null && sent === last.sent && read !== last.read;
+  stuckSince = stuck ? (stuckSince ?? now) : null;
+  last = { read, sent };
+  const lag = stuckSince ? now - stuckSince : 0;
   return lag > LAG_LIMIT
-    ? { ok: false, detail: `backups to R2 are ${Math.round(lag / 60_000)} min behind; errors: ${metric(text, "litestream_sync_error_count")}` }
+    ? { ok: false, detail: `uploads to R2 have not moved for ${Math.round(lag / 60_000)} min; errors: ${metric(text, "litestream_sync_error_count") || "?"}` }
     : { ok: true, detail: "backups to R2 are up to date" };
 }
 

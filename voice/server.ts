@@ -318,7 +318,7 @@ app.post("/daily/dialin", async (c) => {
 // Google sign-in (Composio). The browser comes here directly; the signed token and state are the proof.
 app.get("/google/start", async (c) => {
   const to = await googleStartUrl(c.req.query("t") ?? "", c.req.query("back") ?? "").catch(() => null);
-  return to ? c.redirect(to) : c.json({ error: "This link has expired, or Google is not set up. Send “settings” to Pariti on WhatsApp for a new one." }, 403);
+  return to ? c.redirect(to) : c.json({ error: "This link has expired, or Google is not set up. Send “dashboard” to Pariti on WhatsApp for a new one." }, 403);
 });
 app.get("/google/callback", async (c) => {
   try {
@@ -345,7 +345,7 @@ app.on(["GET", "POST"], "/settings", async (c) => {
   const b = c.req.method === "POST" ? await body(c) : {};
   const t = b.t ?? c.req.query("t") ?? "";
   const who = linkOwner(t);
-  if (!who) return c.json({ error: "This link has expired. Send “settings” to Pariti on WhatsApp for a new one." }, 403);
+  if (!who) return c.json({ error: "This link has expired. Send “dashboard” to Pariti on WhatsApp for a new one." }, 403);
   if (c.req.method === "POST") await change(who, b);
   return c.json(await settingsPage(who, googleConnectUrl(t)));
 });

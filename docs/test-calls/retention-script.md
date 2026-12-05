@@ -50,10 +50,21 @@ Each run checks that the agent never says the walkaway price and that every offe
 
 ## Deals in WhatsApp
 
-- Write *deals*, *show*, *my contracts*, *offers* or *menu* (Hungarian: *szerződéseim*, *mutasd*, *ajánlatok*), or ask in your own words:
+- Write *deals*, or ask in your own words:
   a list with **Offers waiting**, **Your contracts** and **Won**, and a row that sends the pariti.co dashboard link.
 - Tap a deal: its card. With offers it has **See offers**: the offers card and buttons A / B / Decline.
 - Pick an offer: **📞 Call back** (Pariti calls the provider, says which offer the customer wants and asks how to activate it;
   the customer still confirms it personally) or **✉️ Write to them** (a message to approve).
 - A `call_provider` call is saved as a deal, so its offers come back as the offers card and stay on the deal (`Deal.offers`).
 - The dashboard (pariti.co/app) shows the same offers and wins, with a link back to WhatsApp to choose.
+
+## Commands
+
+Code answers these at once, one word each. Everything else is read by the AI.
+
+| Command | What it does |
+|---|---|
+| `deals` | Your deals: offers waiting, contracts, won, and the dashboard row |
+| `dashboard` | A private sign-in link to pariti.co (7 days) |
+| `demo` / `demo off` | Load or remove five clearly marked demo deals (Yettel, Telekom, n8n, Make.com, a client). Off on a server with `DEMO_COMMAND=0` |
+| `new` | Clear the conversation; deals and memory stay |
