@@ -9,7 +9,7 @@ export default function TalkPage() {
     <main className="page py-16">
       <h1 className="title">Talk to Pariti</h1>
       <p className="text-muted">
-        Tell Pariti about a bill or contract. It asks a few questions, then you send the bill on WhatsApp and it gets to work. Give it your WhatsApp number in the call and it remembers the conversation there.
+        Tell Pariti about a bill or contract. It asks a few questions, then you send the bill on WhatsApp and it gets to work. Sign in on the website first and it remembers the conversation.
       </p>
       <a className="btn-quiet" href="/wa">
         Chat on WhatsApp instead

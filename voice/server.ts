@@ -612,10 +612,12 @@ app.get("/account/documents/:id", async (c) => {
   return c.json({ id: d.id, deal_id: d.deal_id, title: d.title, kind: d.kind, body: d.body, to: d.to, status: d.status, created_at: d.created_at, sent_at: d.sent_at });
 });
 
-// The website's browser voice session ended (web/app/talk.tsx): kept only for a WhatsApp number given in it.
+// The website's browser voice session ended (web/app/talk.tsx): kept only for the signed-in person who had it.
 app.post("/voice/web", async (c) => {
-  const { transcript = "" } = await body(c);
-  return c.json({ kept: !!(await webCallEnded(String(transcript))) });
+  const b = await body(c);
+  const who = await asker(b);
+  if (!who) return c.json({ error: "Need owner or clerk." }, 400);
+  return c.json({ kept: await webCallEnded(who, String(b.transcript ?? "")) });
 });
 
 // "Call me": from the dashboard (the signed-in person's linked number) or a number typed on the site.
