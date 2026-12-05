@@ -7,6 +7,28 @@ import { useState, type ReactNode } from "react";
 
 export type DealFee = { currency: string; percent: number; months: number; mode: string; savingsMonth: number; feeMonth: number; upfront: number; monthsLeft: number; totalSaved: number };
 const money = (n: number, cur: string) => `${n.toLocaleString("en-GB")} ${cur}`;
+const when = (ms: number) => new Date(ms).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+type CallRow = NonNullable<Account["calls"]>[number];
+
+// One call: who, when, how long and the summary; opened, the recording and the transcript.
+function CallItem({ c, audioUrl, change }: { c: CallRow; audioUrl?: (id: string) => string; change: (body: object) => Promise<unknown> }) {
+  return (
+    <details>
+      <summary className="cursor-pointer">
+        <span className="text-ink">{c.with || (c.counterpart ? `+${c.counterpart}` : "Unknown number")}</span>
+        <span className="text-sm text-muted">
+          {" "}· {c.direction === "in" ? "incoming" : "outgoing"} · {when(c.started_at)} · {Math.floor(c.duration_s / 60)}:{String(c.duration_s % 60).padStart(2, "0")}
+        </span>
+        {c.summary && <span className="block text-sm text-muted">{c.summary}</span>}
+      </summary>
+      {c.audio && audioUrl && <audio className="mt-3 w-full" controls preload="none" src={audioUrl(c.id)} />}
+      <p className="mt-3 max-h-72 overflow-y-auto whitespace-pre-wrap text-sm">{c.transcript || "Nothing was said."}</p>
+      <button className="danger mt-2 text-sm" onClick={() => confirm("Delete this call, its recording and transcript?") && change({ deleteCall: c.id })}>
+        Delete
+      </button>
+    </details>
+  );
+}
 
 export type Account = {
   number: string;
@@ -113,8 +135,8 @@ export function AccountView({ a, change, justConnected, callMe, audioUrl, childr
                 <div className="text-sm text-muted">{i.detail}</div>
               </div>
               {i.name === "Google" && a.google ? (
-                <button className="danger text-sm underline" onClick={() => change({ disconnectGoogle: true })}>
-                  Disconnect {a.google}
+                <button className="danger shrink-0 text-sm underline" onClick={() => change({ disconnectGoogle: true })}>
+                  Disconnect
                 </button>
               ) : i.name === "Google" && a.googleConnect ? (
                 <a className="btn text-sm" href={a.googleConnect}>
@@ -139,37 +161,51 @@ export function AccountView({ a, change, justConnected, callMe, audioUrl, childr
         <h2 className={h2}>Your deals</h2>
         {a.deals.length === 0 && <p className="mt-3 text-sm text-muted">None yet. Tell Pariti what you pay for, or send a contract.</p>}
         <ul className="mt-3 divide-y divide-line">
-          {a.deals.map((d) => (
-            <li key={d.id} className="py-3">
-              <div className="flex items-baseline justify-between gap-4">
-                <span className="text-ink">
-                  {d.what}
-                  {d.other ? <span className="text-muted"> · {d.other}</span> : null}
-                </span>
-                <span className="flex shrink-0 gap-3 text-sm">
-                  <span className="chip">{d.status.replace(/_/g, " ")}</span>
-                  <button className="danger" onClick={() => change({ forgetDeal: d.id })}>
-                    Remove
-                  </button>
-                </span>
-              </div>
-              <div className="text-sm text-muted">
-                {[d.cost, d.renews && `renews ${d.renews}`].filter(Boolean).join(" · ")}
-              </div>
-              {d.fee && (
-                <div className="mt-1 text-sm text-muted">
-                  Saving {money(d.fee.savingsMonth, d.fee.currency)}/month · fee {d.fee.mode === "upfront" ? `${money(d.fee.upfront, d.fee.currency)} once` : `${money(d.fee.feeMonth, d.fee.currency)}/month`} · {d.fee.monthsLeft} of {d.fee.months} months left · saved so far {money(d.fee.totalSaved, d.fee.currency)}
-                </div>
-              )}
-              {d.at && (
-                <div className="mt-1 text-sm text-muted">
-                  Next: {d.next} ({new Date(d.at).toLocaleString()})
-                </div>
-              )}
-            </li>
-          ))}
+          {a.deals.map((d) => {
+            const dealCalls = (a.calls ?? []).filter((c) => d.other && c.with === d.other);
+            return (
+              <li key={d.id} className="py-3">
+                <details>
+                  <summary className="cursor-pointer list-none">
+                    <div className="flex items-baseline justify-between gap-4">
+                      <span className="text-ink">
+                        {d.what}
+                        {d.other ? <span className="text-muted"> · {d.other}</span> : null}
+                      </span>
+                      <span className="chip shrink-0">{d.status.replace(/_/g, " ")}</span>
+                    </div>
+                    <div className="text-sm text-muted">
+                      {[d.cost, d.renews && `renews ${d.renews}`, dealCalls.length && `${dealCalls.length} call${dealCalls.length > 1 ? "s" : ""}`].filter(Boolean).join(" · ")}
+                    </div>
+                  </summary>
+                  <div className="mt-2 space-y-2 border-l-2 border-line pl-3 text-sm">
+                    {d.fee && (
+                      <p className="text-muted">
+                        Saving {money(d.fee.savingsMonth, d.fee.currency)}/month · fee {d.fee.mode === "upfront" ? `${money(d.fee.upfront, d.fee.currency)} once` : `${money(d.fee.feeMonth, d.fee.currency)}/month`} · {d.fee.monthsLeft} of {d.fee.months} months left · saved so far {money(d.fee.totalSaved, d.fee.currency)}
+                      </p>
+                    )}
+                    {d.evidence && <p>Their words: “{d.evidence}”</p>}
+                    {d.at && <p className="text-muted">Next, {when(d.at)}: {d.next}</p>}
+                    {dealCalls.length > 0 && (
+                      <ul className="space-y-2">
+                        {dealCalls.map((c) => (
+                          <li key={c.id}>
+                            <CallItem c={c} audioUrl={audioUrl} change={change} />
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                    {!d.evidence && !d.at && !dealCalls.length && !d.fee && <p className="text-muted">Nothing more yet.</p>}
+                    <button className="danger text-sm" onClick={() => confirm(`Remove ${d.what}${d.other ? ` with ${d.other}` : ""} from your deals?`) && change({ forgetDeal: d.id })}>
+                      Remove
+                    </button>
+                  </div>
+                </details>
+              </li>
+            );
+          })}
         </ul>
-        {a.checkIn && <p className="mt-3 text-sm text-muted">Weekly check-in {a.web ? "in the chat" : "on WhatsApp"}: next on {new Date(a.checkIn).toLocaleDateString()}.</p>}
+        {a.checkIn && <p className="mt-3 text-sm text-muted">Weekly check-in {a.web ? "in the chat" : "on WhatsApp"}: next on {new Date(a.checkIn).toLocaleDateString(undefined, { dateStyle: "medium" })}.</p>}
       </section>
 
       <section className={card}>
@@ -197,20 +233,7 @@ export function AccountView({ a, change, justConnected, callMe, audioUrl, childr
         <ul className="mt-3 divide-y divide-line">
           {a.calls?.map((c) => (
             <li key={c.id} className="py-3">
-              <details>
-                <summary className="cursor-pointer">
-                  <span className="text-ink">{c.with || (c.counterpart ? `+${c.counterpart}` : "Unknown number")}</span>
-                  <span className="text-sm text-muted">
-                    {" "}· {c.direction === "in" ? "incoming" : "outgoing"} · {new Date(c.started_at).toLocaleString()} · {Math.floor(c.duration_s / 60)}:{String(c.duration_s % 60).padStart(2, "0")}
-                  </span>
-                  {c.summary && <span className="block text-sm text-muted">{c.summary}</span>}
-                </summary>
-                {c.audio && audioUrl && <audio className="mt-3 w-full" controls preload="none" src={audioUrl(c.id)} />}
-                <p className="mt-3 max-h-72 overflow-y-auto whitespace-pre-wrap text-sm">{c.transcript || "Nothing was said."}</p>
-                <button className="danger mt-2 text-sm" onClick={() => confirm("Delete this call, its recording and transcript?") && change({ deleteCall: c.id })}>
-                  Delete
-                </button>
-              </details>
+              <CallItem c={c} audioUrl={audioUrl} change={change} />
             </li>
           ))}
         </ul>

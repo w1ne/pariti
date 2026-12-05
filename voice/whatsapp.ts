@@ -126,6 +126,21 @@ metaSend.rich = async (to, interactive: any) => {
   });
   if (out?.messages?.[0]?.id) recent.set(out.messages[0].id, { to: n, body: interactive.body?.text ?? "" });
 };
+// A file as its own WhatsApp message: "audio" plays in the chat (Ogg/Opus), "document" opens (a transcript).
+export async function sendFile(to: string, file: { data: Buffer; mime: string; name: string; kind: "audio" | "document"; caption?: string }) {
+  const n = A.digits(to);
+  if (A.isWeb(to) || offline(n, `a file (${file.name})`)) return;
+  const form = new FormData();
+  form.append("messaging_product", "whatsapp");
+  form.append("type", file.mime);
+  form.append("file", new Blob([new Uint8Array(file.data)], { type: file.mime }), file.name);
+  const res = await fetch(`${GRAPH}/${env("META_PHONE_ID")}/media`, { method: "POST", headers: metaAuth(), body: form });
+  const up = (await res.json().catch(() => ({}))) as { id?: string; error?: { message?: string } };
+  if (!res.ok || !up.id) throw new Error(`Meta media upload: ${up.error?.message ?? res.status}`);
+  const media = file.kind === "audio" ? { id: up.id } : { id: up.id, filename: file.name, ...(file.caption && { caption: file.caption }) };
+  await graph("messages", { recipient_type: "individual", to: n, type: file.kind, [file.kind]: media });
+}
+
 // A card picture, drawn by the website at `url`: shown in the website chat, uploaded to WhatsApp otherwise.
 metaSend.card = async (to, url) => {
   if (A.isWeb(to) || A.inWebChat(to)) await A.keep(to, { image: url });
@@ -264,7 +279,7 @@ export async function whatsapp(p: Record<string, string>, send: Send, phone?: Ph
     if (/^(dashboard|settings|account|beállítások|my data)$/i.test(text)) {
       if (A.clerkOn()) {
         const link = await A.dashboardLink(from).catch((e) => (console.error("dashboard link:", e.message), ""));
-        if (link) return await send(from, `Your Pariti dashboard: ${link}\nThe link signs you in once and works for 7 days. Write *dashboard* any time for a new one.`);
+        if (link) return await send(from, `Your Pariti dashboard: ${link}\nIt works for 7 days. Write *dashboard* any time for a new one.`);
       }
       return await send(from, `Your settings and everything I keep about you: ${settingsLink(from)}\nThe link is only for you and works for ${LINK_DAYS} days.`);
     }

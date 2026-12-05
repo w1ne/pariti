@@ -10,12 +10,12 @@ import { serve } from "@hono/node-server";
 import { PLAIN } from "./plain.ts";
 import { dailySigned, dialinSecret } from "./daily.ts";
 import { NEGOTIATION_OUTCOME, callInstructions, type Negotiation } from "../web/lib/negotiator.ts";
-import { ownerOf } from "./calls.ts";
+import { ownerOf, type Call } from "./calls.ts";
 import { cachedPulse, recordErrors } from "./pulse.ts";
 import { runBilling, stripeEvent, stripeOn, verifyStripe } from "./stripe.ts";
 import { mockPersona, mockTarget } from "./mock.ts";
-import { VOICES, billing, calls, profile, otherSideEnded, account, isWeb, keyOf, openWebChat, callEnded, composioEvent, verifyComposio, webCallEnded, changeAccount, digits, disconnectGoogle, googleOn, meta, memoryOf, phoneOf, start, voiceAct, voiceContext, voiceTools, type Phone } from "./agent.ts";
-import { emailIn, googleConnectUrl, googleFinish, googleStartUrl, graph, linkOwner, metaCallReplies, metaFailures, metaMessages, metaSend, metaSigned, token, whatsapp } from "./whatsapp.ts";
+import { VOICES, billing, calls, openLink, profile, otherSideEnded, account, isWeb, keyOf, openWebChat, callEnded, composioEvent, verifyComposio, webCallEnded, changeAccount, digits, disconnectGoogle, googleOn, meta, memoryOf, phoneOf, start, voiceAct, voiceContext, voiceTools, type Phone } from "./agent.ts";
+import { emailIn, googleConnectUrl, googleFinish, googleStartUrl, graph, linkOwner, metaCallReplies, metaFailures, metaMessages, metaSend, metaSigned, sendFile, token, whatsapp } from "./whatsapp.ts";
 
 recordErrors(); // keeps the last error lines for /admin/pulse
 const env = (k: string, d = "") => process.env[k] || d;
@@ -242,7 +242,7 @@ async function change(who: string, body: any) {
 const app = new Hono();
 const body = (c: { req: { json(): Promise<any> } }) => c.req.json().catch(() => ({}) as any);
 const secret: MiddlewareHandler = async (c, next) => (SECRET && c.req.header("x-voice-secret") === SECRET ? next() : c.json({ error: "Wrong or missing secret." }, 401));
-for (const path of ["/settings", "/account", "/account/*", "/web/*", "/voice/*", "/call-me", "/email", "/admin/*"]) app.use(path, secret);
+for (const path of ["/settings", "/account", "/account/*", "/link/*", "/web/*", "/voice/*", "/call-me", "/email", "/admin/*"]) app.use(path, secret);
 
 // Dev shares production's WhatsApp number: a webhook whose senders are all listed in DEV_NUMBERS goes to DEV_URL.
 const DEV_NUMBERS = env("DEV_NUMBERS").split(",").map((n) => digits(n)).filter(Boolean);
@@ -475,9 +475,30 @@ app.post("/voice/negotiate", async (c) => {
   }
 });
 app.post("/voice/recording", async (c) => {
-  const ok = await calls.attach(c.req.query("id") ?? "", c.req.query("ext") ?? "", Buffer.from(await c.req.arrayBuffer()));
-  return ok ? c.json({ ok: true }) : c.json({ error: "No such call." }, 404);
+  const call = await calls.attach(c.req.query("id") ?? "", c.req.query("ext") ?? "", Buffer.from(await c.req.arrayBuffer()));
+  if (call) sendCallFiles(call).catch((e) => console.error("call files:", e.message));
+  return call ? c.json({ ok: true }) : c.json({ error: "No such call." }, 404);
 });
+// A short dashboard link (links.ts): where it goes, for the website's /l/<code> to redirect to.
+app.get("/link/:code", async (c) => {
+  const url = await openLink(c.req.param("code")).catch((e) => (console.error("link:", e.message), null));
+  return url ? c.json({ url }) : c.json({ error: "This link has expired." }, 404);
+});
+// A negotiation call's recording and transcript go to the customer in WhatsApp, each as its own message.
+async function sendCallFiles(c: Call) {
+  if (c.kind !== "negotiation" || isWeb(c.owner) || c.duration_s < 3) return;
+  const who = ((await profile(c.owner)).deals ?? []).find((d) => d.otherPhone && digits(d.otherPhone) === c.counterpart)?.other ?? `+${c.counterpart}`;
+  const audio = await calls.audio(c.id, c.owner);
+  if (audio) {
+    const ogg = audio.type === "audio/ogg";
+    await sendFile(c.owner, { data: audio.data, mime: audio.type, name: `call.${c.audio_path.split(".").pop()}`, kind: ogg ? "audio" : "document", caption: `Recording of the call with ${who}` });
+  }
+  if (!c.transcript.trim()) return;
+  const when = new Date(c.started_at).toISOString().slice(0, 16).replace("T", " ");
+  const text = `Call with ${who}, ${when} UTC, ${Math.round(c.duration_s / 60) || 1} min\n${c.summary ? `Summary: ${c.summary}\n` : ""}\n${c.transcript.trim()}\n`;
+  const name = `call-${who.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "pariti"}-${when.slice(0, 10)}.txt`;
+  await sendFile(c.owner, { data: Buffer.from(text), mime: "text/plain", name, kind: "document", caption: `Transcript of the call with ${who}` });
+}
 // A call's audio, for its owner only (the website's route has checked the Clerk sign-in).
 app.get("/account/calls/:id/audio", async (c) => {
   const clerk = c.req.query("clerk") ?? "";

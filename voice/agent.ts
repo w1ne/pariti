@@ -11,6 +11,7 @@ import { RequestContext } from "@mastra/core/request-context";
 import { createTool } from "@mastra/core/tools";
 import { createStep, createWorkflow } from "@mastra/core/workflows";
 import { LibSQLStore, LibSQLVector } from "@mastra/libsql";
+import { linkStore } from "./links.ts";
 import { callStore } from "./calls.ts";
 import { billingStore, feeTerms, plan as feePlan, roundMoney } from "./billing.ts";
 import { checkoutLink } from "./stripe.ts";
@@ -564,7 +565,7 @@ const sendDashboardLink = createTool({
     const { from, send } = who(c);
     const link = await dashboardLink(from).catch((e) => (console.error("dashboard link:", e.message), ""));
     if (!link) return "FAILED: the dashboard is not available right now.";
-    await send(from, `Your Pariti dashboard: ${link}\nThe link signs you in once and works for 7 days. Write *dashboard* any time for a new one.`);
+    await send(from, `Your Pariti dashboard: ${link}\nIt works for 7 days. Write *dashboard* any time for a new one.`);
     return "The link was sent as its own message. Do not repeat it.";
   },
 });
@@ -897,9 +898,17 @@ export async function clerkUser(from: string): Promise<string> {
   if (found[0]?.id) return found[0].id;
   return (await clerk("/users", { external_id: n, email_address: [`${n}@whatsapp.${env("MAIL_DOMAIN", "pariti.co")}`], skip_password_requirement: true })).id;
 }
-// A link that signs this person straight into their dashboard. One use, valid for 7 days.
+// A short link that signs this person straight into their dashboard, for 7 days (links.ts).
+const links = linkStore(DATA);
 export async function dashboardLink(from: string) {
-  const { token } = await clerk("/sign_in_tokens", { user_id: await clerkUser(from), expires_in_seconds: 7 * 86400 });
+  if (!clerkOn()) throw new Error("Website sign-in is not set up on this server (CLERK_SECRET_KEY).");
+  return `${env("APP_URL", WEB)}/l/${await links.create(digits(from))}`;
+}
+// Where a short link goes: the dashboard, signed in with a fresh one-use token. null when the code is unknown or old.
+export async function openLink(code: string) {
+  const owner = await links.owner(code);
+  if (!owner) return null;
+  const { token } = await clerk("/sign_in_tokens", { user_id: await clerkUser(owner), expires_in_seconds: 600 });
   return `${env("APP_URL", WEB)}/app/welcome?ticket=${encodeURIComponent(token)}`;
 }
 // The key of a Clerk user (its external_id): phone digits for WhatsApp people, a web key for people who signed up
@@ -975,7 +984,7 @@ export async function otherSideEnded(from: string, text: string, outcome?: any) 
   console.log(`negotiation call result for …${digits(from).slice(-4)}`);
   await turn(
     from,
-    `[The phone call you placed to the other side for them has ended. ${text}${outcome ? `\nRecorded outcome: ${JSON.stringify(outcome).slice(0, 4000)}` : ""}]\nUpdate their deal with track_deal (status, and any offer or answer with the other side's words as evidence). Then send them one short message with the result: what the other side said or offered, and the next step you suggest (ask_with_buttons when there is a choice). Plan the next step with follow_up. Do not paste the transcript: say in a few words that the transcript and recording are on their dashboard, and send it with send_dashboard_link.`,
+    `[The phone call you placed to the other side for them has ended. ${text}${outcome ? `\nRecorded outcome: ${JSON.stringify(outcome).slice(0, 4000)}` : ""}]\nUpdate their deal with track_deal (status, and any offer or answer with the other side's words as evidence). Then send them one short message with the result: what the other side said or offered, and the next step you suggest (ask_with_buttons when there is a choice). Plan the next step with follow_up. Do not paste the transcript: the recording and the transcript reach them as their own messages. Do not send the dashboard link for this.`,
   );
 }
 

@@ -53,15 +53,15 @@ export function callStore(dir: string) {
       });
       return id;
     },
-    // The audio of a call that is already saved. False when there is no such call.
+    // The audio of a call that is already saved: the call back, or null when there is no such call.
     async attach(id: string, ext: string, data: Buffer) {
       await ready;
-      if (!safeId(id) || !AUDIO[ext]) return false;
-      const { rows } = await db.execute({ sql: "SELECT id FROM calls WHERE id = ?", args: [id] });
-      if (!rows.length) return false;
+      if (!safeId(id) || !AUDIO[ext]) return null;
+      const { rows } = await db.execute({ sql: "SELECT * FROM calls WHERE id = ?", args: [id] });
+      if (!rows.length) return null;
       await writeFile(join(files, `${id}.${ext}`), data);
       await db.execute({ sql: "UPDATE calls SET audio_path = ? WHERE id = ?", args: [`${id}.${ext}`, id] });
-      return true;
+      return { ...row(rows[0]), audio_path: `${id}.${ext}` };
     },
     // Every call since a time: the owner's pulse (admin page). No transcripts.
     async since(ms: number): Promise<{ kind: string; direction: string; started_at: number; duration_s: number }[]> {

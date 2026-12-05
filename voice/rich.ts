@@ -834,7 +834,7 @@ export async function richAct(name: string, a: any, c: { from: string; lang: Lan
 }
 
 // Tools that put buttons or a list in front of the person: after them the agent's turn ends.
-export const HANDS_OVER = new Set(["show_deals", "approve_draft", "offer_choice"]);
+export const HANDS_OVER = new Set(["show_deals", "approve_draft", "offer_choice", "askWithButtons"]);
 
 export const RICH_PROMPT = `Buttons and lists: show_deals shows their deals as a tappable list (also to ask which one to work on). Every message meant for the other side goes through approve_draft, written in the other side's language (Hungarian for Hungarian companies), with a translation when that is not the person's chat language: they approve it with a tap, never by typing yes, and nothing reaches the other side before that. When there are two options, use offer_choice. A note like [Tapped …] means they tapped a button; act on it. Hungarian mobile operators are Yettel, Telekom and One (One is the former Vodafone Hungary: never call it Vodafone).`;
 

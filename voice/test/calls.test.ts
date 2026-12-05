@@ -16,7 +16,7 @@ test("a negotiation call belongs to the customer in its ref, other calls to the 
 test("the owner gets the call and its audio, anyone else gets nothing", async () => {
   const s = store();
   const id = await s.save({ id: "call-0001-aaaa", owner: "36201234567", counterpart: "3612345678", direction: "out", kind: "negotiation", started_at: 1000, duration_s: 42, transcript: "Them: hello", summary: "Done", outcome: { reached_person: true } });
-  assert.ok(await s.attach(id, "ogg", Buffer.from("OggS-test")));
+  assert.equal((await s.attach(id, "ogg", Buffer.from("OggS-test")))?.owner, "36201234567"); // the call comes back: its owner gets the files
   const mine = await s.get(id, "+36201234567");
   assert.equal(mine?.counterpart, "3612345678");
   assert.deepEqual(mine?.outcome, { reached_person: true });
@@ -36,8 +36,8 @@ test("a call without audio still keeps its transcript, and audio needs a saved c
   assert.equal(c?.transcript, "Pariti: Hi");
   assert.equal(c?.audio_path, "");
   assert.equal(await s.audio(id, "36201234567"), null);
-  assert.equal(await s.attach("no-such-call-id", "ogg", Buffer.from("x")), false);
-  assert.equal(await s.attach(id, "exe", Buffer.from("x")), false);
+  assert.equal(await s.attach("no-such-call-id", "ogg", Buffer.from("x")), null);
+  assert.equal(await s.attach(id, "exe", Buffer.from("x")), null);
 });
 
 test("saving again keeps the audio, and deleting removes row and file", async () => {
