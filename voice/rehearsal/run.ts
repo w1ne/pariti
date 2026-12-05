@@ -26,7 +26,7 @@ const RECORDING = /^\[recording\]\s*/i;
 // The copy must match OUTCOME in server.ts. It is copied because server.ts starts a server on import.
 const OUTCOME = {
   name: "report_outcome",
-  description: "Record the result of the call and hang up. Call it once, after saying goodbye.",
+  description: "Record the result of the call. Call it one time, after you said goodbye. After it, say nothing more: the line closes by itself.",
   parameters: {
     type: "object",
     properties: {

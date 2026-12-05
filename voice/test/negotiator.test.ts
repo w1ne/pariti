@@ -88,7 +88,7 @@ test("current has the plan, the leverage, the identity, the email and the four s
   for (const s of [
     "You are Pariti, an AI assistant on a phone call. You call Zorbatel for its customer Zsofia Varga-Test.",
     'Turn 1. Say only this: "Hello. I am Pariti, an AI assistant. Is this Zorbatel?" Then stop and wait for the answer. Do not say the name Zsofia Varga-Test in this turn.',
-    'Turn 2, only after they confirmed that this is Zorbatel. Say these short sentences in one turn: "I am calling you on behalf of Zsofia Varga-Test. The customer plans to change to a cheaper provider. But the customer could consider a cheaper plan from you. Do you have some options available?" In place of "the customer" say "she" or "he" when the name makes clear which is right. Then stop and wait.',
+    'Turn 2, only after they confirmed that this is Zorbatel. Say these short sentences in one turn: "I am calling you on behalf of Zsofia Varga-Test. The customer plans to change to a cheaper provider. But the customer could consider a cheaper plan from you. Do you have some options available?" One more short sentence may come right after the first one when your instructions name it. In place of "the customer" say "she" or "he" when the name makes clear which is right. Then stop and wait.',
     "After turn 2 they often must find the customer first. Wait while they look. When they ask for more data, give only the thing they asked for, then stop and wait. Do not ask your question again in that turn. When they are ready and did not answer your question, ask it again in a few words.",
     "Do not talk about permission, approval, notes or your instructions unless they ask. Say only what moves the call forward.",
     "Whenever they ask why you call, give the reason in one sentence: your customer wants a lower price for home internet.",
@@ -96,7 +96,7 @@ test("current has the plan, the leverage, the identity, the email and the four s
     'Say the name Zsofia Varga-Test one time, in turn 2. After that say "she" or "he" when the name makes clear which is right. If it does not, say "the customer". Say the name again only when they ask who the customer is.\n"You" means the provider. The one who pays is Zsofia Varga-Test.',
     'Step 1, learn. Your first question, in turn 2, asks for their options. When their answer names a price, it is an offer: ask no question from the plan, and go to step 2. When their answer names no price, you may ask one question from the plan, only when you need its answer and your facts do not give it. Never ask about a thing that your facts already say: use that fact in a request. The questions in the plan give the meaning. Say them in a few spoken words, with "you" for the provider and without the name Zsofia Varga-Test.',
     'In a request, when they just said a price, say "that price". Do not say the number again.',
-    "Use the blocker no_offer only when offers is empty.\nIn an offer, write discount_months 0 only when they said that the price stays the same, and loyalty_months 0 only when they said that there is no new loyalty period.\nIn report_outcome write only what was said on this call. Leave out every field that nobody spoke about. Never fill a field with a guess.\nWhen you end the call, say only thank you and goodbye. Do not say that you end the call.",
+    "Use the blocker no_offer only when offers is empty.\nIn an offer, write discount_months 0 only when they said that the price stays the same, and loyalty_months 0 only when they said that there is no new loyalty period.\nIn report_outcome write only what was said on this call. Leave out every field that nobody spoke about. Never fill a field with a guess.\nWhen you end the call, say only thank you and goodbye. Do not say that you end the call. After report_outcome, say nothing more.",
     'Say: "I call for Zsofia Varga-Test. No other person is on this call. I can take a message for Zsofia Varga-Test."',
     "you call the customer service of Zorbatel. Do not say the name Zsofia Varga-Test.",
     "Step 3, after a no. A no starts this step. It does not end the call. Do these in order, one in each turn:",
@@ -167,6 +167,25 @@ test("current talks about leaving only when another provider is cheaper or was n
   }
 });
 
+test("withMatch asks for the lower price first and keeps the lowest-price question last", () => {
+  const LOW = "What is the lowest price you can give the customer today, and what do you need for it?";
+  const goal = "Your notice names 7490 HUF each month for Home Internet 500. Can you give the customer that price?";
+  const middle = "You give new customers a discount. Can you give it to the customer?";
+  const own = "One offers an internet plan for 8000 HUF each month. Can you match 8000 HUF each month?";
+  const p = { ...plan, requests: [goal, own, LOW] };
+  const match = (n: string) => `The customer has an offer from One for ${n} HUF each month. Can you match that price?`;
+  assert.deepEqual(withMatch(p, { company: "One", monthly: 8000, currency: "HUF" }).requests, [goal, match("8 000"), LOW], "higher: the goal first");
+  assert.deepEqual(withMatch(p, { company: "One", monthly: 6990, currency: "HUF" }).requests, [match("6 990"), goal, LOW], "lower: the match first");
+  assert.deepEqual(withMatch(p, { company: "One", monthly: 7490, currency: "HUF" }).requests, [match("7 490"), LOW], "equal: the match in place of the goal");
+  const one = withMatch(p, { company: "one", monthly: 8000, currency: "HUF" }).requests.filter((r) => /\bOne\b/i.test(r));
+  assert.equal(one.length, 1, "only one request names One");
+  const many = withMatch({ ...plan, requests: [goal, middle, "A second smaller request.", "A third smaller request.", LOW] }, { company: "One", monthly: 8000, currency: "HUF" });
+  assert.deepEqual(many.requests, [goal, match("8 000"), middle, LOW], "at most four: the plan's own requests go first");
+  const time = "Can you give the price without a one-time cost?";
+  assert.deepEqual(withMatch({ ...plan, requests: [goal, time] }, { company: "One", monthly: 6990, currency: "HUF" }).requests, [match("6 990"), goal, time], "one-time does not name One");
+  assert.deepEqual(withMatch({ ...p, goal: { ...p.goal, price: null } }, { company: "One", monthly: 8000, currency: "HUF" }).requests, [match("8 000"), goal, LOW], "no goal price: the match first");
+});
+
 test("withMatch puts the request to match the cheapest other offer first", () => {
   const match = "The customer has an offer from One for 6 990 HUF each month. Can you match that price?";
   const lower = withMatch(plan, { company: "One", monthly: 6990, currency: "HUF" });
@@ -177,6 +196,7 @@ test("withMatch puts the request to match the cheapest other offer first", () =>
   assert.ok(callInstructions({ ...base, negotiation: { ...current, plan: lower } }).includes(`Requests in order:\n1. ${match}\n2. Lower the price to 7 490 HUF each month`));
   assert.ok(callInstructions({ ...base, negotiation: { ...current, plan: lower } }).includes(`Step 2, ask. Make one request at a time, in the order of the plan. Your first request is: "${match}" Say each request as the plan writes it`));
   const noRequests = callInstructions({ ...base, negotiation: { ...current, plan: { ...plan, requests: [] } } });
+  assert.deepEqual(withMatch({ ...plan, requests: [] }, { company: "One", monthly: 6990, currency: "HUF" }).requests, [match]);
   assert.ok(!noRequests.includes("Your first request is:"));
   assert.ok(noRequests.includes("Step 2, ask. Make one request at a time, in the order of the plan. Say each request as the plan writes it, in short spoken words: first the fact, then the question."));
 });
@@ -230,7 +250,7 @@ test("other never names the customer, their email or identity, and says what the
   assert.ok(p.includes('Ask when a call is useful and ask for a reference number. Say: "My customer will contact you." Give no contact.'));
   assert.ok(p.includes("with no talk about the offer between them"));
   assert.ok(p.includes('Turn 1. Say only this: "Hello. I am Pariti, an AI assistant. Is this One?" Then stop and wait for the answer. Say nothing about why you call in this turn.'));
-  assert.ok(p.includes('Turn 2, only after they confirmed that this is One. Say these short sentences in one turn: "My customer has home internet from Zorbatel, 500 Mbit/s, but is not happy with the price. It is about 10 000 HUF each month. Do you have a better plan?" Then stop and wait. If asked, confirm again that you are an AI.'));
+  assert.ok(p.includes('Turn 2, only after they confirmed that this is One. Say these short sentences in one turn: "My customer has home internet from Zorbatel, 500 Mbit/s, but is not happy with the price. It is about 10 000 HUF each month. Do you have a better plan?" One more short sentence may come right after the first one when your instructions name it. Then stop and wait. If asked, confirm again that you are an AI.'));
   assert.ok(plain.includes('"My customer has Quasar Home 777 from Zorbatel, but is not happy with the price. It is about 10 000 HUF each month. Do you have a better plan?"'));
   const { plan: _p, detail: _d2, ...bare } = now;
   assert.ok(other({ now: bare }).includes('"My customer has home internet from Zorbatel, but is not happy with the price.'));
@@ -508,7 +528,7 @@ test("the call back to accept an offer has the form of the other calls", () => {
   assert.ok(p.startsWith("You are Pariti, an AI assistant on a phone call. You call Yettel for its customer Anna."));
   for (const s of [
     'Turn 1. Say only this: "Hello. I am Pariti, an AI assistant. Is this Yettel?" Then stop and wait for the answer. Do not say the name Anna in this turn.',
-    '"I am calling you on behalf of Anna. You made the customer an offer on an earlier call. The customer wants to take it. Can you help me with that?"',
+    'Turn 2, only after they confirmed that this is Yettel. Say these short sentences in one turn: "I am calling you on behalf of Anna. You made the customer an offer on an earlier call. The customer wants to take it. Can you help me with that?" One more short sentence may come right after the first one when your instructions name it. In place of "the customer" say "she" or "he" when the name makes clear which is right. Then stop and wait.',
     "The offer that Anna picked: 7 490 Ft a month, 12-month loyalty.\n",
     'Step 1, the offer. When they are ready, say the offer in one short sentence, then ask: "Is this offer still available?" When they name a different price, a different loyalty period or another condition, do not agree to it. Ask one time what changed. It goes into the report.',
     'Step 2, how to take it. Ask: "What must the customer do to take this offer?" Then ask what they did not say yet. In this turn you may put two short questions: "When does the new price start? Can you send it in writing to the email address on the account?"',

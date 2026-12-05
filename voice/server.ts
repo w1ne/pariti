@@ -64,7 +64,7 @@ const lang = async (number: string) => {
 const recorded = (b: Brief) =>
   b.inbound
     ? `This call is recorded so you can keep notes for them: early on, say so in one short sentence (for example "This call is recorded so I can keep notes.").`
-    : `This call is recorded so you can report back to ${b.customer || "the customer"}: in your opening, say so in one short sentence (for example "This call is recorded so I can report back to ${b.customer || "the customer"}.").`;
+    : `This call is recorded. Say so one time, in one short sentence: "This call is recorded." Say it right after the sentence in which you say for whom you call, not before. Do not say why it is recorded.`;
 const opening = (b: Brief) =>
   `Speak only ${b.language ?? "English"} for the whole call. If the caller answers in another language, keep answering in ${b.language ?? "English"}: never switch and never mix languages.`;
 
@@ -103,7 +103,7 @@ function instructionsFor(b: Brief) {
 
 const OUTCOME = {
   name: "report_outcome",
-  description: "Record the result of the call and hang up. Call it once, after saying goodbye.",
+  description: "Record the result of the call. Call it one time, after you said goodbye. After it, say nothing more: the line closes by itself.",
   parameters: {
     type: "object",
     properties: {
@@ -522,7 +522,7 @@ async function voiceTool(from: string, name: string, args: any, ref: string): Pr
       reported.add(ref);
       p.report(`The call ended. ${args.summary ?? ""}`, args);
     } else if (args.summary) summaries.set(key, String(args.summary));
-    return { result: "ok", hangup: true };
+    return { result: "Recorded. Say nothing more: the line closes by itself.", hangup: true };
   }
   return { result: String(await voiceAct(from, name, args, metaSend).catch((e) => `Failed: ${e instanceof Error ? e.message : e}`)) };
 }
