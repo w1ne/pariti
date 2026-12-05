@@ -125,7 +125,8 @@ export function Chat({ history, web = false, callMe }: { history: Said[]; web?: 
           setCalling("Calling…");
           setOptions(false);
           try { setCalling(await callMe()); } catch { setCalling("Could not request a call."); }
-        }}>Call my phone</button>}
+        }}>Ring me on WhatsApp</button>}
+        {options && <p className="mt-1 text-xs text-muted">WhatsApp rings on your phone: answer it there. For a call right here, use the microphone below.</p>}
       </div>}
       <form
         className="flex items-end gap-2 border-t border-(--border) p-3"
