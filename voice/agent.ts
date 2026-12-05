@@ -693,6 +693,8 @@ export function turn(from: string, text: string, send = io!.send, phone = io?.ph
   queue.set(k, run);
   return run.finally(() => queue.get(k) === run && queue.delete(k));
 }
+// Gemini thinks less on chat turns: about 2 s a model call instead of 6, and a turn is several calls.
+const THINKING = { google: { thinkingConfig: { thinkingLevel: env("GEMINI_THINKING", "low") } } } as any;
 async function think(from: string, text: string, send: Send, phone?: Phone) {
   await thread(from);
   const requestContext = new RequestContext();
@@ -702,6 +704,7 @@ async function think(from: string, text: string, send: Send, phone?: Phone) {
   let said = false;
   await agent.generate(text, {
     abortSignal: limit,
+    providerOptions: THINKING,
     memory: { thread: threadOf(from), resource: digits(from) },
     requestContext,
     maxSteps: 16,
@@ -722,7 +725,7 @@ async function think(from: string, text: string, send: Send, phone?: Phone) {
   }).then(async () => {
     // Ran out of steps while still working: always answer them.
     if (said || limit.aborted) return;
-    const r = await agent.generate("[You have not answered them yet. Answer now, briefly, with what you have found or done.]", { memory: { thread: threadOf(from), resource: digits(from) }, requestContext, maxSteps: 1, toolChoice: "none", abortSignal: limit });
+    const r = await agent.generate("[You have not answered them yet. Answer now, briefly, with what you have found or done.]", { memory: { thread: threadOf(from), resource: digits(from) }, requestContext, maxSteps: 1, toolChoice: "none", abortSignal: limit, providerOptions: THINKING });
     if (r.text?.trim() && r.text.trim() !== "SKIP") await send(from, r.text.trim());
   }).catch(async (e) => {
     if (!limit.aborted) throw e;
