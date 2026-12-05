@@ -314,12 +314,17 @@ function report(x: Extraction, a: Audit) {
   const flags = a.termFlags.map((t, i) => `${i + 1}. ${t.label}${termValue(t) ? ` (${f(termValue(t))}${t.certain ? "" : " at risk"})` : ""}\n   Ask: ${t.ask}`).join("\n");
   return [
     `*${x.title}* · ${x.vendor.name}`,
-    x.docType === "contract"
-      ? `This contract costs you about *${f(m.stake)}* more than it should${m.atRisk ? `, and puts *${f(m.atRisk)}* more at risk` : ""}.`
-      : `You are overpaying about *${f(m.stake)}* on ${f(m.total)}.`,
+    m.stake > 0
+      ? x.docType === "contract"
+        ? `This contract costs you about *${f(m.stake)}* more than it should${m.atRisk ? `, and puts *${f(m.atRisk)}* more at risk` : ""}.`
+        : `You are overpaying about *${f(m.stake)}* on ${f(m.total)}.`
+      : m.atRisk
+        ? `The price looks fair, but these terms put *${f(m.atRisk)}* at risk.`
+        : flags
+          ? `The price looks fair, but some terms should change.`
+          : `The price looks fair.`,
     a.headline,
     flags && `What to change:\n${flags}`,
-    `Reply *send* and I'll give you the message for ${x.vendor.name}. When they answer, forward it to me and I'll write the next round.`,
     `Totals are added up in code. This is information, not legal advice.`,
   ]
     .filter(Boolean)
@@ -480,7 +485,7 @@ const followUpTool = createTool({
 const checkDocument = createTool({
   id: "check_document",
   description:
-    "Read the document the customer sent (the attached file, or the pasted text), research the law and the market, and price every clause. Takes about two minutes. The full result is sent to the customer for you; you get a copy. For a file from their Gmail or Drive, first get it with GMAIL_GET_ATTACHMENT or GOOGLEDRIVE_DOWNLOAD_FILE and pass its download link (s3url) as file_url.",
+    "Read the document the customer sent (the attached file, or the pasted text), research the law and the market, and price every clause. Takes about two minutes. The full result is sent to the customer for you; you get a copy. Then, if there is anything to change, ask_with_buttons in one short line how to push for it: “Call them” (call_other_side; find their customer-service number yourself with web search and say it) and “Write to them” (message_for_other_side). Never repeat the result. For a file from their Gmail or Drive, first get it with GMAIL_GET_ATTACHMENT or GOOGLEDRIVE_DOWNLOAD_FILE and pass its download link (s3url) as file_url.",
   inputSchema: z.object({ file_url: z.string().optional(), file_type: z.string().optional().describe("e.g. application/pdf"), quiet: z.boolean().optional().describe("true: do not send the full result to the customer; you get it and write to them yourself") }),
   execute: async (a, c) => {
     const { from, send } = who(c);
