@@ -311,6 +311,12 @@ app.post("/meta", async (c) => {
     else o.p.report("They declined the call on WhatsApp.");
   }
   metaFailures(b); // a message Meta could not deliver, e.g. outside the 24-hour window
+  // WhatsApp's own word on each call (ringing, accepted, rejected, why it ended): the only way to see why a call failed.
+  for (const e of b.entry ?? [])
+    for (const ch of e.changes ?? []) {
+      for (const k of ch.value?.calls ?? []) console.log(`whatsapp call ${k.event ?? "?"} …${String(k.to ?? k.from ?? "").slice(-4)}${k.status ? ` status ${JSON.stringify(k.status)}` : ""}${k.terminate_reason ? ` reason ${k.terminate_reason}` : ""}${k.duration != null ? ` ${k.duration}s` : ""}${k.errors ? ` errors ${JSON.stringify(k.errors).slice(0, 300)}` : ""}`);
+      for (const st of ch.value?.statuses ?? []) if (st.type === "call" || st.call_id || /RINGING|ACCEPTED|REJECTED/.test(String(st.status))) console.log(`whatsapp call status …${String(st.recipient_id ?? "").slice(-4)} ${st.status}${st.errors ? ` errors ${JSON.stringify(st.errors).slice(0, 300)}` : ""}`);
+    }
   for (const p of metaMessages(b)) whatsapp(p, metaSend, phone).catch((e) => console.error("whatsapp", e));
   // A voice call to our WhatsApp number: the voice agent answers it.
   if (b.entry?.some((e: any) => e.changes?.some((ch: any) => ch.value?.calls?.length)))
