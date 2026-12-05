@@ -53,7 +53,8 @@ test("the deal card shows the goal, or that it is missing; the call asks for the
   assert.match(callBrief(yettel, "English").asks[0], /^A price of 6.500.* instead of 9.990/);
   const client: Deal = { id: 9, what: "retainer", other: "Client", status: "found", amount: 400000, currency: "HUF", period: "month", income: true, target: 432000, maxPrice: 420000 };
   assert.match((dealCard(client, "English") as any).body, /Least you'd accept: 420.000/);
-  assert.deepEqual(callBrief(client, "English").asks.map((a) => a.replace(/[\s  ]/g, " ")).slice(0, 2), ["A raise to 432 000 Ft from 400 000 Ft a month", "Not less than 420 000 Ft"]);
+  assert.deepEqual(callBrief(client, "English").asks.map((a) => a.replace(/[\s  ]/g, " ")).slice(0, 2), ["A raise to 432 000 Ft from 400 000 Ft a month", "Send the new terms in writing"]);
+  for (const d of [client, yettel]) assert.ok(!callBrief(d, "English").asks.join(" ").match(/420.000|7.990/), "the limit is never said on the call");
 });
 
 test("a suggested goal is marked on the card", () => {

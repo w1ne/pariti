@@ -510,7 +510,6 @@ export function editNote(e: NonNullable<RichState["editing"]>, change: string) {
 // What a call is for, built in code from the deal: the asks and the walk-away price.
 export function callBrief(d: Deal, l: Lang) {
   const cost = dealCost(d, "English") || "the current price";
-  const max = d.maxPrice != null ? price(d.maxPrice, d.currency, "English") : null;
   const asks =
     d.goal === "cancel"
       ? [`Cancel the ${d.what} at the end of the current period, and confirm the cancellation in writing`]
@@ -519,12 +518,10 @@ export function callBrief(d: Deal, l: Lang) {
         : d.income
           ? [
               d.target != null ? `A raise to ${price(d.target, d.currency, "English")} from ${cost}` : `A raise from ${cost}`,
-              ...(max ? [`Not less than ${max}`] : []),
               `Send the new terms in writing`,
             ]
           : [
               d.target != null ? `A price of ${price(d.target, d.currency, "English")} instead of ${cost}` : `A lower price than ${cost}, for example the price new customers get now`,
-              ...(max ? [`Not more than ${max}`] : []),
               `Send the new offer in writing`,
             ];
   const t = T[l];
@@ -786,7 +783,7 @@ export type TapCtx = {
   setName(name: string): Promise<void>;
   agent(note: string): Promise<unknown>; // wake the agent with a note, if it is free
   // The existing call_other_side path (Phone.callOtherSide in whatsapp.ts); absent where calls are not possible.
-  call?: (brief: { to: string; customer: string; job: string; asks: string[]; deal?: number }, report: (text: string, outcome?: any) => void) => Promise<string>;
+  call?: (brief: { to: string; customer: string; job: string; asks: string[]; deal?: number; anyNumber?: boolean }, report: (text: string, outcome?: any) => void) => Promise<string>;
   phone?: Phone;
 };
 
@@ -916,7 +913,7 @@ export async function tap(id: string, c: TapCtx): Promise<boolean | string> {
     const d = c.deals.find((x) => x.id === p.deal);
     if (!d || !c.call || d.otherPhone !== p.to) return void (await c.send(c.from, t.expired)), true;
     const to = callableNumber(p.to); // only ever the parsed E.164 number goes on to the phone line
-    if (!to) return void (await c.send(c.from, t.blockedNumber)), true;
+    if (!to || !inCallCountry(to)) return void (await c.send(c.from, t.blockedNumber)), true;
     if (!callAllowed(c.from)) return void (await c.send(c.from, t.tooManyCalls)), true;
     const brief = callBrief(d, c.lang);
     await c.send(c.from, t.calling(d.other ?? d.what));
@@ -925,7 +922,7 @@ export async function tap(id: string, c: TapCtx): Promise<boolean | string> {
     try {
       // Its result comes back later: with several offers, as the offers card and a choice.
       // The result comes much later: it works on fresh state from storage, not on this tap's.
-      result = await c.call({ to, customer: p.customer, job: brief.job, asks: brief.asks, deal: d.id }, (text, outcome) =>
+      result = await c.call({ to, customer: p.customer, job: brief.job, asks: brief.asks, deal: d.id, anyNumber: true }, (text, outcome) =>
         void reportedCall(c.from, d.id, text, outcome, c.send, c.phone).catch((e) => console.error("call result:", e)),
       );
     } catch (e) {
