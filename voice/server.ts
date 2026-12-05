@@ -12,6 +12,7 @@ import { dailySigned, dialinSecret } from "./daily.ts";
 import { NEGOTIATION_OUTCOME, callInstructions, type Acceptance, type Negotiation, type Retention } from "../web/lib/negotiator.ts";
 import { ownerOf, type Call } from "./calls.ts";
 import { cachedPulse, recordErrors } from "./pulse.ts";
+import { health } from "./health.ts";
 import { runBilling, stripeEvent, stripeOn, verifyStripe } from "./stripe.ts";
 import { mockPersona, mockTarget } from "./mock.ts";
 import { VOICES, billing, calls, openLink, profile, otherSideEnded, account, isWeb, keyOf, openWebChat, callEnded, composioEvent, verifyComposio, webCallEnded, changeAccount, digits, disconnectGoogle, googleOn, meta, memoryOf, phoneOf, start, voiceAct, voiceContext, voiceTools, type Phone } from "./agent.ts";
@@ -569,6 +570,12 @@ app.post("/composio", async (c) => {
     fetch(`${env("DEV_URL")}/composio`, { method: "POST", body: raw, headers, signal: AbortSignal.timeout(5000) }).catch((err) => console.error(`dev forward: ${err.message}`));
   } else composioEvent(e).catch((err) => console.error("composio event:", err.message));
   return c.json({ ok: true });
+});
+
+// Checked every 5 minutes from outside by the website Worker (web/worker.ts `scheduled`), which emails the owner when it fails.
+app.get("/health", async (c) => {
+  const h = await health(() => calls.since(Date.now()));
+  return c.json(h, h.ok ? 200 : 503);
 });
 
 // The owner's pulse for the website's /admin page (the site has checked who is signed in).

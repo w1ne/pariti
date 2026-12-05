@@ -39,6 +39,7 @@ cd ~/pariti/voice
 docker compose ps backup files                      # both running
 docker compose logs --tail 5 backup                 # "wal segment written" lines, seconds apart
 docker compose run --rm backup snapshots /data/pariti.db
+curl -s localhost:8787/health                         # "backups to R2 are up to date"
 ```
 
 Restore (the whole data folder, to the newest state in R2):
@@ -58,6 +59,8 @@ Restore drill (dev, 2026-12-05): 127 messages, 20 threads, 16 calls and 17 recor
 
 ## Watching it
 
+- Health check: `GET <agent server>/health` answers 200 when the database answers and the backups keep up, 503 otherwise, with the reason (`voice/health.ts`). Backups count as stopped when Litestream is not running or its uploads trail the database for more than 5 minutes.
+- Alerts: the production Worker checks production's `/health` every 5 minutes from Cloudflare (`web/worker.ts` `scheduled`, cron in `wrangler.jsonc`), so it also notices when the whole server is gone. On a problem it emails `ALERT_EMAIL` (a Worker secret: `npx wrangler secret put ALERT_EMAIL`) from hello@pariti.co, again every hour while it lasts, and once more when it is fixed. Each check is in the Worker's logs.
 - Pulse, `https://pariti.co/admin` (owner only): phone lines and balances, WhatsApp number quality, sign-ups, site traffic, recent call health, with alerts at the top.
 - `docker compose logs -f server` on the server for the agent.
 - Cloudflare dashboard → Workers → `haggle` → Logs for the website.
@@ -66,6 +69,8 @@ Restore drill (dev, 2026-12-05): 127 messages, 20 threads, 16 calls and 17 recor
 
 | Symptom | Look at | Usual fix |
 |---|---|---|
+| Alert email "Pariti is not healthy" | the reason in the email; `curl <server>/health` | the rows below |
+| Backups stopped | `docker compose ps backup`, `logs backup` | `docker compose up -d backup`; check the R2 key in `.env` |
 | Dashboard stays on "Loading…" | `docker compose ps` and `logs server` | the server is restarting or down: `docker compose up -d server` |
 | Sign-in fails on pariti.co | the Clerk keys: the Worker's publishable and secret keys must both be production (`CLERK_LIVE_*` secrets) | rerun the deploy of `main` |
 | No WhatsApp replies | Pulse (number status, quality); `logs server` for Meta errors | outside the 24-hour window a template is needed (`META_TEMPLATE`) |

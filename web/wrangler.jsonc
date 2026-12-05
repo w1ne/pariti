@@ -9,12 +9,15 @@
   "observability": { "enabled": true },
   // Email from Pariti (app/api/mail), sent as hello@pariti.co through Cloudflare Email Service.
   "send_email": [{ "name": "EMAIL" }],
+  // The health check of the agent server (worker.ts `scheduled`): every 5 minutes, production only.
+  "triggers": { "crons": ["*/5 * * * *"] },
   // The test copy, deployed from the dev branch: wrangler deploy --env dev
   "env": {
     "dev": {
       "name": "pariti-dev",
       "routes": [{ "pattern": "dev.pariti.co", "custom_domain": true }],
-      "send_email": [{ "name": "EMAIL" }]
+      "send_email": [{ "name": "EMAIL" }],
+      "triggers": { "crons": [] }
     }
   }
 }

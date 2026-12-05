@@ -37,6 +37,7 @@ export default async function Admin() {
       {p.alerts.map((a: string) => (
         <p key={a} className="font-semibold text-red-600">{a}</p>
       ))}
+      {p.backup?.ok && <p className="text-muted">Backups: {p.backup.detail}</p>}
 
       <section>
         <h2 className="font-semibold">Lines</h2>
