@@ -9,7 +9,8 @@ import { OAuth2Client } from "google-auth-library";
 const env = (k: string, d = "") => process.env[k] || d;
 export const SCOPES = ["openid", "email", "https://www.googleapis.com/auth/drive.file"];
 export const GMAIL_SCOPE = "https://www.googleapis.com/auth/gmail.readonly"; // read only: Pariti never sends, changes or deletes mail
-export const scopesFor = (gmail: boolean) => (gmail ? [...SCOPES, GMAIL_SCOPE] : SCOPES);
+export const GMAIL_SEND_SCOPE = "https://www.googleapis.com/auth/gmail.send"; // sending only: Pariti emails providers from their address, and only what they approved
+export const scopesFor = (gmail: boolean) => (gmail ? [...SCOPES, GMAIL_SCOPE, GMAIL_SEND_SCOPE] : SCOPES);
 export const googleOn = () => !!(env("GOOGLE_CLIENT_ID") && env("GOOGLE_CLIENT_SECRET"));
 
 const tokenKey = () => createHash("sha256").update(env("GOOGLE_TOKEN_KEY") || `pariti-google-tokens:${env("VOICE_SECRET")}`).digest();
@@ -86,6 +87,8 @@ export async function email(owner: string) {
   return (await store.get(owner))?.email ?? null;
 }
 export const grantsGmail = (scopes: string) => scopes.split(" ").includes(GMAIL_SCOPE);
+export const grantsSend = (scopes: string) => scopes.split(" ").includes(GMAIL_SEND_SCOPE);
+export const canSendGmail = async (owner: string) => grantsSend((await store.get(owner))?.scopes ?? "");
 export const hasGmail = async (owner: string) => grantsGmail((await store.get(owner))?.scopes ?? "");
 export const connected = async (owner: string) => !!(await email(owner));
 
@@ -138,18 +141,23 @@ const GMAIL = "https://gmail.googleapis.com/gmail/v1/users/me";
 export const unseen = (owner: string, ids: string[]) => store.unseen(owner, ids);
 export const markSeen = (owner: string, id: string) => store.markSeen(owner, id);
 type Part = { mimeType?: string; filename?: string; body?: { attachmentId?: string; size?: number; data?: string }; parts?: Part[] };
-type Msg = { id: string; payload?: Part & { headers?: { name: string; value: string }[] } };
+type Msg = { id: string; threadId?: string; payload?: Part & { headers?: { name: string; value: string }[] } };
 const header = (m: Msg, n: string) => m.payload?.headers?.find((h) => h.name.toLowerCase() === n)?.value ?? "";
 const b64 = (d: string) => Buffer.from(d, "base64url");
-export async function searchMessages(owner: string, q: string, max = 10): Promise<{ id: string; from: string; subject: string; date: string }[]> {
+export async function searchMessages(owner: string, q: string, max = 10): Promise<{ id: string; threadId: string; messageId: string; from: string; subject: string; date: string }[]> {
   const list = new URLSearchParams({ q, maxResults: String(Math.min(max, 50)) });
-  const { messages = [] } = (await (await api(owner, `${GMAIL}/messages?${list}`)).json()) as { messages?: { id: string }[] };
+  const { messages = [] } = (await (await api(owner, `${GMAIL}/messages?${list}`)).json()) as { messages?: { id: string; threadId: string }[] };
   return Promise.all(
-    messages.map(async ({ id }) => {
-      const m = (await (await api(owner, `${GMAIL}/messages/${id}?format=metadata&metadataHeaders=From&metadataHeaders=Subject&metadataHeaders=Date`)).json()) as Msg;
-      return { id, from: header(m, "from"), subject: header(m, "subject"), date: header(m, "date") };
+    messages.map(async ({ id, threadId }) => {
+      const m = (await (await api(owner, `${GMAIL}/messages/${id}?format=metadata&metadataHeaders=From&metadataHeaders=Subject&metadataHeaders=Date&metadataHeaders=Message-ID`)).json()) as Msg;
+      return { id, threadId, messageId: header(m, "message-id"), from: header(m, "from"), subject: header(m, "subject"), date: header(m, "date") };
     }),
   );
+}
+// The messages of one thread (to look for a provider's answer to an email Pariti sent).
+export async function threadMessages(owner: string, threadId: string) {
+  const t = (await (await api(owner, `${GMAIL}/threads/${encodeURIComponent(threadId)}?format=metadata&metadataHeaders=From&metadataHeaders=Subject&metadataHeaders=Date&metadataHeaders=Message-ID`)).json()) as { messages?: Msg[] };
+  return (t.messages ?? []).map((m) => ({ id: m.id, messageId: header(m, "message-id"), from: header(m, "from"), subject: header(m, "subject"), date: header(m, "date") }));
 }
 const flat = (p: Part): Part[] => [p, ...(p.parts ?? []).flatMap(flat)];
 // Readable text of an email: the plain part, else the HTML part without tags.
@@ -173,5 +181,29 @@ export async function attachments(owner: string, id: string) {
   // Bills are PDFs; images (logos, scans) only when there is no PDF.
   const pdfs = files.filter((f) => f.type === "application/pdf");
   const use = (pdfs.length ? pdfs : files).slice(0, 3);
-  return { from: header(m, "from"), subject: header(m, "subject"), files: use, text: use.length ? undefined : bodyText(m.payload ?? {}) };
+  return { from: header(m, "from"), subject: header(m, "subject"), messageId: header(m, "message-id"), threadId: m.threadId ?? "", files: use, text: use.length ? undefined : bodyText(m.payload ?? {}) };
+}
+
+// --- Sending (gmail.send): only from voice/rich.ts after the person tapped Send on this exact email. ---
+export type Mail = { to: string; subject: string; text: string; attachments?: { name: string; type: string; data: Buffer }[]; inReplyTo?: string; threadId?: string };
+const line = (v: string) => v.replace(/[\r\n]+/g, " ").trim(); // no header injection
+const word = (v: string) => (/^[\x20-\x7e]*$/.test(v) ? v : `=?UTF-8?B?${Buffer.from(v).toString("base64")}?=`); // RFC 2047, for non-ASCII headers
+const wrap = (b: Buffer) => b.toString("base64").replace(/.{76}/g, "$&\r\n");
+export const validTo = (to: string) => /^[^\s@<>",;]+@[^\s@<>",;]+\.[^\s@<>",;]+$/.test(to.trim());
+// The message as RFC 2822 text (UTF-8 body and subject, optional attachments).
+export function mime(m: Mail) {
+  const h = [`To: ${line(m.to)}`, `Subject: ${word(line(m.subject))}`, "MIME-Version: 1.0"];
+  if (m.inReplyTo) h.push(`In-Reply-To: ${line(m.inReplyTo)}`, `References: ${line(m.inReplyTo)}`);
+  const body = ["Content-Type: text/plain; charset=UTF-8", "Content-Transfer-Encoding: base64", "", wrap(Buffer.from(m.text, "utf8"))];
+  if (!m.attachments?.length) return [...h, ...body].join("\r\n");
+  const b = `pariti-${randomBytes(12).toString("hex")}`;
+  const parts = m.attachments.map((a) => [`--${b}`, `Content-Type: ${line(a.type)}; name="${word(line(a.name))}"`, "Content-Transfer-Encoding: base64", `Content-Disposition: attachment; filename="${word(line(a.name))}"`, "", wrap(a.data)].join("\r\n"));
+  return [...h, `Content-Type: multipart/mixed; boundary="${b}"`, "", `--${b}`, ...body, ...parts, `--${b}--`, ""].join("\r\n");
+}
+export async function sendMail(owner: string, m: Mail): Promise<{ id: string; threadId: string }> {
+  if (!validTo(m.to)) throw new Error("That is not a valid email address.");
+  if (!(await canSendGmail(owner))) throw new Error("Sending email is not allowed on this Google connection.");
+  const raw = Buffer.from(mime(m)).toString("base64url");
+  const res = await api(owner, `${GMAIL}/messages/send`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ raw, ...(m.threadId && { threadId: m.threadId }) }) });
+  return (await res.json()) as { id: string; threadId: string };
 }

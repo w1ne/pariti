@@ -238,11 +238,11 @@ async function settingsPage(who: string, googleConnect: string | null, gmailConn
       web
         ? { name: "WhatsApp", state: "waiting", detail: "You chat with Pariti here on the website." }
         : { name: "WhatsApp", state: "connected", detail: "Chat and calls with Pariti on this number." },
-      { name: "Google", state: a.google ? "connected" : "waiting", detail: googleOn() ? (a.google ? `The Drive files you choose, of ${a.google}. Pariti only sees files you pick.${a.gmail ? " Gmail is read-only and used only to find bills." : ""}` : "Lets you hand Pariti bills from Google Drive. Pariti only sees files you pick.") : "Google sign-in is being set up." },
+      { name: "Google", state: a.google ? "connected" : "waiting", detail: googleOn() ? (a.google ? `The Drive files you choose, of ${a.google}. Pariti only sees files you pick.${a.gmail ? a.gmailSend ? " Gmail: Pariti reads it only to find bills and sends only emails you approve, from your address." : " Gmail is read-only and used only to find bills." : ""}` : "Lets you hand Pariti bills from Google Drive. Pariti only sees files you pick.") : "Google sign-in is being set up." },
       { name: "Phone calls", state: PHONE ? "connected" : "waiting", detail: PHONE ? "Pariti calls and answers from its own number." : "Pariti's own phone number is being set up." },
     ],
     googleConnect,
-    gmailConnect: a.google && !a.gmail ? gmailConnect : null, // the Gmail step, once Google is connected
+    gmailConnect: a.google && !(a.gmail && a.gmailSend) ? gmailConnect : null, // the Gmail step, once Google is connected (also for those who only gave read access before sending existed)
     ...a,
   };
 }

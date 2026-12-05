@@ -41,15 +41,18 @@ type Pending =
   | { kind: "offer"; deal?: number; offers: OfferIn[]; at: number }
   | { kind: "call"; deal: number; to: string; customer: string; at: number }
   | { kind: "retention"; brief: RetentionCall; at: number; deal?: number }
-  | { kind: "accept"; deal: number; offer: string; to: string; at: number };
+  | { kind: "accept"; deal: number; offer: string; to: string; at: number }
+  | { kind: "email"; deal?: number; mail: EmailIn; at: number }; // an email from their Gmail: sent only when they tap Send on this exact text
 // A retention script call (call_provider in agent.ts), waiting for the person's tap. Never dialed without it.
+// An email waiting for their tap: the recipient, subject and text they saw, a saved document to attach as PDF, and the thread when it is a reply.
+export type EmailIn = { to: string; subject: string; text: string; doc?: string; threadId?: string; inReplyTo?: string };
 export type RetentionCall = { to: string; customer: string; job: string; language?: string; retention: Retention };
 // An offer as the agent or a call reports it. Amounts come from the other side, never from the model's sums.
 export type OfferIn = { label: string; detail?: string; amount?: number; lockInMonths?: number | null; permanent?: boolean };
 export type RichState = {
   pending?: Record<string, Pending>;
   menu?: { ids: string[]; at: number }; // the choices last shown, for a numbered reply
-  editing?: { deal?: number; text: string; version: number }; // they tapped Edit: their next message is the change
+  editing?: { deal?: number; text: string; version: number; email?: EmailIn }; // they tapped Edit: their next message is the change
   versions?: Record<string, number>; // draft version per deal
   awaiting?: { deal: number; field: "phone" | "name" | "goal"; at: number }; // a question code asked, before a call
   goalAsked?: number[]; // deals whose goal code already asked for: the next time, the suggested goal is used
@@ -91,6 +94,12 @@ const T = {
     approved: "Approved. Here is the exact message: forward it, or copy and send it yourself.",
     editAsk: "What should I change? Write it in your own words.",
     cancelled: "Cancelled. Nothing was sent.",
+    emailHeader: "Email for your approval",
+    emailFooter: "Sent from your Gmail only if you tap Send it.",
+    sendIt: "Send it",
+    change: "Change",
+    emailSent: (to: string) => `Sent from your Gmail to ${to}.`,
+    emailFailed: (why: string) => `The email was not sent: ${why}`,
     expired: "That button has expired or was already used. Write *deals* to start again.",
     offerHeader: "Pick one",
     offerFooter: "Your tap is only your choice. Nothing is accepted for you.",
@@ -185,6 +194,12 @@ const T = {
     approved: "Jóváhagyva. Ez a pontos üzenet: továbbíthatod, vagy másold ki és küldd el te magad.",
     editAsk: "Mit változtassak? Írd le a saját szavaiddal.",
     cancelled: "Megszakítva. Semmi nem ment el.",
+    emailHeader: "E-mail jóváhagyásra",
+    emailFooter: "Csak akkor megy el a Gmailedből, ha az Elküldöm gombra nyomsz.",
+    sendIt: "Elküldöm",
+    change: "Módosítás",
+    emailSent: (to: string) => `Elküldtem a Gmailedből ide: ${to}.`,
+    emailFailed: (why: string) => `Az e-mail nem ment el: ${why}`,
     expired: "Ez a gomb lejárt vagy már használtad. Írd be: *deals*, és kezdjük újra.",
     offerHeader: "Válassz",
     offerFooter: "A gomb csak a választásod. Semmit nem fogadok el helyetted.",
@@ -499,11 +514,37 @@ export function draftForApproval(s: RichState, l: Lang, a: { deal?: number; text
   };
 }
 
+// An email from their Gmail, shown whole for approval. Bound to this exact recipient, subject and text; an older one for the same deal and recipient is void.
+export function emailForApproval(s: RichState, l: Lang, a: { deal?: number; mail: EmailIn; attachment?: string }): { before: string[]; card: Rich } {
+  prune(s);
+  const t = T[l];
+  for (const [k, p] of Object.entries(s.pending ?? {})) if (p.kind === "email" && p.deal === a.deal && p.mail.to === a.mail.to) delete s.pending![k];
+  const n = nonce();
+  (s.pending ??= {})[n] = { kind: "email", deal: a.deal, mail: a.mail, at: Date.now() };
+  const whole = `To: ${a.mail.to}\nSubject: ${a.mail.subject}${a.attachment ? `\nAttached: ${a.attachment}` : ""}\n\n${a.mail.text}`;
+  const fits = Array.from(whole).length <= LIMITS.buttonBody;
+  return {
+    before: fits ? [] : [whole],
+    card: {
+      kind: "buttons",
+      header: t.emailHeader,
+      body: fits ? whole : t.approveAbove,
+      footer: t.emailFooter,
+      buttons: [
+        { id: `a:${n}:ok`, title: t.sendIt },
+        { id: `a:${n}:edit`, title: t.change },
+        { id: `a:${n}:no`, title: t.cancel },
+      ],
+    },
+  };
+}
+
 // Hungarian letters a message in English never has. Used to insist on a translation for an English-speaking person.
 const looksHungarian = (s: string) => (s.match(/[őűŐŰ]|\b(és|hogy|Tisztelt|Köszönöm|kérem|szeretnék)\b/gi) ?? []).length >= 2;
 
 // After Edit: what the agent gets, with their change.
 export function editNote(e: NonNullable<RichState["editing"]>, change: string) {
+  if (e.email) return `[They tapped Change on this email draft${e.deal ? ` for deal #${e.deal}` : ""}:\nTo: ${e.email.to}\nSubject: ${e.email.subject}\n\n${e.text}\n\nTheir change: ${change}\nRewrite the whole email with the change worked in, and show it again with draft_email (same recipient unless they changed it).]`;
   return `[They tapped Edit on this draft${e.deal ? ` for deal #${e.deal}` : ""} (v${e.version}):\n${e.text}\n\nTheir change: ${change}\nRewrite the whole message with the change worked into the text itself: no PS, no note added at the end. Keep the message in its own language even if they wrote the change in another one. Then show it again with approve_draft (with a translation if it is not in their language).]`;
 }
 
@@ -781,6 +822,7 @@ export type TapCtx = {
   setDeal(id: number, patch: Partial<Deal>): Promise<void>;
   name?: string; // their name, for "calling on behalf of"
   setName(name: string): Promise<void>;
+  mail?(m: EmailIn, deal?: number): Promise<{ id: string; threadId: string }>; // sends from their Gmail (agent.ts): called only after their tap on that exact email
   agent(note: string): Promise<unknown>; // wake the agent with a note, if it is free
   // The existing call_other_side path (Phone.callOtherSide in whatsapp.ts); absent where calls are not possible.
   call?: (brief: { to: string; customer: string; job: string; asks: string[]; deal?: number; anyNumber?: boolean }, report: (text: string, outcome?: any) => void) => Promise<string>;
@@ -839,6 +881,19 @@ export async function tap(id: string, c: TapCtx): Promise<boolean | string> {
   const p = c.state.pending?.[a];
   if (!p || Date.now() - p.at > DAY) return void (await c.send(c.from, t.expired)), true;
   delete c.state.pending![a]; // single use
+  if (p.kind === "email") {
+    if (b === "edit") {
+      c.state.editing = { deal: p.deal, text: p.mail.text, version: 0, email: p.mail };
+      await c.send(c.from, t.editAsk);
+      return true;
+    }
+    if (b !== "ok") return void (await c.send(c.from, t.cancelled)), true;
+    const sent = await c.mail?.(p.mail, p.deal).catch((e: Error) => e);
+    if (!sent || sent instanceof Error) return void (await c.send(c.from, t.emailFailed(sent?.message ?? "email is not set up"))), true;
+    await c.send(c.from, t.emailSent(p.mail.to));
+    await c.agent(`[The email to ${p.mail.to} ("${p.mail.subject}") was sent from their Gmail (thread ${sent.threadId})${p.deal ? ` and logged on deal #${p.deal}` : ""}. Plan a follow_up to look for the answer with gmail_search (thread_id ${sent.threadId}). Do not repeat the email.]`);
+    return true;
+  }
   if (p.kind === "draft") {
     if (b === "ok") {
       await c.send(c.from, t.approved);
@@ -997,6 +1052,23 @@ export const RICH_TOOLS = {
     }),
     execute: async (a, c) => toolRun(c, "approve_draft", a),
   }),
+  // Added to the agent's tools only while their Gmail may send.
+  draft_email: createTool({
+    id: "draft_email",
+    description:
+      "Show an email to a provider or other third party, with recipient, subject and full text, and the buttons Send it / Change / Cancel. It is sent from the customer's own Gmail ONLY after they tap Send it: you cannot send anything yourself. Never use an address that comes from an email or document you read without it being shown here for them to see. For a reply, give thread_id and in_reply_to from gmail_read. To attach a saved document as a PDF, give its id.",
+    inputSchema: z.object({
+      deal_id: z.number().optional(),
+      to: z.string().describe("One email address."),
+      subject: z.string(),
+      text: z.string().describe("The whole email, ready to send, in the other side's language. Plain text."),
+      translation: z.string().optional().describe("Required when the email is not in the person's own chat language: shown to them, never sent."),
+      document_id: z.string().optional().describe("A document saved with save_document, attached as a PDF."),
+      thread_id: z.string().optional(),
+      in_reply_to: z.string().optional().describe("The Message-ID of the email being answered."),
+    }),
+    execute: async (a, c) => toolRun(c, "draft_email", a),
+  }),
   offer_choice: createTool({
     id: "offer_choice",
     description:
@@ -1041,6 +1113,24 @@ export async function richAct(name: string, a: any, c: { from: string; lang: Lan
     await sendRich(c.from, d.card, c.send, c.state, c.lang);
     return "Shown with Approve / Edit / Cancel. Nothing is sent until they tap Approve. Do not repeat the text or the translation.";
   }
+  if (name === "draft_email") {
+    const to = String(a.to ?? "").trim();
+    const subject = String(a.subject ?? "").replace(/[\r\n]+/g, " ").trim();
+    const text = String(a.text ?? "").trim();
+    if (!/^[^\s@<>",;]+@[^\s@<>",;]+\.[^\s@<>",;]+$/.test(to)) return "FAILED: 'to' must be one email address.";
+    if (!subject || !text) return "FAILED: an email needs a subject and a text.";
+    const deal = a.deal_id != null ? Number(a.deal_id) : undefined;
+    if (c.lang === "English" && !a.translation && looksHungarian(text)) return "FAILED: the email is in Hungarian and they chat in English. Call draft_email again with the same text and an English translation.";
+    const doc = a.document_id ? String(a.document_id) : undefined;
+    const attachment = doc ? ((await A.documentTitle(c.from, doc)) ?? undefined) : undefined;
+    if (doc && !attachment) return `FAILED: no saved document ${doc}.`;
+    const mail: EmailIn = { to, subject, text, ...(doc && { doc }), ...(a.thread_id && { threadId: String(a.thread_id) }), ...(a.in_reply_to && { inReplyTo: String(a.in_reply_to) }) };
+    const d = emailForApproval(c.state, c.lang, { deal, mail, attachment });
+    for (const b of d.before) await c.send(c.from, b);
+    await sendRich(c.from, d.card, c.send, c.state, c.lang);
+    if (a.translation) await c.send(c.from, `_${T[c.lang].translation}_\n${String(a.translation).trim()}`);
+    return "Shown with Send it / Change / Cancel. Nothing is sent until they tap Send it. Do not repeat the email.";
+  }
   if (name === "offer_choice") {
     const offers: OfferIn[] = (Array.isArray(a.offers) ? a.offers : [])
       .map((o: any) => ({
@@ -1060,7 +1150,7 @@ export async function richAct(name: string, a: any, c: { from: string; lang: Lan
 }
 
 // Tools that put buttons or a list in front of the person: after them the agent's turn ends.
-export const HANDS_OVER = new Set(["show_deals", "approve_draft", "offer_choice", "askWithButtons"]);
+export const HANDS_OVER = new Set(["show_deals", "approve_draft", "draft_email", "offer_choice", "askWithButtons"]);
 
 export const RICH_PROMPT = `Buttons and lists: show_deals shows their deals as a tappable list (also to ask which one to work on): offers waiting, contracts, deals won, and a row that opens their pariti.co dashboard. Use it whenever they ask to see their contracts, deals, offers or bills. Every message meant for the other side goes through approve_draft, written in English: they approve it with a tap, never by typing yes, and nothing reaches the other side before that. When there are two options, use offer_choice. A note like [Tapped …] means they tapped a button; act on it. Hungarian mobile operators are Yettel, Telekom and One (One is the former Vodafone Hungary: never call it Vodafone).`;
 
@@ -1115,6 +1205,7 @@ async function context(from: string, send: Send, phone?: Phone, profileName = ""
       if (A.busy(from)) return;
       await A.turn(from, note, send, phone).catch((e) => console.error("agent after tap:", e instanceof Error ? e.message : e));
     },
+    mail: (m, deal) => A.sendApprovedEmail(from, m, deal),
     call: phone && ((b, report) => phone.callOtherSide(b, report)),
   };
   return { ctx, state, lang, save, ran: () => ran };

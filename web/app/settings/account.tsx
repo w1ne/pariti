@@ -21,6 +21,7 @@ export type Account = {
   deals: {
     id: number; what: string; other?: string; cost?: string; renews?: string; noticeDays?: number; status: string; evidence?: string; next?: string; at?: number; fee?: DealFee;
     amount?: number; newAmount?: number; currency?: string; period?: "month" | "year";
+    emails?: { to: string; subject: string; at: number }[]; // sent from their Gmail, each after they approved it
     documents?: { id: string; title: string; kind: string; status: string; created_at: number }[];
     offers?: Offer[];
   }[];
@@ -34,6 +35,7 @@ export type Account = {
   googleConnect: string | null;
   gmail?: boolean;
   gmailConnect?: string | null;
+  gmailSend?: boolean;
   integrations: { name: string; state: "connected" | "waiting"; detail: string }[];
   web?: boolean; // signed up on the website: no phone number
 
@@ -259,6 +261,15 @@ function DealCard({ d, calls, charges, audioUrl, docUrl, change }: { d: Deal; ca
           ))}
         </ul>
       ) : null}
+      {d.emails?.length ? (
+        <ul className="mt-2 space-y-1 border-t border-(--border) pt-3 text-sm">
+          {d.emails.map((x) => (
+            <li key={x.at}>
+              Emailed {x.to}: {x.subject} <span className="text-(--muted-foreground)">· {new Date(x.at).toLocaleDateString()}</span>
+            </li>
+          ))}
+        </ul>
+      ) : null}
       <button className={`mt-3 ${small}`} onClick={() => confirm(`Remove ${d.what}${d.other ? ` with ${d.other}` : ""} from your deals?`) && change({ forgetDeal: d.id })}>
         Remove
       </button>
@@ -435,7 +446,7 @@ export function AccountView({ a, change, justConnected, callMe, audioUrl, docUrl
                   {picker && PICKER_KEY && i.name === "Google" && a.google && <DrivePicker />}
                   {i.name === "Google" && a.google && a.gmailConnect && (
                     <a className={`${primary} mt-2 inline-block`} href={a.gmailConnect}>
-                      Let Pariti find bills in Gmail
+                      {a.gmail ? "Also let Pariti send emails you approve" : "Let Pariti find bills in Gmail"}
                     </a>
                   )}
                 </div>
