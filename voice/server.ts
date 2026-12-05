@@ -17,7 +17,7 @@ import { health } from "./health.ts";
 import { runBilling, stripeEvent, stripeOn, verifyStripe } from "./stripe.ts";
 import { mockPersona, mockTarget } from "./mock.ts";
 import { checkTalkCall, talkCalls } from "./talk-calls.ts";
-import { VOICES, billing, calls, documents, dashboardOwner, openLink, profile, otherSideEnded, account, isWeb, keyOf, openWebChat, callEnded, webCallEnded, changeAccount, digits, disconnectGoogle, googleOn, googleToken, reviewPicked, meta, memoryOf, phoneOf, start, voiceAct, voiceContext, voiceTools, type Phone } from "./agent.ts";
+import { VOICES, billing, prices, calls, documents, dashboardOwner, openLink, profile, otherSideEnded, account, isWeb, keyOf, openWebChat, callEnded, webCallEnded, changeAccount, digits, disconnectGoogle, googleOn, googleToken, reviewPicked, meta, memoryOf, phoneOf, start, voiceAct, voiceContext, voiceTools, type Phone } from "./agent.ts";
 import { emailIn, googleConnectUrl, googleFinish, googleStartUrl, graph, linkOwner, metaCallReplies, metaFailures, metaMessages, metaSend, metaSigned, sendFile, token, transcribe, whatsapp } from "./whatsapp.ts";
 
 recordErrors(); // keeps the last error lines for /admin/pulse
@@ -41,6 +41,14 @@ type Brief = {
   retention?: Retention; // numbers from the chat (call_provider): the call runs the prompt of a call to the current provider, see web/lib/negotiator.ts retentionNegotiation
   acceptance?: Acceptance; // a call back to accept the offer the customer picked: see web/lib/negotiator.ts accept
 };
+
+// A call to the other side also gets what comparable plans cost lately (voice/prices.ts), anonymous, to cite as fact.
+async function withBenchmarks(b: Brief) {
+  const provider = b.retention?.provider ?? b.acceptance?.provider ?? b.negotiation?.company;
+  if (b.inbound || !provider) return b.job;
+  const facts = await prices.brief(provider).catch(() => []);
+  return facts.length ? `${b.job}\nWhat comparable plans cost lately (anonymous facts from other customers; cite one as a fact if it helps, never say who): ${facts.join("; ")}.` : b.job;
+}
 
 // A call to the other side opens in the language of the number's country: Hungarian for +36, else English.
 // The caller follows the other side when they speak another language (web/lib/negotiator.ts language).
@@ -141,7 +149,7 @@ async function ring(brief: Brief, via: "phone" | "whatsapp" | "mock", p: Placed,
       via,
       to: digits(brief.to),
       ref,
-      instructions: instructions({ ...brief, language }),
+      instructions: instructions({ ...brief, job: await withBenchmarks(brief), language }),
       language: language === "Hungarian" ? "hu-HU" : "en-US",
       voice: brief.inbound ? (await meta(brief.to)).settings?.voice || "auto" : "auto",
       tools: [OUTCOME, ...(brief.inbound ? await voiceTools() : [])],
@@ -639,7 +647,7 @@ app.get("/health", async (c) => {
 });
 
 // The owner's pulse for the website's /admin page (the site has checked who is signed in).
-app.get("/admin/pulse", async (c) => c.json({ ...(await cachedPulse(process.env, () => calls.since(Date.now() - 7 * 86400_000), () => calls.chats())), billing: await billingPulse() }));
+app.get("/admin/pulse", async (c) => c.json({ ...(await cachedPulse(process.env, () => calls.since(Date.now() - 7 * 86400_000), () => calls.chats())), billing: await billingPulse(), prices: await prices.pulse() }));
 // Savings and fees (billing.ts): also under /admin/billing on its own.
 const billingPulse = async () => ({ ...(await billing.summary()), stripe: stripeOn() ? (/^[sr]k_live_/.test(process.env.STRIPE_SECRET_KEY!) ? "live" : "test") : "off", webhook: !!process.env.STRIPE_WEBHOOK_SECRET });
 app.get("/admin/billing", async (c) => c.json({ ...(await billingPulse()), list: await billing.charges() }));

@@ -65,6 +65,8 @@ Restore drill (dev, 2026-12-05): 127 messages, 20 threads, 16 calls and 17 recor
 - `docker compose logs -f server` on the server for the agent.
 - Cloudflare dashboard → Workers → `haggle` → Logs for the website.
 
+- Price table backfill (once, after the `prices` table first ships): `cd voice && DATA_DIR=<dir with pariti.db> node prices-backfill.ts` walks every person's saved deals and records their prices (safe to repeat: each price is stored once). Run it on a copy of the database or on the server by hand; nothing runs it automatically.
+
 ## When something breaks
 
 | Symptom | Look at | Usual fix |

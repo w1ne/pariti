@@ -103,6 +103,11 @@ export default async function Admin() {
       </section>
 
       <section>
+        <h2 className="font-semibold">Prices</h2>
+        <p>{p.prices ? `${p.prices.count} prices from ${p.prices.providers.length} providers${p.prices.providers.length ? `: ${p.prices.providers.slice(0, 12).join(", ")}` : ""}` : "not available"}</p>
+      </section>
+
+      <section>
         <h2 className="font-semibold">Users</h2>
         <p>{p.users.error ?? (p.users.total == null ? "Clerk is not set up on the server" : `${p.users.total} total, ${p.users.active24h} active in 24 h`)}</p>
       </section>
