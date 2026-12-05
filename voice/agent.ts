@@ -20,7 +20,7 @@ import { z } from "zod";
 import { PLAIN } from "./plain.ts";
 import * as R from "./rich.ts";
 import { money, termValue, won, type Audit, type Extraction, type ReplyReview } from "../web/lib/schema.ts";
-import { offersText, retentionProblem, type Retention } from "../web/lib/negotiator.ts";
+import { offerNumbers, retentionProblem, type Retention } from "../web/lib/negotiator.ts";
 
 const env = (k: string, d = "") => process.env[k] || d;
 const WEB = env("WEB_URL", "https://pariti.co");
