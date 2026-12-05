@@ -507,6 +507,19 @@ async def main():
         phone_number_id=os.environ["META_PHONE_ID"],
         session=http,
     )
+    # A call is answered as the number it was made to: the app may carry more than one number
+    # (the registered one and Meta's test number), and only some of them have calling on.
+    clients = {os.environ["META_PHONE_ID"]: whatsapp}
+
+    def client_for(body: dict) -> WhatsAppClient:
+        for entry in body.get("entry", []):
+            for change in entry.get("changes", []):
+                pid = str(change.get("value", {}).get("metadata", {}).get("phone_number_id") or "")
+                if pid:
+                    if pid not in clients:
+                        clients[pid] = WhatsAppClient(whatsapp_token=os.environ["META_TOKEN"], phone_number_id=pid, session=http)
+                    return clients[pid]
+        return whatsapp
     calls: set[asyncio.Task] = set()
 
     def start(connection, number, brief=None):
@@ -582,7 +595,7 @@ async def main():
         try:
             body = await req.json()
             if not await ours(body):
-                await whatsapp.handle_webhook_request(WhatsAppWebhookRequest(**body), on_call)
+                await client_for(body).handle_webhook_request(WhatsAppWebhookRequest(**body), on_call)
         except Exception as e:
             logger.error(f"call webhook: {e}")
             return web.json_response({"error": str(e)}, status=500)
