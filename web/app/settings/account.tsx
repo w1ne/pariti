@@ -11,6 +11,7 @@ export type Account = {
   settings: { voice?: string; language?: string };
   memory: string[];
   deals: { id: number; what: string; other?: string; cost?: string; renews?: string; status: string; evidence?: string; next?: string; at?: number }[];
+  calls?: { id: string; counterpart: string; with: string; direction: "in" | "out"; kind: string; started_at: number; duration_s: number; transcript: string; summary: string; audio: boolean }[];
   chat: { who: "you" | "pariti"; text: string; image?: string; buttons?: string[] }[];
   document: string | null;
   email?: string;
@@ -28,8 +29,9 @@ const card = "card";
 const h2 = "label";
 
 // `callMe` is given on the dashboard: a button that has Pariti ring the person's linked number.
+// `audioUrl` is given on the dashboard: where a call's recording plays from.
 // `children` is the dashboard's chat: shown at the top, in place of the read-only conversation.
-export function AccountView({ a, change, justConnected, callMe, children }: { a: Account; change: (body: object) => Promise<unknown>; justConnected: boolean; callMe?: () => Promise<string>; children?: ReactNode }) {
+export function AccountView({ a, change, justConnected, callMe, audioUrl, children }: { a: Account; change: (body: object) => Promise<unknown>; justConnected: boolean; callMe?: () => Promise<string>; audioUrl?: (id: string) => string; children?: ReactNode }) {
   const [saved, setSaved] = useState(false);
   const [calling, setCalling] = useState("");
 
@@ -159,6 +161,31 @@ export function AccountView({ a, change, justConnected, callMe, children }: { a:
           ))}
         </ul>
         {a.checkIn && <p className="mt-3 text-sm text-muted">Weekly check-in {a.web ? "in the chat" : "on WhatsApp"}: next on {new Date(a.checkIn).toLocaleDateString()}.</p>}
+      </section>
+
+      <section className={card}>
+        <h2 className={h2}>Calls</h2>
+        {!a.calls?.length && <p className="mt-3 text-sm text-muted">No calls yet. Every call is recorded and transcribed, and shows up here.</p>}
+        <ul className="mt-3 divide-y divide-line">
+          {a.calls?.map((c) => (
+            <li key={c.id} className="py-3">
+              <details>
+                <summary className="cursor-pointer">
+                  <span className="text-ink">{c.with || (c.counterpart ? `+${c.counterpart}` : "Unknown number")}</span>
+                  <span className="text-sm text-muted">
+                    {" "}· {c.direction === "in" ? "incoming" : "outgoing"} · {new Date(c.started_at).toLocaleString()} · {Math.floor(c.duration_s / 60)}:{String(c.duration_s % 60).padStart(2, "0")}
+                  </span>
+                  {c.summary && <span className="block text-sm text-muted">{c.summary}</span>}
+                </summary>
+                {c.audio && audioUrl && <audio className="mt-3 w-full" controls preload="none" src={audioUrl(c.id)} />}
+                <p className="mt-3 max-h-72 overflow-y-auto whitespace-pre-wrap text-sm">{c.transcript || "Nothing was said."}</p>
+                <button className="danger mt-2 text-sm" onClick={() => confirm("Delete this call, its recording and transcript?") && change({ deleteCall: c.id })}>
+                  Delete
+                </button>
+              </details>
+            </li>
+          ))}
+        </ul>
       </section>
 
       <section className={card}>

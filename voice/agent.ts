@@ -11,6 +11,7 @@ import { RequestContext } from "@mastra/core/request-context";
 import { createTool } from "@mastra/core/tools";
 import { createStep, createWorkflow } from "@mastra/core/workflows";
 import { LibSQLStore, LibSQLVector } from "@mastra/libsql";
+import { callStore } from "./calls.ts";
 import { Memory } from "@mastra/memory";
 import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import { Composio } from "@composio/core";
@@ -72,6 +73,7 @@ export const VOICES = ["auto", "Puck", "Charon", "Kore", "Fenrir", "Aoede", "Led
 const DATA = env("DATA_DIR", new URL("./.data", import.meta.url).pathname);
 mkdirSync(DATA, { recursive: true });
 const storage = new LibSQLStore({ id: "pariti", url: `file:${DATA}/pariti.db` });
+export const calls = callStore(DATA); // every call's record and audio (calls.ts)
 const google = createGoogleGenerativeAI({ apiKey: env("GEMINI_API_KEY") });
 // Mastra Memory: the last 30 messages, working memory (the Profile) per person across chat, calls and email,
 // and semantic recall: older messages of this person that match the new one (Gemini embeddings in the same LibSQL file).
@@ -748,6 +750,12 @@ export async function account(from: string) {
       return { ...d, next: f?.why, at: f?.at };
     }),
     checkIn: next.find((x) => x.weekly)?.at ?? null,
+    // Newest first. The other side is a deal's provider when its phone number is known, otherwise the number.
+    calls: (await calls.list(from)).map(({ audio_path, ...c }) => ({
+      ...c,
+      with: (p.deals ?? []).find((d) => d.otherPhone && digits(d.otherPhone) === c.counterpart)?.other ?? "",
+      audio: !!audio_path,
+    })),
     chat: messages
       .flatMap((x): { who: string; text: string; image?: string; buttons?: string[] }[] => {
         const parts: any[] = x.content?.parts ?? [];
@@ -773,7 +781,7 @@ export async function account(from: string) {
     document: m.doc ? `${m.doc.extraction.title} from ${m.doc.extraction.vendor.name}` : null,
   };
 }
-export async function changeAccount(from: string, a: { settings?: Settings; forget?: number; forgetDeal?: number; erase?: boolean }) {
+export async function changeAccount(from: string, a: { settings?: Settings; forget?: number; forgetDeal?: number; deleteCall?: string; erase?: boolean }) {
   if (a.erase) {
     await deleteClerkUser(from);
     const mail = (await meta(from)).mail;
@@ -781,6 +789,7 @@ export async function changeAccount(from: string, a: { settings?: Settings; forg
     for (const p of await pending(from)) await cancel(p.runId);
     await saveProfile(from, {});
     await memory.deleteThread(threadOf(from));
+    await calls.removeAll(from);
     return;
   }
   if (a.settings) {
@@ -794,6 +803,7 @@ export async function changeAccount(from: string, a: { settings?: Settings; forg
     else p.facts = (p.facts ?? []).filter((_, j) => j !== i);
     await saveProfile(from, p);
   }
+  if (typeof a.deleteCall === "string") await calls.remove(a.deleteCall, from);
   if (typeof a.forgetDeal === "number") {
     const p = await profile(from);
     await saveProfile(from, { ...p, deals: (p.deals ?? []).filter((d) => d.id !== a.forgetDeal) });
