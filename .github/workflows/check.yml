@@ -1,0 +1,47 @@
+name: Check
+# Types and tests for the server, the site and the voice agent. Deploy and Agent images run this first and
+# deploy only when it passes; pull requests run it on their own.
+on:
+  pull_request:
+  workflow_call:
+permissions:
+  contents: read
+jobs:
+  server:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            voice/package-lock.json
+            web/package-lock.json
+      # The server imports web/lib, whose packages live in web/node_modules.
+      - run: npm ci --prefix voice && npm ci --prefix web --ignore-scripts
+      - run: npx tsc -p .
+        working-directory: voice
+      - run: npm test
+        working-directory: voice
+  site:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - run: npx next typegen && npx tsc --noEmit
+      - run: npm test
+  voice-agent:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m unittest test_phone
+        working-directory: voice/agent

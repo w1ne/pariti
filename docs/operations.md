@@ -16,7 +16,7 @@ Running Pariti in production: what runs where, how changes ship, how data is bac
 ## Shipping a change
 
 1. Branch from the latest `main`; merge it into `dev` (merge, never rebase) and push.
-2. GitHub Actions deploys dev.pariti.co and builds the `:dev` images; the dev server pulls them within two minutes (`voice/update.sh`, `pariti-dev-update.timer`).
+2. GitHub Actions first runs `Check` (`.github/workflows/check.yml`: types and tests of the server, site and voice agent); nothing deploys when it fails. Then it deploys dev.pariti.co and builds the `:dev` images; the dev server pulls them within two minutes (`voice/update.sh`, `pariti-dev-update.timer`).
 3. Test on dev: the checks in [development.md](development.md), then the real flow in the browser or on WhatsApp from a number in `DEV_NUMBERS`.
 4. Merge into `main` and push. pariti.co and the `:latest` images deploy the same way.
 

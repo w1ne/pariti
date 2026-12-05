@@ -9,8 +9,11 @@ permissions:
   contents: read
   packages: write
 jobs:
+  check:
+    uses: ./.github/workflows/check.yml
   # The two images build at the same time, each reusing unchanged layers from the last build.
   build:
+    needs: check
     runs-on: ubuntu-latest
     strategy:
       matrix:

@@ -5,7 +5,10 @@ on:
     paths: ["web/**", ".github/workflows/deploy.yml"]
 concurrency: deploy-${{ github.ref_name }}
 jobs:
+  check:
+    uses: ./.github/workflows/check.yml
   deploy:
+    needs: check
     runs-on: ubuntu-latest
     defaults:
       run:
