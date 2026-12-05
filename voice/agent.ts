@@ -36,7 +36,7 @@ export type Send = ((to: string, body: string, buttons?: string[]) => Promise<un
 // What the agent may do on the phone. The server supplies it.
 export type Phone = {
   callCustomer(to: string): Promise<string>;
-  callOtherSide(brief: { to: string; customer: string; job: string; asks: string[]; for?: string; language?: string; retention?: Retention }, report: (text: string, outcome?: any) => void): Promise<string>;
+  callOtherSide(brief: { to: string; customer: string; job: string; asks: string[]; for?: string; language?: string; retention?: Retention; anyNumber?: boolean }, report: (text: string, outcome?: any) => void): Promise<string>;
 };
 
 // --- Memory: one thread per person, keyed by their phone digits. ---
@@ -586,7 +586,11 @@ const callProvider = createTool({
     };
     const problem = retentionProblem(retention);
     if (problem) return `FAILED: ${problem} Ask them again before calling.`;
-    const brief = { to: a.phone.replace(/[^\d+]/g, ""), customer: a.customer_name, job: `a lower price for the ${a.current_plan} at ${a.provider}`, asks: [], for: digits(from), language: a.language, retention };
+    // Any number the customer gives, past the test lock, but never a premium-rate or special number, and at most 3 calls an hour.
+    const to = R.callableNumber(a.phone);
+    if (!to) return "FAILED: Pariti does not call that number: it is not a valid phone number, or it is a premium-rate or special number. Ask for the provider's normal customer service number.";
+    if (!R.callAllowed(from)) return "FAILED: too many calls in the last hour. Try again later.";
+    const brief = { to, customer: a.customer_name, job: `a lower price for the ${a.current_plan} at ${a.provider}`, asks: [], for: digits(from), language: a.language, retention, anyNumber: true };
     return phone.callOtherSide(brief, (t, o) => void otherSideEnded(from, t, o).catch((e) => console.error("call result:", e)));
   },
 });
