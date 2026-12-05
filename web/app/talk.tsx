@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { GoogleGenAI, type LiveServerMessage, type Session } from "@google/genai";
 
 // A voice conversation with the agent: microphone in, speech out, straight from the browser.
@@ -16,7 +16,7 @@ const b64 = (bytes: Uint8Array) => {
 };
 
 // `inline`: the buttons in place (the dashboard's chat panel), not floating at the bottom of the page; with mute.
-export default function Talk({ context = "", mine = false, inline = false }: { context?: string; mine?: boolean; inline?: boolean }) {
+export default function Talk({ context = "", mine = false, inline = false, compact = false, disabled = false, onActive, onLines, onComplete }: { context?: string; mine?: boolean; inline?: boolean; compact?: boolean; disabled?: boolean; onActive?: (active: boolean) => void; onLines?: (lines: Line[]) => void; onComplete?: (lines: Line[]) => void }) {
   const [state, setState] = useState<"idle" | "starting" | "live">("idle");
   const [muted, setMuted] = useState(false);
   const mute = useRef(false);
@@ -27,6 +27,8 @@ export default function Talk({ context = "", mine = false, inline = false }: { c
   const [phone, setPhone] = useState("");
   const [asking, setAsking] = useState(false);
   const [note, setNote] = useState("");
+
+  useEffect(() => () => stop.current(), []);
 
   async function callMe() {
     setNote("Calling…");
@@ -40,23 +42,30 @@ export default function Talk({ context = "", mine = false, inline = false }: { c
 
   async function start() {
     setState("starting");
+    onActive?.(true);
     setError("");
     setLines([]);
     let mic: MediaStream | undefined;
     let input: AudioContext | undefined;
     let output: AudioContext | undefined;
     let session: Session | undefined;
+    let ended = false;
     const end = () => {
+      if (ended) return;
+      ended = true;
       mic?.getTracks().forEach((t) => t.stop());
       input?.close().catch(() => {});
       output?.close().catch(() => {});
-      session?.close();
+      const current = session;
       session = undefined;
+      current?.close();
       setState("idle");
       mute.current = false;
       setMuted(false);
       // The visitor may have given their WhatsApp number: then Pariti keeps the conversation for that chat.
       const t = said.current.map((l) => `${l.who === "you" ? "Them" : "Pariti"}: ${l.text}`).join("\n");
+      onComplete?.(said.current.map(l => ({...l})));
+      onActive?.(false);
       said.current = [];
       if (mine) {
         if (t) tool("call_ended", { transcript: t }).catch(() => {});
@@ -66,8 +75,10 @@ export default function Talk({ context = "", mine = false, inline = false }: { c
     stop.current = end;
     try {
       mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+      if (ended) { mic.getTracks().forEach(t => t.stop()); return; }
       const res = await fetch("/api/voice", { method: "POST", body: JSON.stringify({ context, mine }) });
       const pass = await res.json();
+      if (ended) return;
       if (pass.error) throw new Error(pass.error);
 
       output = new AudioContext({ sampleRate: 24000 });
@@ -90,6 +101,7 @@ export default function Talk({ context = "", mine = false, inline = false }: { c
         const last = said.current[said.current.length - 1];
         if (last?.who === who) last.text += text;
         else said.current.push({ who, text });
+        onLines?.(said.current.map(l => ({...l})));
         setLines((l) => {
           const last = l[l.length - 1];
           return last?.who === who ? [...l.slice(0, -1), { who, text: last.text + text }] : [...l, { who, text }];
@@ -126,11 +138,12 @@ export default function Talk({ context = "", mine = false, inline = false }: { c
             if (c?.inputTranscription?.text) say("you", c.inputTranscription.text);
             if (c?.outputTranscription?.text) say("pariti", c.outputTranscription.text);
           },
-          onerror: () => setError("The voice connection dropped."),
+          onerror: () => { setError("The voice connection dropped."); end(); },
           onclose: () => end(),
         },
       });
 
+      if (ended) { session?.close(); return; }
       input = new AudioContext({ sampleRate: 16000 });
       const node = input.createScriptProcessor(2048, 1, 1);
       node.onaudioprocess = (e) => {
@@ -150,6 +163,15 @@ export default function Talk({ context = "", mine = false, inline = false }: { c
       setError(e instanceof Error ? e.message : "Could not start voice.");
     }
   }
+
+  if (compact)
+    return <div className="relative shrink-0 flex items-center gap-1">
+      {error && <span role="alert" className="absolute bottom-full right-0 mb-2 w-52 rounded-lg border border-line bg-paper p-2 text-xs text-rust">{error}</span>}
+      {state === "live" && <button type="button" aria-label={muted ? "Unmute" : "Mute"} className="btn-quiet px-2 text-xs" onClick={() => setMuted((mute.current = !mute.current))}>{muted ? "Unmute" : "Mute"}</button>}
+      <button type="button" aria-label={state === "idle" ? "Start voice call" : "End call"} title={state === "idle" ? "Start voice call" : "End call"} disabled={disabled && state === "idle"} onClick={() => state === "idle" ? start() : stop.current()} className={`inline-flex h-11 min-w-11 items-center justify-center rounded-full border border-line px-2 ${state !== "idle" ? "bg-clay text-cream" : "text-ink"}`}>
+        {state === "starting" ? <span className="text-xs">Connecting…</span> : <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6 19.8 19.8 0 0 1-3.1-8.7A2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7l.5 3a2 2 0 0 1-.6 2.1l-1.3 1.3a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.6l3 .5a2 2 0 0 1 1.9 2.2Z"/>{state === "live" && <path d="m3 3 18 18"/>}</svg>}
+      </button>
+    </div>;
 
   if (inline)
     return (

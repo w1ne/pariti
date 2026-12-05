@@ -3,6 +3,7 @@
 // Chatting with Pariti on the website (chat-panel.tsx): the same agent, memory and conversation as on WhatsApp.
 // useChat (AI SDK) keeps the messages on screen; Pariti keeps the conversation itself, so only the newest message is sent.
 // Each message Pariti sends is a text part of its answer; reply buttons come as a `data-buttons` part.
+import Talk from "../talk";
 import { useChat } from "@ai-sdk/react";
 import { DefaultChatTransport, type UIMessage } from "ai";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -24,7 +25,7 @@ async function notifications() {
 }
 
 // `web`: signed up on the website (no WhatsApp): offer notifications, since Pariti cannot write to them elsewhere.
-export function Chat({ history, web = false }: { history: Said[]; web?: boolean }) {
+export function Chat({ history, web = false, callMe }: { history: Said[]; web?: boolean; callMe?: () => Promise<string> }) {
   const initial = useMemo<UIMessage[]>(
     () =>
       history.map((m, i) => ({
@@ -43,7 +44,11 @@ export function Chat({ history, web = false }: { history: Said[]; web?: boolean 
     if (!("serviceWorker" in navigator) || !("PushManager" in window)) return setNotify("unsupported");
     setNotify(Notification.permission === "granted" ? "on" : "off");
   }, []);
-  const { messages, sendMessage, status, error } = useChat({ transport, messages: initial });
+  const { messages, setMessages, sendMessage, status, error } = useChat({ transport, messages: initial });
+  const [voiceLines, setVoiceLines] = useState<{ who: "you" | "pariti"; text: string }[]>([]);
+  const [voiceActive, setVoiceActive] = useState(false);
+  const [calling, setCalling] = useState("");
+  const [options, setOptions] = useState(false);
   const [text, setText] = useState("");
   const [files, setFiles] = useState<FileList | undefined>();
   const fileInput = useRef<HTMLInputElement>(null);
@@ -53,10 +58,10 @@ export function Chat({ history, web = false }: { history: Said[]; web?: boolean 
   useEffect(() => {
     const box = end.current?.parentElement; // scroll the chat, not the page
     if (box) box.scrollTop = box.scrollHeight;
-  }, [messages, status]);
+  }, [messages, status, voiceLines]);
 
   const send = (t: string) => {
-    if (busy || (!t.trim() && !files?.length)) return;
+    if (busy || voiceActive || (!t.trim() && !files?.length)) return;
     sendMessage({ text: t.trim(), files });
     setText("");
     setFiles(undefined);
@@ -110,8 +115,18 @@ export function Chat({ history, web = false }: { history: Said[]; web?: boolean 
         )}
         {busy && <p className="text-sm text-muted">Pariti is working…</p>}
         {error && <p className="text-sm text-rust">Something went wrong. Try again.</p>}
+        {voiceLines.map((l, i) => <div key={i} className={l.who === "you" ? "ml-10 rounded-xl bg-bubble p-3" : "mr-10 rounded-xl border border-line bg-cream p-3"}><p className="whitespace-pre-wrap text-sm [overflow-wrap:anywhere]">{l.text}</p></div>)}
+        {calling && <p role="status" className="text-sm text-muted">{calling}</p>}
         <div ref={end} />
       </div>
+      {callMe && !web && <div className="px-3 text-right">
+        <button type="button" className="text-xs text-muted" aria-expanded={options} onClick={() => setOptions(!options)}>More call options</button>
+        {options && <button type="button" className="btn-quiet ml-2 text-sm" disabled={calling === "Calling…" || voiceActive || busy} onClick={async () => {
+          setCalling("Calling…");
+          setOptions(false);
+          try { setCalling(await callMe()); } catch { setCalling("Could not request a call."); }
+        }}>Call my phone</button>}
+      </div>}
       <form
         className="flex items-end gap-2 border-t border-(--border) p-3"
         onSubmit={(e) => {
@@ -124,7 +139,7 @@ export function Chat({ history, web = false }: { history: Said[]; web?: boolean 
           📎{files?.length ? ` ${files.length}` : ""}
         </button>
         <textarea
-          className="field mt-0 min-h-11 flex-1 resize-none"
+          className="field mt-0 min-h-11 min-w-0 flex-1 resize-none"
           rows={1}
           placeholder="Message Pariti"
           value={text}
@@ -136,7 +151,11 @@ export function Chat({ history, web = false }: { history: Said[]; web?: boolean 
             }
           }}
         />
-        <button className="btn" disabled={busy}>
+        <Talk mine inline compact disabled={busy} onActive={setVoiceActive} onLines={setVoiceLines} onComplete={(lines) => {
+          setMessages((old) => [...old, ...lines.map((l): UIMessage => ({ id: crypto.randomUUID(), role: l.who === "you" ? "user" : "assistant", parts: [{ type: "text", text: l.text }] }))]);
+          setVoiceLines([]);
+        }} />
+        <button className="btn shrink-0" disabled={busy || voiceActive}>
           Send
         </button>
       </form>

@@ -194,12 +194,14 @@ function DealCard({ d, calls, charges, audioUrl, docUrl, change }: { d: Deal; ca
   const dates = [d.renews && `renews ${d.renews}`, d.noticeDays != null && `${d.noticeDays} days' notice`].filter(Boolean).join(" · ");
   return (
     <li className={card}>
+      <details>
+      <summary className="cursor-pointer list-none [&::-webkit-details-marker]:hidden">
       <div className="flex items-baseline justify-between gap-3">
         <h3 className="font-display text-lg font-bold">
           {name(d)}
           {d.other && <span className="font-normal text-(--muted-foreground)"> · {d.what}</span>}
         </h3>
-        <span className="shrink-0 text-sm text-(--muted-foreground)">{d.status.replace(/_/g, " ")}</span>
+        <span className="shrink-0 text-sm text-(--muted-foreground)">{d.status.replace(/_/g, " ")} · <span aria-hidden="true">⌄</span></span>
       </div>
       <p className="mt-1">
         {won ? (
@@ -213,6 +215,8 @@ function DealCard({ d, calls, charges, audioUrl, docUrl, change }: { d: Deal; ca
           d.cost
         )}
       </p>
+      </summary>
+      <div className="mt-3 border-t border-line pt-3 space-y-2">
       {dates && <p className={muted}>{dates}</p>}
       {d.fee && (
         <p className={muted}>
@@ -256,6 +260,8 @@ function DealCard({ d, calls, charges, audioUrl, docUrl, change }: { d: Deal; ca
       <button className={`mt-3 ${small}`} onClick={() => confirm(`Remove ${d.what}${d.other ? ` with ${d.other}` : ""} from your deals?`) && change({ forgetDeal: d.id })}>
         Remove
       </button>
+      </div>
+      </details>
     </li>
   );
 }
@@ -361,14 +367,14 @@ export function AccountView({ a, change, justConnected, callMe, audioUrl, docUrl
       </section>
 
       {other.length > 0 && (
-        <section className="space-y-1">
-          <h2 className={label}>Other calls</h2>
+        <details className={card}>
+          <summary className="cursor-pointer font-medium">Other calls ({other.length})</summary>
           <ul className="divide-y divide-(--border)">
             {other.map((c) => (
               <CallItem key={c.id} c={c} audioUrl={audioUrl} change={change} who />
             ))}
           </ul>
-        </section>
+        </details>
       )}
 
       <details className={card}>
