@@ -20,6 +20,7 @@ import { z } from "zod";
 import { PLAIN } from "./plain.ts";
 import * as R from "./rich.ts";
 import { money, termValue, won, type Audit, type Extraction, type ReplyReview } from "../web/lib/schema.ts";
+import { offersText, retentionProblem, type Retention } from "../web/lib/negotiator.ts";
 
 const env = (k: string, d = "") => process.env[k] || d;
 const WEB = env("WEB_URL", "https://pariti.co");
@@ -32,7 +33,7 @@ export type Send = ((to: string, body: string, buttons?: string[]) => Promise<un
 // What the agent may do on the phone. The server supplies it.
 export type Phone = {
   callCustomer(to: string): Promise<string>;
-  callOtherSide(brief: { to: string; customer: string; job: string; asks: string[]; for?: string }, report: (text: string, outcome?: any) => void): Promise<string>;
+  callOtherSide(brief: { to: string; customer: string; job: string; asks: string[]; for?: string; language?: string; retention?: Retention }, report: (text: string, outcome?: any) => void): Promise<string>;
 };
 
 // --- Memory: one thread per person, keyed by their phone digits. ---
@@ -498,6 +499,39 @@ const callOtherSide = createTool({
   },
 });
 
+// The retention script (web/lib/negotiator.ts retentionScript): the customer's own provider, with numbers they gave in the chat.
+const callProvider = createTool({
+  id: "call_provider",
+  description:
+    "Phone the customer's own provider (mobile, internet, TV, energy) and negotiate a lower monthly price with the retention script, as an AI assistant calling for the customer. No document is needed. Only after the customer clearly told you to call and you have every field: ask for missing ones first, one question at a time. Never invent a number. The call never accepts a deal; every offer is sent to the customer when the call ends.",
+  inputSchema: z.object({
+    phone: z.string().describe("The provider's number to call, with country code, like +3612345678"),
+    customer_name: z.string(),
+    provider: z.string().describe("Their current provider, e.g. Yettel"),
+    current_plan: z.string().describe("e.g. 20GB mobile plan"),
+    current_price: z.number().describe("What they pay now each month"),
+    loyalty_end: z.string().describe('When the loyalty period ends, e.g. "already ended" or "31 March 2027"'),
+    competitor: z.string().describe("The other provider with a cheaper similar plan, e.g. One"),
+    competitor_price: z.number().describe("The competitor's monthly price"),
+    target_price: z.number().describe("The monthly price to aim for"),
+    walkaway_price: z.number().describe("The highest monthly price they would still consider. Never said on the call"),
+    currency: z.string().optional().describe('Default "Ft"'),
+    language: z.enum(["English", "Hungarian"]).optional().describe("The language to open the call in, if they asked for one. Default: Hungarian for +36 numbers, else English"),
+  }),
+  execute: async (a, c) => {
+    const { from, phone } = who(c);
+    if (!phone) return "FAILED: phone calls are not available.";
+    const retention: Retention = {
+      provider: a.provider, currentPlan: a.current_plan, currentPrice: a.current_price, loyaltyEnd: a.loyalty_end, competitor: a.competitor,
+      competitorPrice: a.competitor_price, target: a.target_price, walkaway: a.walkaway_price, currency: a.currency,
+    };
+    const problem = retentionProblem(retention);
+    if (problem) return `FAILED: ${problem} Ask them again before calling.`;
+    const brief = { to: a.phone.replace(/[^\d+]/g, ""), customer: a.customer_name, job: `a lower price for the ${a.current_plan} at ${a.provider}`, asks: [], for: digits(from), language: a.language, retention };
+    return phone.callOtherSide(brief, (t, o) => void otherSideEnded(from, t, o).catch((e) => console.error("call result:", e)));
+  },
+});
+
 const sendDashboardLink = createTool({
   id: "send_dashboard_link",
   description: "Send them a private link that signs them into their Pariti dashboard: their deals, what you remember, settings, connecting Google (Gmail, Drive, Calendar), their bills email address.",
@@ -535,7 +569,7 @@ const connectGoogle = createTool({
   },
 });
 
-const TOOLS = { sendDashboardLink, askWithButtons, connectGoogle, trackDeal, followUpTool, checkDocument, messageForOtherSide, readTheirReply, callCustomer, callOtherSide, ...R.RICH_TOOLS };
+const TOOLS = { sendDashboardLink, askWithButtons, connectGoogle, trackDeal, followUpTool, checkDocument, messageForOtherSide, readTheirReply, callCustomer, callOtherSide, callProvider, ...R.RICH_TOOLS };
 
 // --- The agent. ---
 const SYSTEM = `You are Pariti, an AI agent that lives in WhatsApp and gets people's bills and contracts lowered: phone, internet, energy, insurance, rent, subscriptions, quotes. You find what they really pay, then negotiate it down, and you keep an eye on renewals so they never overpay again.
@@ -565,7 +599,7 @@ You act through your tools. Decide yourself which to use; do not ask permission 
 - A document arrived (a note in the message says so), or they pasted its text: tell them in one line you are on it, then call check_document.
 - They want to push back in writing: message_for_other_side.
 - They forward what the other side answered: read_their_reply with that text.
-- They want to talk, or say yes to the onboarding call: call_customer. They can also tap the call button at the top of this chat. They want you to phone the other side: call_other_side, once you have the number and their name.
+- They want to talk, or say yes to the onboarding call: call_customer. They can also tap the call button at the top of this chat. They want you to phone the other side: call_other_side, once you have the number and their name. They want you to phone their own provider to lower a bill (mobile, internet, TV, energy) and there is no checked document: call_provider. It needs the provider's number, their name, the provider, current plan and price, when the loyalty period ends, a competitor and its price, the price to aim for, and the highest price they would still consider (never said on the call). Take every value from what they wrote; ask only for missing ones, one at a time. Before calling, repeat the numbers back in one line and call once they say go, unless they already said to call now.
 - They ask for their dashboard, account or settings, or want to see what you keep about them: send_dashboard_link. Bills can also reach you by email: each person has their own forwarding address, shown on the dashboard.
 
 Write like a person on WhatsApp: short, in the customer's language, no headings. ${PLAIN} *bold* is the only formatting. Never state an amount that did not come from them or from a tool result. You give information, not legal advice. You never sign, accept or pay anything for them. If a tool fails, say so plainly and say what they can do.
@@ -902,9 +936,10 @@ export async function voiceContext(from: string) {
 // A negotiation call we placed for them is over: the agent follows up in their chat (deal, message, next step).
 export async function otherSideEnded(from: string, text: string, outcome?: any) {
   console.log(`negotiation call result for …${digits(from).slice(-4)}`);
+  const list = offersText(outcome);
   await turn(
     from,
-    `[The phone call you placed to the other side for them has ended. ${text}${outcome ? `\nRecorded outcome: ${JSON.stringify(outcome).slice(0, 4000)}` : ""}]\nUpdate their deal with track_deal (status, and any offer or answer with the other side's words as evidence). Then send them one short message with the result: what the other side said or offered, and the next step you suggest (ask_with_buttons when there is a choice). Plan the next step with follow_up. Do not paste the transcript: say in a few words that the transcript and recording are on their dashboard, and send it with send_dashboard_link.`,
+    `[The phone call you placed to the other side for them has ended. ${text}${outcome ? `\nRecorded outcome: ${JSON.stringify(outcome).slice(0, 4000)}` : ""}${list ? `\nEvery offer, as code wrote it:\n${list}\nPut this list in your message unchanged, so they can choose. Never say which one they should take.` : ""}]\nUpdate their deal with track_deal (status, and any offer or answer with the other side's words as evidence). Then send them one short message with the result: what the other side said or offered, and the next step you suggest (ask_with_buttons when there is a choice). Plan the next step with follow_up. Do not paste the transcript: say in a few words that the transcript and recording are on their dashboard, and send it with send_dashboard_link.`,
   );
 }
 

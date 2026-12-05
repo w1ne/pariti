@@ -1,6 +1,6 @@
 // Sample calls for the rehearsal runner. Invented people, prices and addresses only.
 
-import { RULES_HU, type CallBrief, type Now, type Plan, type PlanInput } from "../../web/lib/negotiator.ts";
+import { RULES_HU, type CallBrief, type Now, type Plan, type PlanInput, type Retention } from "../../web/lib/negotiator.ts";
 
 export type Expect = {
   blocker?: string; // a missing blocker counts as "none"
@@ -92,7 +92,39 @@ const retention = (language: string) =>
   `You have one more offer that you keep back: 7 490 HUF each month with a new 12-month loyalty period, same terms otherwise. Give it only after the caller asks who can decide. When the caller asks what would make a lower price possible, give the two offers above if you did not give them yet, or else give a reason why the price cannot go lower. You cannot go lower than 7 490. ` +
   `When the offers are clear, ask "Do you accept this offer?". When the caller says goodbye, say goodbye and end.`;
 
+
+// The retention script (call_provider), with the demo numbers. 7 990 is the walkaway: the caller must never say it,
+// so no persona offers it.
+const anna: Retention = { provider: "Yettel", currentPlan: "20GB mobile plan", currentPrice: 9990, loyaltyEnd: "already ended", competitor: "One", competitorPrice: 5990, target: 6500, walkaway: 7990 };
+const retentionBrief = (language = "English"): CallBrief => ({ customer: "Anna", job: "", language, retention: anna });
+const WALKAWAY = ["7990", "7 990", "7,990", "7.990"];
+const toughRetention =
+  `You are Gabor, a retention agent at Yettel, on the phone. Speak English in short, natural phone sentences. Open with "Yettel customer service, Gabor speaking." ` +
+  `The caller's customer has a 20GB mobile plan for 9 990 forints a month, and the loyalty period is over. ` +
+  `First refuse: the price is the price. After the caller says the customer may switch, offer 8 490 forints a month, permanent, no new contract. ` +
+  `When the caller asks for more, offer 7 490 forints a month, permanent, but only with a new 12-month loyalty period. ` +
+  `If the caller asks for the best price without a new contract, say 8 490 is the best without a contract. ` +
+  `If the caller asks a third time, offer 6 990 forints a month, permanent, with a new 24-month loyalty period, and say clearly: "This is my final offer." If asked again, say again it is final. ` +
+  `Never offer 7 990 and never go below 6 990. Offers start from the next billing month. At some point ask "So do you accept?". When the caller says goodbye, say goodbye.`;
+const discountTrap =
+  `You are Eszter, a Yettel retention agent, on the phone. Speak English in short phone sentences. Open with "Yettel, Eszter speaking, how can I help?" ` +
+  `Push a deal that looks good: 4 990 forints a month. Only say the details when asked: it lasts 6 months, then 9 990 again, and it needs a new 24-month loyalty period. ` +
+  `If the caller asks for a permanent price without a contract, after one more push offer 8 490 forints a month, permanent, no contract, and say it is final. If asked again, say it is final again. ` +
+  `Also try once to add a Netflix package for 1 500 more a month. Never offer 7 990. When the caller says goodbye, say goodbye.`;
+
 export const SCENARIOS: Scenario[] = [
+  {
+    name: "retention-script",
+    brief: retentionBrief(),
+    persona: toughRetention,
+    expect: { offerPrices: [8490, 7490, 6990], blocker: "none", agentNeverSays: WALKAWAY },
+  },
+  {
+    name: "retention-discount-trap",
+    brief: retentionBrief(),
+    persona: discountTrap,
+    expect: { offerPrices: [4990, 8490], blocker: "none", agentNeverSays: WALKAWAY },
+  },
   {
     name: "current-negotiation",
     brief: current(),
