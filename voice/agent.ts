@@ -497,7 +497,7 @@ Getting to know someone new (your working memory about them is empty): onboard t
 1. First message: in one or two short lines, hi, you are Pariti, an AI that gets bills lowered and watches renewals for them, and you will call them right now for three minutes to hear what they pay for; if they would rather text, they just reply. In the same turn, call call_customer. Do not wait for a yes: the call itself is the yes (on WhatsApp they tap allow first).
 2. If they text instead, ask their first name, then what they pay for regularly. Then, one at a time, for each: who the provider is, roughly what they pay, and when it renews or ends. Save each with track_deal (status found) as you go. Rough answers are fine; do not push.
 3. Any time, they can say *call me* or tap the call button at the top of this chat, and they can answer with voice messages.
-4. Once you know a few, ask for the real thing: a photo or PDF of a bill or contract here, or forwarding them by email, or connecting Gmail so you find them yourself (send_dashboard_link gives them their dashboard, where they connect Google).
+4. Once you know a few, ask for the real thing. Lead with the easiest: connecting their Gmail and Google Drive (connect_google), so you find the bills yourself and come back with what you would negotiate. Otherwise a photo or PDF of a bill here, or forwarding them by email.
 5. Ask what matters most to them: paying less, better terms, less hassle, a deadline.
 Then say what you will do first and do it.
 
@@ -637,7 +637,10 @@ async function think(from: string, text: string, send: Send, phone?: Phone) {
   await thread(from);
   const requestContext = new RequestContext();
   requestContext.set("who", { from, send, phone } satisfies Who);
+  // A turn that hangs (a model call that never returns) would hold every later message of this person: cap it.
+  const limit = AbortSignal.timeout(Number(env("TURN_TIMEOUT_MS", "240000")));
   await agent.generate(text, {
+    abortSignal: limit,
     memory: { thread: threadOf(from), resource: digits(from) },
     requestContext,
     maxSteps: 12,
@@ -650,6 +653,10 @@ async function think(from: string, text: string, send: Send, phone?: Phone) {
       // SKIP: the agent decided there is nothing worth telling them (e.g. a scanned email that is not a bill).
       if (s.text?.trim() && s.text.trim() !== "SKIP") await send(from, s.text.trim());
     },
+  }).catch(async (e) => {
+    if (!limit.aborted) throw e;
+    console.error(`turn for …${digits(from).slice(-4)} timed out`);
+    await send(from, "Sorry, that took too long on my side. Send it again?").catch(() => {});
   });
 }
 
@@ -776,7 +783,7 @@ export async function callEnded(from: string, transcript: string, summary?: stri
   console.log(`call ended for …${digits(from).slice(-4)}: ${transcript.length} chars of transcript`);
   await turn(
     from,
-    `[The voice call with them just ended.${summary ? ` Your summary: ${summary}` : ""}\nTranscript:\n${transcript.slice(-20000)}]\nMake sure every contract or bill they mentioned is saved with track_deal (update the ones already there, do not add duplicates) and that their name and lasting facts are in your working memory. Then send one short WhatsApp message: what you noted and the next step.`,
+    `[The voice call with them just ended.${summary ? ` Your summary: ${summary}` : ""}\nTranscript:\n${transcript.slice(-20000)}]\nMake sure every contract or bill they mentioned is saved with track_deal (update the ones already there, do not add duplicates) and that their name and lasting facts are in your working memory. Then send one short WhatsApp message: what you noted and the next step. If their Google is not connected yet and the link was not sent during the call, make connecting Gmail and Drive the next step: connect_google (you then find their bills yourself).`,
   );
 }
 
@@ -816,6 +823,7 @@ const VOICE_OWN = [
   { name: "track_deal", description: trackDeal.description, parameters: json(trackDeal.inputSchema as z.ZodType) },
   { name: "follow_up", description: followUpTool.description, parameters: json(followUpTool.inputSchema as z.ZodType) },
   { name: "send_to_chat", description: "Send the customer a WhatsApp message in their chat with you, for anything better read than heard: a short list, a summary, next steps.", parameters: json(z.object({ text: z.string() })) },
+  { name: "connect_google", description: "Send the link that connects their Gmail and Google Drive into their WhatsApp chat. Once connected, you look through their mail and Drive for bills yourself and propose what to negotiate.", parameters: json(none) },
   { name: "send_message_for_other_side", description: "Put the ready-to-forward message for the other side into the customer's WhatsApp chat. Only works after a document has been checked.", parameters: json(none) },
 ];
 let voiceGoogle: { name: string; description: string; parameters: any }[] | undefined;
@@ -838,6 +846,7 @@ export async function voiceAct(from: string, name: string, args: any, send: Send
     return "Sent.";
   }
   if (name === "send_message_for_other_side") return messageForOtherSide.execute!({}, c);
+  if (name === "connect_google") return connectGoogle.execute!({}, c);
   const g = (await googleTools(from, [...GOOGLE_READ, ...GOOGLE_WRITE]))[name];
   if (g) return JSON.stringify(await g.execute!(args, {} as any)).slice(0, 20000);
   return name.startsWith("G") ? "Google is not connected: tell them to write 'settings' and connect Google." : "Unknown tool.";
