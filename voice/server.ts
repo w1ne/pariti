@@ -62,7 +62,7 @@ function instructions(b: Brief) {
       b.memory
         ? `You know this person already. What you remember:\n${b.memory}\nGreet them as someone you know, do not ask again for what you know, and fill the gaps.`
         : `This person is new. Ask their first name.`,
-      `Go through their regular contracts one at a time: mobile phone, internet, energy (electricity, gas), insurance, rent, subscriptions. For each one they have, ask who the provider is, what they pay and how often, and when it renews or ends.`,
+      `Ask what they pay for and who with, in one open question, and follow what they say; do not walk through a list of categories. If you can see their Gmail (GMAIL_FETCH_EMAILS), look up their bills yourself instead of asking, and tell them what you found.`,
       `As soon as you know one, save it with track_deal, status found; update it by its id when you learn more. Keep their name and lasting facts with remember.`,
       `Then ask what they want most: pay less, better terms, less hassle, or a deadline to meet. Keep that with remember.`,
       `Before you wrap up, offer the easy way to get their real bills: connecting their Gmail and Google Drive, so you find the bills yourself and come back with what you would negotiate. If they agree, call connect_google and tell them the link is waiting in their WhatsApp chat; you read only, and anything you write waits as a draft.`,
