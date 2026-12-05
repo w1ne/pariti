@@ -188,8 +188,11 @@ async function viaWhatsapp(brief: Brief, p: Placed): Promise<string> {
   return "A call request was sent on WhatsApp. The call starts by itself when they tap allow.";
 }
 
-// Our own test phones (the team's), the only numbers a negotiation call may ring for now.
-const TEST_PHONES = env("NEGOTIATION_TEST_NUMBERS", "36202339984,36705916605") === "off" ? [] : env("NEGOTIATION_TEST_NUMBERS", "36202339984,36705916605").split(",").map((n) => digits(n)).filter(Boolean);
+// Our own test phones (the team's), the only numbers a negotiation call may ring for now. They come from the
+// server's keys (GitHub secret SERVER_ENV), never from this public code. Not set: the lock stays on and a negotiation
+// call rings nobody real. "off" lets Pariti call real businesses.
+const TEST_LOCK = env("NEGOTIATION_TEST_NUMBERS") !== "off";
+const TEST_PHONES = TEST_LOCK ? env("NEGOTIATION_TEST_NUMBERS").split(",").map((n) => digits(n)).filter(Boolean) : [];
 // The business a negotiation call goes to, for the mock provider's persona: the customer's deal with that number,
 // else the open deal whose provider the job names, else their only open deal.
 async function providerOf(b: { to: string; job: string; for?: string; negotiation?: Negotiation; retention?: Retention; acceptance?: Acceptance }) {
@@ -217,7 +220,8 @@ const phone: Phone = {
     // Test lock: until we call real businesses, every negotiation call rings one of our own test phones instead.
     // NEGOTIATION_TEST_NUMBERS=off lifts it.
     // A retention script call (call_provider) may ring any number: the tool already refused premium-rate numbers and limits calls.
-    if (!b.anyNumber && TEST_PHONES.length && !TEST_PHONES.includes(digits(b.to))) {
+    if (!b.anyNumber && TEST_LOCK && !TEST_PHONES.includes(digits(b.to)) && !mockTarget(b.to)) {
+      if (!TEST_PHONES.length) return "Not called: calls to businesses are switched off on this server for now (no test phone is set). Tell the customer, and offer to write to them instead.";
       console.log(`negotiation call to …${digits(b.to).slice(-4)} redirected to test phone …${TEST_PHONES[0].slice(-4)}`);
       b = { ...b, to: "+" + TEST_PHONES[0] };
     }
