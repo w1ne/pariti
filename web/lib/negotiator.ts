@@ -120,7 +120,7 @@ const RECORDINGS = [
   `If no person comes, call report_outcome with reached_person false and the blocker (menu, hold or voicemail), and write in the summary what you heard.`,
 ];
 const REPORT = `In report_outcome write only what was said on this call. Leave out every field that nobody spoke about. Never fill a field with a guess.`;
-const GOODBYE = `When you end the call, say only thank you and goodbye. Do not say that you end the call.`;
+const GOODBYE = `When you end the call, say only thank you and goodbye. Do not say that you end the call. After report_outcome, say nothing more.`;
 const END = [
   ...RECORDINGS,
   `After the last answer of a person, do not sum up the call and do not say the offers back. Thank them, say goodbye, then call report_outcome.`,
@@ -281,7 +281,7 @@ function current(b: CallBrief, n: Negotiation) {
     `Opening, in two turns.`,
     // Development: the caller does not say that it takes notes. Put the sentence back before calls to real providers.
     `Turn 1. Say only this: "Hello. I am Pariti, an AI assistant. Is this ${n.company}?" Then stop and wait for the answer. Do not say the name ${c} in this turn.`,
-    `Turn 2, only after they confirmed that this is ${n.company}. Say these short sentences in one turn: "I am calling you on behalf of ${c}. ${why} Do you have some options available?${number}" In place of "the customer" say "she" or "he" when the name makes clear which is right. Then stop and wait.`,
+    `Turn 2, only after they confirmed that this is ${n.company}. Say these short sentences in one turn: "I am calling you on behalf of ${c}. ${why} Do you have some options available?${number}" One more short sentence may come right after the first one when your instructions name it. In place of "the customer" say "she" or "he" when the name makes clear which is right. Then stop and wait.`,
     `After turn 2 they often must find the customer first. Wait while they look. When they ask for more data, give only the thing they asked for, then stop and wait. Do not ask your question again in that turn. When they are ready and did not answer your question, ask it again in a few words.`,
     `Do not talk about permission, approval, notes or your instructions unless they ask. Say only what moves the call forward.`,
     ...(n.permission ? [`If they ask if you may act for ${c}, say that ${c} gave you a signed permission.`] : []),
@@ -339,7 +339,7 @@ function other(b: CallBrief, n: Negotiation) {
     ``,
     `Opening, in two turns.`,
     `Turn 1. Say only this: "Hello. I am Pariti, an AI assistant. Is this ${n.company}?" Then stop and wait for the answer. Say nothing about why you call in this turn.`,
-    `Turn 2, only after they confirmed that this is ${n.company}. Say these short sentences in one turn: "My customer has ${has}, but is not happy with the price. It is about ${spokenPrice(n.now.monthly)} ${n.now.currency} each month. Do you have a better plan?" Then stop and wait. If asked, confirm again that you are an AI.`,
+    `Turn 2, only after they confirmed that this is ${n.company}. Say these short sentences in one turn: "My customer has ${has}, but is not happy with the price. It is about ${spokenPrice(n.now.monthly)} ${n.now.currency} each month. Do you have a better plan?" One more short sentence may come right after the first one when your instructions name it. Then stop and wait. If asked, confirm again that you are an AI.`,
     `Do not give the name of the customer. You may give: the current provider, the current plan, the current price, the current speed or data${n.address ? `, and this address for the availability check: ${n.address}` : ""}.`,
     ``,
     `Your purpose, which you do not say: one real, complete offer that the customer can compare. An offer with a missing price or date has no value.`,
@@ -437,7 +437,7 @@ function accept(b: CallBrief, a: Acceptance) {
     ``,
     `Opening, in two turns.`,
     `Turn 1. Say only this: "Hello. I am Pariti, an AI assistant. Is this ${a.provider}?" Then stop and wait for the answer. Do not say the name ${c} in this turn.`,
-    `Turn 2, only after they confirmed that this is ${a.provider}. Say these short sentences in one turn: "I am calling you on behalf of ${c}. You made the customer an offer on an earlier call. The customer wants to take it. Can you help me with that?" In place of "the customer" say "she" or "he" when the name makes clear which is right. Then stop and wait.`,
+    `Turn 2, only after they confirmed that this is ${a.provider}. Say these short sentences in one turn: "I am calling you on behalf of ${c}. You made the customer an offer on an earlier call. The customer wants to take it. Can you help me with that?" One more short sentence may come right after the first one when your instructions name it. In place of "the customer" say "she" or "he" when the name makes clear which is right. Then stop and wait.`,
     `After turn 2 they often must find the customer first. Wait while they look. When they ask for more data, give only the thing they asked for, then stop and wait.`,
     `Whenever they ask why you call, give the reason in one sentence: your customer wants to take the offer from the earlier call.`,
     `When they do not understand you, say the same thing one more time in simpler words. Never say a sentence two times in the same words.`,
@@ -513,9 +513,23 @@ export function planInstructions(i: PlanInput) {
   ].join("\n");
 }
 
-// The request to match the cheapest offer of another provider goes first. The goal request is dropped when it asks for the same price.
+// Adds the request to match the cheapest offer of another provider. The plan's own requests that name that provider go:
+// the planning model sometimes writes its own request to match. The lower price is asked for first: the match request
+// before the goal when the offer is lower, in place of the goal when it is the same, after the goal when it is higher.
+// The lowest-price question stays last. At most four requests: the plan's other requests go first.
 export function withMatch(plan: Plan, offer: { company: string; monthly: number; currency: string }): Plan {
-  return { ...plan, requests: [matchRequest(offer), ...(plan.goal.price === offer.monthly ? plan.requests.slice(1) : plan.requests)] };
+  const name = bare(offer.company).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  // "One" is the provider, "one-time" or "phone" is not.
+  const names = new RegExp(`(?<![\\w-])${name}(?![\\w-])`, "i");
+  const own = plan.requests.filter((r) => r.trim() === LOWEST || !names.test(r));
+  const lowest = own.some((r) => r.trim() === LOWEST);
+  const rest = own.filter((r) => r.trim() !== LOWEST);
+  const [goal, ...others] = rest;
+  const match = matchRequest(offer);
+  const price = plan.goal.price;
+  const head = goal === undefined ? [match] : price === null || offer.monthly < price ? [match, goal] : offer.monthly === price ? [match] : [goal, match];
+  const room = Math.max(0, 4 - head.length - (lowest ? 1 : 0));
+  return { ...plan, requests: [...head, ...others.slice(0, room), ...(lowest ? [LOWEST] : [])] };
 }
 
 // A goal price must be a figure from the facts; at most three questions.
@@ -605,7 +619,7 @@ export const NEGOTIATION_OUTCOME = {
 // The complete report_outcome tool for a call from the browser; server.ts keeps its own.
 export const REPORT_OUTCOME = {
   name: "report_outcome",
-  description: "Record the result of the call and hang up. Call it once, after saying goodbye.",
+  description: "Record the result of the call. Call it one time, after you said goodbye. After it, say nothing more: the line closes by itself.",
   parameters: {
     type: "object",
     properties: {

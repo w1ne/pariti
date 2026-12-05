@@ -31,7 +31,7 @@ export function stripeOn(env: Env = process.env) {
 
 const form = (o: Record<string, any>, prefix = ""): [string, string][] =>
   Object.entries(o).flatMap(([k, v]) => (v == null ? [] : typeof v === "object" ? form(v, prefix ? `${prefix}[${k}]` : k) : [[prefix ? `${prefix}[${k}]` : k, String(v)] as [string, string]]));
-async function call(method: "GET" | "POST", path: string, params: Record<string, any> = {}, idempotency?: string) {
+async function call(method: "GET" | "POST" | "DELETE", path: string, params: Record<string, any> = {}, idempotency?: string) {
   const key = stripeKey()!;
   const qs = new URLSearchParams(form(params)).toString();
   const res = await fetch(`https://api.stripe.com/v1${path}${method === "GET" && qs ? `?${qs}` : ""}`, {
@@ -53,6 +53,11 @@ async function customerOf(b: BillingStore, owner: string) {
   const c = await call("POST", "/customers", { description: `Pariti ${owner}`, metadata: { owner } });
   await b.setCustomer(owner, c.id);
   return c.id as string;
+}
+
+// An account deleted: the customer and its saved cards go at Stripe too. Payments already made stay there.
+export async function deleteCustomer(customer: string) {
+  if (stripeOn()) await call("DELETE", `/customers/${encodeURIComponent(customer)}`);
 }
 
 // The link the customer opens to save a card (monthly) or to pay the fee now (upfront). Null when Stripe is off.

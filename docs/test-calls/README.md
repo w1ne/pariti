@@ -162,7 +162,7 @@ Run from the `voice` folder. You type the employee's lines; the agent answers in
 
 ```
 cd voice
-GEMINI_TEXT_MODEL=gemini-flash-lite-latest node --env-file=../bridge/.env rehearsal/run.ts -i current-negotiation --save ../docs/test-calls/results/script-01.md
+GEMINI_TEXT_MODEL=gemini-flash-lite-latest node --env-file=.env rehearsal/run.ts -i current-negotiation --save ../docs/test-calls/results/script-01.md
 ```
 
 - Scripts 1 to 9 and 11 to 14 use the scenario `current-negotiation` (a call to Yettel for Anna Kovacs; the tool first writes the call plan, which takes some seconds).

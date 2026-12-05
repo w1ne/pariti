@@ -62,14 +62,14 @@ export default function Talk({ context = "", mine = false, inline = false, compa
       setState("idle");
       mute.current = false;
       setMuted(false);
-      // The visitor may have given their WhatsApp number: then Pariti keeps the conversation for that chat.
+      // A signed-in visitor's session is kept in their memory (/api/talk/end); an anonymous one is not.
       const t = said.current.map((l) => `${l.who === "you" ? "Them" : "Pariti"}: ${l.text}`).join("\n");
       onComplete?.(said.current.map(l => ({...l})));
       onActive?.(false);
       said.current = [];
       if (mine) {
         if (t) tool("call_ended", { transcript: t }).catch(() => {});
-      } else if (/\d|plus|twenty|thirty|harminc|húsz/i.test(t))
+      } else if (t)
         fetch("/api/talk/end", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ transcript: t }) }).catch(() => {});
     };
     stop.current = end;

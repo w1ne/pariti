@@ -25,6 +25,11 @@ export function linkStore(dir: string) {
       const { rows } = await db.execute({ sql: "SELECT owner, expires FROM links WHERE code = ? AND expires >= ?", args: [code, now] });
       return rows[0] ? { owner: String(rows[0].owner), expires: Number(rows[0].expires) } : null;
     },
+    // Their account was deleted: their links stop working.
+    async removeOwner(owner: string) {
+      await ready;
+      await db.execute({ sql: "DELETE FROM links WHERE owner = ?", args: [owner] });
+    },
     async owner(code: string, now = Date.now()) {
       return (await this.get(code, now))?.owner ?? null;
     },

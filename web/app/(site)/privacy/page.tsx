@@ -23,7 +23,7 @@ export default function Privacy() {
       <p className="mt-3">
         Documents, messages and voice are processed by Google (Gemini). WhatsApp messages and calls pass through Meta,
         phone calls through Zadarma. If you connect Google, Pariti sees your email address and only the Google Drive
-        files you pick. Gmail is a separate choice that you make on your dashboard ("Let Pariti find bills in Gmail"): then Pariti reads only messages that look like bills, contracts or renewals (and answers to emails it sent for you), and sends the bill or its attachment to Google (Gemini) to read it. If you allow sending, Pariti emails providers from your address to negotiate for you, and tells you each time what it sent and to whom; it cannot change or delete email. Pariti keeps what it extracts (provider, price, renewal date), a log of the emails it sent for you (recipient, subject, date) and the ids of messages it has looked at, not the contents of your emails. The access token is stored encrypted, and you can revoke it at
+        files you pick. Gmail is a separate choice that you make on your dashboard ("Let Pariti find bills and email providers from your Gmail"): then Pariti reads only messages that look like bills, contracts or renewals (and answers to emails it sent for you), and sends the bill or its attachment to Google (Gemini) to read it. Pariti also emails providers from your address to negotiate for you: the first email to each business is shown to you and goes only after you tap Send it, later ones to that business go directly, at most 5 a day, and Pariti tells you in your chat each time what it sent and to whom. It cannot change or delete email. Pariti keeps what it extracts (provider, price, renewal date), a log of the emails it sent for you (recipient, subject, date) and the ids of messages it has looked at, not the contents of your emails. The access token is stored encrypted, and you can revoke it at
         any time: disconnect Google on your dashboard, or remove Pariti in your Google account. Website sign-in is run by Clerk. Card payments are run by Stripe. The site runs on Cloudflare.
       </p>
       <h2 className="mt-8 font-serif text-xl font-medium text-ink">How long we keep it</h2>
@@ -32,7 +32,7 @@ export default function Privacy() {
         them. Every call Pariti makes or takes for you, including calls to businesses on your behalf, is recorded and
         transcribed, and Pariti says so at the start. The recording and transcript are kept until you delete them, one call
         at a time or everything, on your dashboard. Our providers may keep their own logs under their terms.
-        Prices Pariti sees (what a plan costs, an offer, an accepted or refused price) are also kept without any personal details, no name, number, email or account, so Pariti can get better deals for everyone. Deleting your data does not remove them, because they cannot be tied to you.
+        Prices Pariti sees (what a plan costs, an offer, an accepted or refused price) are also kept without any personal details, no name, number, email or account, so Pariti can get better deals for everyone. Deleting your data does not remove them, because they cannot be tied to you. Deleting everything also ends any fee still running, removes unpaid charges and your saved card at Stripe; records of fees you already paid are kept for our accounts.
       </p>
       <h2 className="mt-8 font-serif text-xl font-medium text-ink">Your choices</h2>
       <p className="mt-3">

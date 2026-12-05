@@ -1,5 +1,5 @@
 // Google sign-in and Drive (only files the person picked). Calendar can return after Google verifies the app.
-// Scopes are minimal on purpose: Gmail is a separate opt-in, read-only, asked on top of the basic ones. The refresh token is kept encrypted in the same LibSQL file as the rest.
+// Scopes are minimal on purpose: Gmail (reading bills, sending to providers) is a separate opt-in, asked on top of the basic ones. The refresh token is kept encrypted in the same LibSQL file as the rest.
 
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
 import { mkdirSync } from "node:fs";
@@ -8,8 +8,8 @@ import { OAuth2Client } from "google-auth-library";
 
 const env = (k: string, d = "") => process.env[k] || d;
 export const SCOPES = ["openid", "email", "https://www.googleapis.com/auth/drive.file"];
-export const GMAIL_SCOPE = "https://www.googleapis.com/auth/gmail.readonly"; // read only: Pariti never sends, changes or deletes mail
-export const GMAIL_SEND_SCOPE = "https://www.googleapis.com/auth/gmail.send"; // sending only: Pariti emails providers from their address, and only what they approved
+export const GMAIL_SCOPE = "https://www.googleapis.com/auth/gmail.readonly"; // reading, to find bills: Pariti never changes or deletes mail
+export const GMAIL_SEND_SCOPE = "https://www.googleapis.com/auth/gmail.send"; // sending only: Pariti emails providers from their address (agent.ts sendApprovedEmail: capped, told each time, the first email to each business after their tap)
 export const scopesFor = (gmail: boolean) => (gmail ? [...SCOPES, GMAIL_SCOPE, GMAIL_SEND_SCOPE] : SCOPES);
 export const googleOn = () => !!(env("GOOGLE_CLIENT_ID") && env("GOOGLE_CLIENT_SECRET"));
 
@@ -113,6 +113,23 @@ export async function accessToken(owner: string) {
     return null;
   }
 }
+// For the Google Picker, which runs in the browser: a token narrowed to drive.file (a refresh may ask for fewer scopes
+// than were granted), so the browser never holds one that reads or sends their Gmail. Not cached in `tokens`.
+const DRIVE_FILE = "https://www.googleapis.com/auth/drive.file";
+export async function pickerToken(owner: string) {
+  const row = await store.get(owner);
+  if (!row) return null;
+  const res = await fetch("https://oauth2.googleapis.com/token", {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ grant_type: "refresh_token", refresh_token: row.refresh, client_id: env("GOOGLE_CLIENT_ID"), client_secret: env("GOOGLE_CLIENT_SECRET"), scope: DRIVE_FILE }),
+    signal: AbortSignal.timeout(15_000),
+  });
+  const out = (await res.json().catch(() => ({}))) as { access_token?: string; scope?: string; error?: string };
+  if (!res.ok || !out.access_token) throw new Error(`Google answered ${res.status} ${out.error ?? ""}`.trim());
+  if (out.scope && out.scope.split(" ").some((s) => s !== DRIVE_FILE)) throw new Error("Google did not narrow the Picker token to Drive files.");
+  return out.access_token;
+}
 export async function disconnect(owner: string) {
   const row = await store.get(owner);
   if (row) await client().revokeToken(row.refresh).catch(() => {});
@@ -156,7 +173,7 @@ export async function downloadFile(owner: string, id: string) {
   return { data: Buffer.from(await (await api(owner, url)).arrayBuffer()), type: native ? "application/pdf" : f.mimeType, name: f.name };
 }
 
-// --- Gmail (read only): messages that look like bills. Nothing is sent, labelled, changed or deleted. ---
+// --- Gmail reading: messages that look like bills. Nothing is labelled, changed or deleted. ---
 const GMAIL = "https://gmail.googleapis.com/gmail/v1/users/me";
 export const unseen = (owner: string, ids: string[]) => store.unseen(owner, ids);
 export const markSeen = (owner: string, id: string) => store.markSeen(owner, id);
@@ -204,7 +221,7 @@ export async function attachments(owner: string, id: string) {
   return { from: header(m, "from"), subject: header(m, "subject"), messageId: header(m, "message-id"), threadId: m.threadId ?? "", files: use, text: use.length ? undefined : bodyText(m.payload ?? {}) };
 }
 
-// --- Sending (gmail.send): only from voice/rich.ts after the person tapped Send on this exact email. ---
+// --- Sending (gmail.send): only through agent.ts sendApprovedEmail. ---
 export type Mail = { to: string; subject: string; text: string; attachments?: { name: string; type: string; data: Buffer }[]; inReplyTo?: string; threadId?: string };
 const line = (v: string) => v.replace(/[\r\n]+/g, " ").trim(); // no header injection
 const word = (v: string) => (/^[\x20-\x7e]*$/.test(v) ? v : `=?UTF-8?B?${Buffer.from(v).toString("base64")}?=`); // RFC 2047, for non-ASCII headers

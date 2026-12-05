@@ -9,7 +9,7 @@ process.env.GOOGLE_TOKEN_KEY = "test-key";
 process.env.GOOGLE_CLIENT_ID = "id";
 process.env.GOOGLE_CLIENT_SECRET = "secret";
 process.env.DATA_DIR = mkdtempSync(join(tmpdir(), "google-data-"));
-const { seal, unseal, tokenStore, SCOPES, GMAIL_SCOPE, GMAIL_SEND_SCOPE, authUrl, grantsGmail, grantsSend, bodyText, mime, validTo } = await import("../google.ts");
+const { seal, unseal, tokenStore, SCOPES, GMAIL_SCOPE, GMAIL_SEND_SCOPE, authUrl, grantsGmail, grantsSend, bodyText, mime, validTo, pickerToken } = await import("../google.ts");
 
 test("a sealed token opens only with the same key and is different every time", () => {
   const a = seal("1//refresh-token");
@@ -96,4 +96,25 @@ test("an attachment makes a multipart mail with the file as base64", () => {
   assert.match(m, /Content-Disposition: attachment; filename="letter.pdf"/);
   assert.ok(m.includes(Buffer.from("%PDF-1.4 test").toString("base64")));
   assert.ok(validTo("a@b.co") && !validTo("a@b") && !validTo("a@b.co, c@d.co") && !validTo("a b@c.co"));
+});
+
+test("the Picker token is a refresh narrowed to drive.file, and a wider answer is refused", async () => {
+  await tokenStore(process.env.DATA_DIR!).save("000000000000009", "a@example.com", "1//refresh", [...SCOPES, GMAIL_SCOPE, GMAIL_SEND_SCOPE].join(" "));
+  const real = globalThis.fetch;
+  const asked: { url: string; body: URLSearchParams }[] = [];
+  let scope = "https://www.googleapis.com/auth/drive.file";
+  globalThis.fetch = (async (url: string, init: RequestInit) => {
+    asked.push({ url: String(url), body: new URLSearchParams(String(init.body)) });
+    return Response.json({ access_token: "ya29.narrow", scope, expires_in: 3599 });
+  }) as typeof fetch;
+  try {
+    assert.equal(await pickerToken("000000000000009"), "ya29.narrow");
+    assert.equal(asked[0].url, "https://oauth2.googleapis.com/token");
+    assert.deepEqual(Object.fromEntries(asked[0].body), { grant_type: "refresh_token", refresh_token: "1//refresh", client_id: "id", client_secret: "secret", scope: "https://www.googleapis.com/auth/drive.file" });
+    scope = `https://www.googleapis.com/auth/drive.file ${GMAIL_SCOPE}`;
+    await assert.rejects(pickerToken("000000000000009"), /did not narrow/);
+    assert.equal(await pickerToken("000000000000010"), null); // not connected
+  } finally {
+    globalThis.fetch = real;
+  }
 });
