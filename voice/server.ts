@@ -10,7 +10,7 @@ import { serve } from "@hono/node-server";
 import { PLAIN } from "./plain.ts";
 import { dailySigned, dialinSecret } from "./daily.ts";
 import { NEGOTIATION_OUTCOME, callInstructions, type Negotiation } from "../web/lib/negotiator.ts";
-import { VOICES, account, isWeb, keyOf, openWebChat, callEnded, composioEvent, verifyComposio, webCallEnded, changeAccount, digits, disconnectGoogle, googleOn, meta, memoryOf, phoneOf, start, voiceAct, voiceContext, voiceTools, type Phone } from "./agent.ts";
+import { VOICES, otherSideEnded, account, isWeb, keyOf, openWebChat, callEnded, composioEvent, verifyComposio, webCallEnded, changeAccount, digits, disconnectGoogle, googleOn, meta, memoryOf, phoneOf, start, voiceAct, voiceContext, voiceTools, type Phone } from "./agent.ts";
 import { emailIn, googleConnectUrl, googleFinish, googleStartUrl, graph, linkOwner, metaCallReplies, metaFailures, metaMessages, metaSend, metaSigned, token, whatsapp } from "./whatsapp.ts";
 
 const env = (k: string, d = "") => process.env[k] || d;
@@ -102,11 +102,13 @@ const OUTCOME = {
 // Each call has a reference; its result goes to `report`. A call with the customer ends in their own chat.
 type Placed = { report: (text: string, outcome?: any) => void; customer?: boolean }; // outcome: report_outcome's arguments
 const placed = new Map<string, Placed>();
+const reported = new Set<string>(); // negotiation calls whose outcome was already reported
 const asked = new Map<string, { brief: Brief; p: Placed }>(); // WhatsApp: their number -> the call waiting for their yes
 const summaries = new Map<string, string>(); // a customer call's report_outcome summary, until the call ends
 
-async function ring(brief: Brief, via: "phone" | "whatsapp", p: Placed) {
-  const ref = randomUUID();
+async function ring(brief: Brief, via: "phone" | "whatsapp", p: Placed, owner = "") {
+  // A negotiation call carries its customer in the ref, so its result still reaches them after a restart.
+  const ref = owner ? `${randomUUID()}~${digits(owner)}` : randomUUID();
   placed.set(ref, p);
   const language = brief.language ?? (hungarian(brief.to) ? "Hungarian" : "English");
   const res = await fetch(`${AGENT}/dial`, {
@@ -172,7 +174,7 @@ const phone: Phone = {
     // A real phone line rings anyone; WhatsApp only people who agreed to be called.
     const p = { report };
     if (PHONE) {
-      await ring(b, "phone", p);
+      await ring(b, "phone", p, b.for);
       return "The call is being placed from our number. The customer gets the result when it ends.";
     }
     return viaWhatsapp(b, p);
@@ -382,11 +384,16 @@ app.post("/voice/tool", async (c) => {
   return c.json(await voiceTool(from, name, args, ref));
 });
 async function voiceTool(from: string, name: string, args: any, ref: string): Promise<{ result: string; hangup?: boolean }> {
-  const p = ref ? placed.get(ref) : undefined;
+  // After a restart the map is empty: a negotiation call's ref still names its customer.
+  const owner = ref.includes("~") ? ref.split("~")[1] : "";
+  const p = ref ? (placed.get(ref) ?? (owner ? { report: (t: string, o?: any) => void otherSideEnded(owner, t, o).catch((e) => console.error("call result:", e)) } : undefined)) : undefined;
   const key = ref || `in-${digits(from)}`;
   // The call is over (sent by the voice agent at hang-up, whoever hung up). A call with the customer
   // goes into their chat: the agent saves what it learned and writes the next step.
   if (name === "call_ended") {
+    // A negotiation call that ended before report_outcome (they hung up): report it from the transcript.
+    if (p && !p.customer && (placed.has(ref) || owner) && !reported.has(ref)) p.report(`No outcome was recorded. Transcript:\n${String(args.transcript ?? "").slice(-8000)}`);
+    reported.delete(ref);
     if (ref) placed.delete(ref);
     const summary = summaries.get(key);
     summaries.delete(key);
@@ -402,6 +409,7 @@ async function voiceTool(from: string, name: string, args: any, ref: string): Pr
     if (p && !p.customer) {
       // A call to the other side: its result goes to the customer who asked for it.
       placed.delete(ref);
+      reported.add(ref);
       p.report(`The call ended. ${args.summary ?? ""}`, args);
     } else if (args.summary) summaries.set(key, String(args.summary));
     return { result: "ok", hangup: true };

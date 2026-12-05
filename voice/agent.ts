@@ -31,7 +31,7 @@ export type Send = ((to: string, body: string, buttons?: string[]) => Promise<un
 // What the agent may do on the phone. The server supplies it.
 export type Phone = {
   callCustomer(to: string): Promise<string>;
-  callOtherSide(brief: { to: string; customer: string; job: string; asks: string[] }, report: (text: string, outcome?: any) => void): Promise<string>;
+  callOtherSide(brief: { to: string; customer: string; job: string; asks: string[]; for?: string }, report: (text: string, outcome?: any) => void): Promise<string>;
 };
 
 // --- Memory: one thread per person, keyed by their phone digits. ---
@@ -491,8 +491,8 @@ const callOtherSide = createTool({
     const d = (await meta(from)).doc;
     if (!d) return "FAILED: no document has been checked yet.";
     if (!phone) return "FAILED: phone calls are not available.";
-    const brief = { to: a.phone.replace(/[^\d+]/g, ""), customer: a.customer_name, job: `${d.extraction.title}. ${d.extraction.summary}`, asks: d.audit.termFlags.map((f) => f.ask) };
-    return phone.callOtherSide(brief, (t) => void send(from, t));
+    const brief = { to: a.phone.replace(/[^\d+]/g, ""), customer: a.customer_name, job: `${d.extraction.title}. ${d.extraction.summary}`, asks: d.audit.termFlags.map((f) => f.ask), for: digits(from) };
+    return phone.callOtherSide(brief, (t, o) => void otherSideEnded(from, t, o).catch((e) => console.error("call result:", e)));
   },
 });
 
@@ -885,6 +885,15 @@ export async function voiceContext(from: string) {
 }
 // A voice call with the customer ended: the transcript goes into their chat thread as a turn of the chat agent,
 // which saves what it learned (working memory, track_deal) and writes them the next step. The chat goes on from there.
+// A negotiation call we placed for them is over: the agent follows up in their chat (deal, message, next step).
+export async function otherSideEnded(from: string, text: string, outcome?: any) {
+  console.log(`negotiation call result for …${digits(from).slice(-4)}`);
+  await turn(
+    from,
+    `[The phone call you placed to the other side for them has ended. ${text}${outcome ? `\nRecorded outcome: ${JSON.stringify(outcome).slice(0, 4000)}` : ""}]\nUpdate their deal with track_deal (status, and any offer or answer with the other side's words as evidence). Then send them one short message with the result: what the other side said or offered, and the next step you suggest (ask_with_buttons when there is a choice). Plan the next step with follow_up.`,
+  );
+}
+
 export async function callEnded(from: string, transcript: string, summary?: string) {
   if (!transcript.trim() && !summary) return;
   console.log(`call ended for …${digits(from).slice(-4)}: ${transcript.length} chars of transcript`);
