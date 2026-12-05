@@ -1,0 +1,14 @@
+# Litestream: every write to the database goes to Cloudflare R2 within a second (compose.yml `backup`).
+# Restore: see compose.yml.
+dbs:
+  - path: /data/pariti.db
+    replicas:
+      - type: s3
+        endpoint: https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com
+        bucket: pariti-backups
+        path: ${BACKUP_NAME}/db
+        region: auto
+        force-path-style: true
+        sync-interval: 1s
+        snapshot-interval: 24h
+        retention: 720h
