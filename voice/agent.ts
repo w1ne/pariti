@@ -1236,6 +1236,7 @@ export const tapped = (from: string, said: string, replies: string[]) => hold(af
 // person: the person started it (their own message, a caption with their files, a call with them): it gets the check.
 const queue = new Map<string, Promise<unknown>>();
 export const busy = (from: string) => queue.has(digits(from));
+export const running = (from: string) => queue.get(digits(from)); // the turn running or waiting for them, if any
 export const turns = () => queue.size + held.size; // turns running or waiting, and work held after them, for deploys (server.ts /busy)
 export function turn(from: string, text: string, send = io!.send, phone = io?.phone, trust: Trust = "user", person = false) {
   const k = digits(from);

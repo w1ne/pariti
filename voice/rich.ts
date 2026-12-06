@@ -724,7 +724,8 @@ export { phoneNumber, callableNumber, inCallCountry } from "./numbers.ts";
 import { phoneNumber, callableNumber, inCallCountry, parseGoal, goalProblem, defaultGoal } from "./numbers.ts";
 const placedCalls: { from: string; at: number }[] = [];
 const CALLS_PER_PERSON_HOUR = 3;
-const CALLS_TOTAL_HOUR = 20;
+// All people together, per hour (settings: CALLS_PER_HOUR). The SIP line carries 4 calls at once.
+const CALLS_TOTAL_HOUR = Number(process.env.CALLS_PER_HOUR) || 20;
 export function callAllowed(from: string) {
   const now = Date.now();
   while (placedCalls.length && now - placedCalls[0].at > 3600_000) placedCalls.shift();
