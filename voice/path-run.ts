@@ -104,8 +104,19 @@ export async function say(owner: string, text: string, by: A.Send) {
   await by(owner, text);
   await A.told(owner, text);
 }
+const STARTED = Date.now();
+const AGENT = env("AGENT_URL", "http://127.0.0.1:8788");
+// The calls of the voice agent now (calls and ringing), as update.sh reads them. A voice agent that does not answer
+// counts as idle: then it runs no call.
+async function callsLive() {
+  const res = await fetch(`${AGENT}/busy`, { headers: { "x-voice-secret": env("VOICE_SECRET") }, signal: AbortSignal.timeout(5000) }).catch(() => null);
+  const body = z.object({ busy: z.number() }).safeParse(await res?.json().catch(() => null));
+  return res?.ok && body.success ? body.data.busy : 0;
+}
 const deps: Deps = {
   now: () => Date.now(),
+  startedAt: () => STARTED,
+  callsLive,
   tz: env("GOOGLE_TZ", "Europe/Budapest"),
   progress: PROGRESS,
   mode: () => runMode(),
@@ -197,14 +208,29 @@ async function sendIntro(owner: string, run: Run, send: A.Send) {
 // find_better_price with no document: the newest open question again, with fresh buttons. Returns the text for the agent.
 // Also the way to learn how the calls are going: a running run comes back as its true state, in words, with no buttons;
 // the offers of a finished run that wait for an answer are sent again.
-export async function startAgain(owner: string, send: A.Send): Promise<string> {
+// sent: code sent the person a message in this call (the turn then adds nothing).
+export async function startAgain(owner: string, send: A.Send): Promise<{ text: string; sent: boolean }> {
+  const t = pathText(await lang(owner));
   const now = await E.state(owner);
-  if (now) return now.text;
+  if (now?.kind === "running") {
+    await say(owner, now.text, send);
+    return { text: "The status was sent by code. Say nothing more.", sent: true };
+  }
+  if (now) return { text: now.text, sent: true };
   const r = await E.again(owner);
-  if (r === "proposal") return "The open proposal of contracts was sent to them again, with fresh buttons, written by code. Do not repeat it.";
-  if (!r) return "No calls were started and none wait for their yes. Say so plainly, and ask them to send the contract or a bill again here.";
+  if (r === "proposal") return { text: "The open proposal of contracts was sent to them again, with fresh buttons, written by code. Do not repeat it.", sent: true };
+  if (!r) return { text: `${t.sNone} No calls were started and none wait for their yes. Say so plainly, and ask them to send the contract or a bill again here.`, sent: false };
+  await say(owner, t.sNotStarted, send);
   await sendIntro(owner, r, send);
-  return `The message about deal #${r.deal} was sent to them again, with fresh buttons Start the calls and Not now, written by code. Do not repeat it. Nothing is dialed until they tap.`;
+  return { text: `Not started: the message about deal #${r.deal} was sent to them again, with fresh buttons Start the calls and Not now, written by code. Say nothing more. Nothing is dialed until they tap.`, sent: true };
+}
+
+// A typed status question (rich.ts first): the status message of the running run, sent by code. false: no run goes on.
+export async function sayStatus(owner: string, by: A.Send) {
+  const text = await E.status(owner);
+  if (!text) return false;
+  await say(owner, text, by);
+  return true;
 }
 
 // find_better_price: pasted text, or a document that waits from before. Returns the text for the agent.

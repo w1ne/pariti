@@ -29,6 +29,11 @@ import { cardUrl, type Card, type Offer as CardOffer } from "../web/lib/cards.ts
 import { chatLanguage } from "./language.ts";
 import { startsCalls } from "./path.ts";
 
+// Typed questions about the calls that code answers with the status of a running run (path.ts statusText).
+// Exact phrases, case and punctuation ignored; anything else goes to the model.
+export const STATUS_QUESTIONS = ["status", "how is it going", "hows it going", "how's it going", "any news", "update", "hogy áll", "mi a helyzet", "állapot"];
+export const isStatusQuestion = (text: string) => STATUS_QUESTIONS.includes(text.toLowerCase().replace(/[’`]/g, "'").replace(/[?!.,]/g, "").replace(/\s+/g, " ").trim());
+
 // The answer of a tool that was asked for a button to start calls.
 export const CODE_STARTS_CALLS = "FAILED: only code starts calls. Call find_better_price.";
 
@@ -1261,6 +1266,10 @@ export async function first(p: Record<string, string>, send: Send, phone?: Phone
   const peek: RichState = (await A.meta(from)).rich ?? {};
   const reply = p.Reply ?? (media ? undefined : numbered(peek, body));
   const demo = process.env.DEMO_COMMAND !== "0" && DEMO_COMMAND.test(body);
+  if (!reply && !media && !demo && isStatusQuestion(body)) {
+    // A clear status question while calls run: the status from code at once, also while a turn is busy.
+    if (await (await import("./path-run.ts")).sayStatus(from, send)) return true;
+  }
   if (!reply && !media && !demo && body) {
     // Old buttons that the model made ("Start the calls") are still in people's chats, bound to nothing: a tap on one
     // arrives as typed text with its title. Text that is exactly that title, while exactly one run waits for its tap,

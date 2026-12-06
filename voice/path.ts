@@ -16,9 +16,14 @@ import { callableNumber, inCallCountry, phoneNumber } from "./numbers.ts";
 
 export const MAX_OTHERS = 3; // other providers in one run
 export const MAX_TRIES = 2; // a call that reaches nobody is tried one more time
-export const RETRY_MS = 30 * 60_000;
+export const RETRY_MS = 30 * 60_000; // a real call that reached nobody is tried again after this
+export const TEST_RETRY_MS = 60_000; // the same in the modes test and mock: the person waits for it
+export const LOST_AFTER_MS = 90_000; // after a start: a call placed before it is lost when no result came in this time
+export const LONG_CALL_MS = 3 * 60_000; // the status shows since when a call runs that is longer than this
 export const GAP_MS = 8_000; // between two calls, as the /talk test page waits
-export const STUCK_MS = 45 * 60_000; // a call with no result after this counts as failed
+// A call with no result after this counts as failed. The voice agent has no cap on the length of a real call (only the
+// 90 seconds for the phone to join, and 7 minutes for the pretend provider), so 12 minutes.
+export const STUCK_MS = 12 * 60_000;
 export const SAFETY_MS = 3 * 60_000; // a wake-up while a run goes on, in case the process restarts between two calls
 export const MARGIN_MS = 15 * 60_000; // a call starts only when the provider stays open this long
 const PROPOSE = 3; // contracts in one proposal
@@ -62,6 +67,8 @@ export type Deps = {
   dial(owner: string, d: Dial): Promise<string>;
   schedule(owner: string, deal: number, at: number): Promise<unknown>;
   pause(ms: number): Promise<void>;
+  startedAt(): number; // when this server process started
+  callsLive(): Promise<number>; // calls that the voice agent runs or rings now, for any person (its GET /busy)
   setDeal(owner: string, deal: number, status: "negotiating"): Promise<unknown>;
 };
 
@@ -79,6 +86,18 @@ const T = {
     loyalty: (l: string) => `Loyalty period: ${l}`,
     test: "Test run: every call rings your own phone. You play each provider.",
     mock: "Test run: a pretend provider answers each call. You get the offers when the calls end.",
+    sHead: (p: string, done: number, all: number) => `Calls for ${p}: ${done} of ${all} done.`,
+    sNoOffer: "no offer",
+    sCalling: "calling now",
+    sCallingSince: (time: string) => `calling since ${time}`,
+    sNobody: "nobody could be reached",
+    sNoNumber: "no phone number",
+    sAfter: "after the other calls",
+    sUntil: (w: string) => `waits until ${w}`,
+    sNext: "next in line",
+    sFoot: "You get every offer side by side when the calls end.",
+    sNone: "No calls are in progress.",
+    sNotStarted: "Not started. Tap Start the calls.",
     modeChanged: "The calls stopped: the test settings of the server changed. Send the contract again to start over.",
     found: (n: number, names: string) => `I found ${n === 1 ? "1 other provider" : `${n} other providers`}: ${names}.`,
     foundNone: "I found no other provider.",
@@ -126,6 +145,18 @@ const T = {
     loyalty: (l: string) => `Hűségidő: ${l}`,
     test: "Teszthívás: minden hívás a te telefonodat csörgeti. Te játszod a szolgáltatókat.",
     mock: "Teszthívás: minden hívást egy kitalált szolgáltató vesz fel. Az ajánlatokat a hívások végén kapod meg.",
+    sHead: (p: string, done: number, all: number) => `Hívások ehhez: ${p}: ${all}-ból ${done} kész.`,
+    sNoOffer: "nem adott ajánlatot",
+    sCalling: "most hívom",
+    sCallingSince: (time: string) => `${time} óta hívom`,
+    sNobody: "senkit nem értem el",
+    sNoNumber: "nincs telefonszám",
+    sAfter: "a többi hívás után",
+    sUntil: (w: string) => `vár eddig: ${w}`,
+    sNext: "következik",
+    sFoot: "Minden ajánlatot egymás mellett kapsz meg, amikor a hívások véget érnek.",
+    sNone: "Most nincs folyamatban hívás.",
+    sNotStarted: "Még nem indult el. Koppints az Indítsd a hívásokat gombra.",
     modeChanged: "A hívások leálltak: a szerver tesztbeállításai megváltoztak. Küldd el újra a szerződést, és kezdjük elölről.",
     found: (n: number, names: string) => `${n} másik szolgáltatót találtam: ${names}.`,
     foundNone: "Nem találtam másik szolgáltatót.",
@@ -184,6 +215,9 @@ const modeLine = (r: Run, l: Lang) => ({ mock: T[l].mock, test: T[l].test, real:
 const names = (xs: string[], l: Lang) => (xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} ${T[l].and} ${xs.at(-1)}`);
 const nowText = (f: ContractFacts, l: Lang) => `${num(f.monthly)} ${f.currency} ${T[l].each}`;
 const iso = (c: string) => (/^(ft|huf|forints?)$/i.test(c.trim()) ? "HUF" : c.trim().toUpperCase());
+
+// "01:04" in the time zone of the person.
+const clock = (at: number, tz: string) => new Intl.DateTimeFormat("en-GB", { timeZone: tz, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(at);
 
 // "Monday 30 March, 09:00" in the time zone of the person.
 export function when(at: number, tz: string, l: Lang) {
@@ -346,7 +380,7 @@ export function engine(deps: Deps) {
     c.tag = undefined;
     if (c.tries < MAX_TRIES) {
       c.state = "waiting";
-      c.at = now + RETRY_MS;
+      c.at = now + (modeOf(r) === "real" ? RETRY_MS : TEST_RETRY_MS);
       const t = from(r, c, now);
       if (deps.progress) await deps.send(owner, T[l].retry(c.company, when(t ?? c.at, deps.tz, l)));
     } else {
@@ -359,7 +393,8 @@ export function engine(deps: Deps) {
     c.state = "calling";
     c.tries++;
     c.since = now;
-    c.tag = `${r.deal}.${r.calls.indexOf(c)}.${c.tries}`;
+    // The time makes the tag unique: a late result of a lost try never matches the try that replaced it.
+    c.tag = `${r.deal}.${r.calls.indexOf(c)}.${c.tries}.${now}`;
     await deps.save(owner, s);
     await deps.schedule(owner, r.deal, now + STUCK_MS);
     try {
@@ -390,6 +425,14 @@ export function engine(deps: Deps) {
       await deps.save(owner, s);
       return void (await deps.send(owner, T[l].modeChanged));
     }
+    // A call placed before this server started is lost when no result came LOST_AFTER_MS after the start and the voice
+    // agent runs no call at all: a restart of the server alone leaves the voice agent's call going, and its result still
+    // arrives by its ref. A lost call is dialed again at once, and its try does not count.
+    const started = deps.startedAt();
+    for (const c of r.calls)
+      if (c.state === "calling" && (c.since ?? 0) < started && now - started >= LOST_AFTER_MS && (await deps.callsLive()) === 0) {
+        Object.assign(c, { state: "waiting", tries: Math.max(0, c.tries - 1), tag: undefined, since: undefined, at: undefined });
+      }
     for (const c of r.calls) if (c.state === "calling" && now - (c.since ?? 0) > STUCK_MS) await failed(owner, r, c, now, l);
     const busy = r.calls.find((c) => c.state === "calling");
     if (busy) {
@@ -514,6 +557,12 @@ export function engine(deps: Deps) {
         await step(owner, deal);
         return "started";
       }),
+    // The status message of the running run, or null when no run goes on (a typed status question, rich.ts).
+    status: (owner: string) =>
+      serial(owner, async () => {
+        const run = Object.values((await deps.load(owner)).runs).find((r) => r.stage === "running");
+        return run ? statusText(run, deps.now(), deps.tz, await deps.lang(owner)) : null;
+      }),
     // The one run that waits for its tap (under 24 hours), for a typed start title; null when there is none or more than one.
     oneAsked: (owner: string) =>
       serial(owner, async () => {
@@ -521,13 +570,13 @@ export function engine(deps: Deps) {
         const asked = Object.values((await deps.load(owner)).runs).filter((r) => r.stage === "asked" && now - r.at < 24 * 3600_000);
         return asked.length === 1 ? asked[0].deal : null;
       }),
-    // The true state of the calls, for find_better_price: the running run in words, or the offers of a finished run
-    // that wait for an answer (sent again here). null: no run goes on and no offers wait.
+    // The state of the calls, for find_better_price: the status message of the running run (the caller sends it), or the
+    // offers of a finished run that wait for an answer (sent again here). null: no run goes on and no offers wait.
     state: (owner: string) =>
       serial(owner, async (): Promise<{ kind: "running"; text: string } | { kind: "offers"; text: string } | null> => {
         const s = await deps.load(owner);
         const run = Object.values(s.runs).find((r) => r.stage === "running");
-        if (run) return { kind: "running", text: stateText(run, s, deps.now(), deps.tz) };
+        if (run) return { kind: "running", text: statusText(run, deps.now(), deps.tz, await deps.lang(owner)) };
         const waiting = Object.values(s.runs).filter((r) => r.stage === "done" && r.offered && !r.answered).sort((a, b) => b.at - a.at)[0];
         if (!waiting) return null;
         const l = await deps.lang(owner);
@@ -662,20 +711,24 @@ export function engine(deps: Deps) {
   };
 }
 
-// The true state of a running run in plain words, for the model (English). It says only what the state says.
-export function stateText(r: Run, s: PathState, now: number, tz: string) {
-  const time = (at: number) => when(at, tz, "English");
+// The status of a running run, as one message for the person, always in the same form:
+// "Calls for Yettel: 3 of 4 done." then one line for each call, then when the offers come. Pure.
+export function statusText(r: Run, now: number, tz: string, l: Lang) {
+  const t = T[l];
+  const real = modeOf(r) === "real";
   const line = (c: PathCall) => {
-    const who = c.own ? `${c.company} (their own provider)` : c.company;
-    if (c.state === "done") return `${who}: the call ended. ${c.offers.length ? c.offers.map((o) => offerLine(o)).join(" ") : "No offer."}`;
-    if (c.state === "failed") return `${who}: nobody could be reached; given up.`;
-    if (c.state === "none") return `${who}: not called, no phone number.`;
-    if (c.state === "calling") return `${who}: a call is in progress since ${time(c.since ?? now)}.`;
-    if (c.own && r.calls.some((x) => !x.own && (x.state === "waiting" || x.state === "calling"))) return `${who}: waits until the calls to the other providers end.`;
-    return c.at && c.at > now ? `${who}: waits; the next try is on ${time(c.at)} or later.` : `${who}: waits for its turn${modeOf(r) === "real" ? " (only while it is open)" : ""}.`;
+    if (c.state === "done") return c.offers.length ? c.offers.map((o) => `✅ ${offerLine(o, l).replace(/\.$/, "")}`).join("\n") : `✅ ${c.company}: ${t.sNoOffer}`;
+    if (c.state === "calling") return `📞 ${c.company}: ${c.since !== undefined && now - c.since > LONG_CALL_MS ? t.sCallingSince(clock(c.since, tz)) : t.sCalling}`;
+    if (c.state === "failed") return `❌ ${c.company}: ${t.sNobody}`;
+    if (c.state === "none") return `❌ ${c.company}: ${t.sNoNumber}`;
+    if (c.own && r.calls.some((x) => !x.own && (x.state === "waiting" || x.state === "calling"))) return `⏳ ${c.company}: ${t.sAfter}`;
+    const from = Math.max(now, c.at ?? 0);
+    const at = real ? nextOpen(c.hours ?? WORKDAYS, from, tz, MARGIN_MS) : from;
+    return `⏳ ${c.company}: ${at !== null && at > now ? t.sUntil(when(at, tz, l)) : t.sNext}`;
   };
-  const queued = s.queue.length ? ` After this run, ${s.queue.length} more approved contract(s) wait for their calls.` : "";
-  return [`The calls for ${r.provider} (deal #${r.deal}) are going on. ${({ mock: "A pretend provider answers each call.", test: "Every call rings the person's own phone (test mode).", real: "The calls go to the providers." })[modeOf(r)]}`, ...r.calls.map((c) => `- ${line(c)}`), `All offers come in one message, written by code, when every call has ended.${queued} Tell them only this, in a few words. Do not invent anything.`].join("\n");
+  const counted = r.calls.filter((c) => c.state !== "none");
+  const done = counted.filter((c) => c.state === "done" || c.state === "failed").length;
+  return [t.sHead(r.provider, done, counted.length), ...r.calls.map(line), t.sFoot].join("\n");
 }
 
 // The name as said on a call: "Yettel (sample)" -> "Yettel". The same rule as spokenName in web/lib/path.ts.

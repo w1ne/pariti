@@ -24,7 +24,6 @@ import { PLAIN } from "./plain.ts";
 import * as R from "./rich.ts";
 import { money, termValue, won, type Audit, type Extraction, type ReplyReview } from "../web/lib/schema.ts";
 import { offerNumbers, type Acceptance, type Negotiation } from "../web/lib/negotiator.ts";
-import { defaultGoal } from "./numbers.ts";
 import { priceStore, lines as priceLines } from "./prices.ts";
 import type { Lang } from "./language.ts";
 import { mayFindPrice, startsCalls, type PathState } from "./path.ts";
@@ -379,7 +378,8 @@ export function toWebChat(to: string, m: Out) {
 // trust: "untrusted" for turns started by content from outside (an email, a Drive file, a call with the other side):
 // no send_email and no calls in them. "memory": only saves what it learned (track_deal and working memory).
 export type Trust = "user" | "untrusted" | "memory";
-type Who = { from: string; send: Send; phone?: Phone; trust?: Trust };
+// spoke: a tool says that code already answered them (by a send that is not the turn's), so the turn adds nothing.
+type Who = { from: string; send: Send; phone?: Phone; trust?: Trust; spoke?: () => void };
 const who = (c: { requestContext?: RequestContext }) => c.requestContext!.get("who") as Who;
 const none = z.object({});
 
@@ -418,19 +418,10 @@ const trackDeal = createTool({
     const num = (v?: number) => (v != null && Number.isFinite(v) && v >= 0 ? v : undefined);
     Object.assign(d, num(a.amount) != null && { amount: a.amount }, num(a.new_amount) != null && { newAmount: a.new_amount }, num(a.notice_days) != null && { noticeDays: a.notice_days }, num(a.max_price) != null && { maxPrice: a.max_price }, num(a.target) != null && { target: a.target }, a.income != null && { income: a.income });
     Object.assign(d, /^[A-Za-z]{3}$/.test(a.currency ?? "") && { currency: a.currency!.toUpperCase() }, a.period && { period: a.period }, a.goal && { goal: a.goal }, a.other_email && { otherEmail: a.other_email }, a.other_phone && { otherPhone: a.other_phone });
-    await saveProfile(from, { ...p, deals });
-    // No goal yet: ask now, before anything else happens with this deal. Not for a bill with a price each month: a price
-    // run (path.ts) gets its goal from the plan of the calls, and a call from the deal card asks for it before the call.
-    const path = (await meta(from)).path;
-    const fromPath = !!path && (!!path.runs[String(d.id)] || path.found.some((f) => f.deal === d!.id));
-    const monthlyBill = !d.income && d.amount != null && d.period !== "year";
-    const needsGoal = !fromPath && !monthlyBill && d.target == null && !["cancel", "remind", "renew"].includes(d.goal ?? "") && !["agreed", "no_deal", "dropped"].includes(d.status);
     if (a.target != null) d.goalSuggested = false;
     await saveProfile(from, { ...p, deals });
-    const dg = needsGoal ? defaultGoal(d.amount, !!d.income) : null;
-    const fmt = (n: number) => `${n.toLocaleString("en-US").replace(/,/g, " ")}${d.currency ? ` ${d.currency}` : ""}`;
-    const suggested = dg ? ` If they skip the question, say they don't know, or ask you to decide, save the suggested goal with track_deal: target ${dg.target}, max_price ${dg.limit} (${d.income ? "+10%, at least +5%" : "-20%, at most -10%"}, worked out in code: ${fmt(dg.target)}, limit ${fmt(dg.limit)}), and tell them in one line that they can change it.` : "";
-    return `Saved as deal #${d.id}.` + (needsGoal ? ` It has no goal yet. In this same reply ask them, in one short question, what they want for it: ${d.income ? "how much more they want to earn (an amount, or a percent like +8%), and the least they would accept" : "the price they want to pay (an amount, or a percent like -20%), and the most they would still pay"}. When they answer, save it with track_deal (target, max_price).${suggested} Never call before there is a goal.` : "");
+    // No goal question here: the call asks for one when it is needed (rich.ts), with a suggested goal.
+    return `Saved as deal #${d.id}.`;
   },
 });
 
@@ -601,13 +592,16 @@ const webSearchTool = createTool({
 const findBetterPrice = createTool({
   id: "find_better_price",
   description:
-    "For a contract or bill that they pasted, or a document that waits from before: reads the facts (provider, plan, price each month, loyalty), finds other providers with one web search, saves the deal, and sends them one message written by code with the buttons Start the calls and Not now. Nothing is dialed until they tap. With no document waiting, it sends the newest message that waits for their yes again (the start of the calls, or the proposal of contracts) with fresh buttons: use it when they did not get the buttons, ask again, or type yes, start or go. The only way to give them buttons for starting calls. It is also the way to learn how the calls are going: while calls run, it returns their true state in words and sends nothing; when calls ended and their offers wait for an answer, it sends the offers message again. Never for a document that you found yourself in Drive, Gmail or the bills email address: Pariti asks about those by itself. Takes up to a minute.",
+    "For a contract or bill that they pasted, or a document that waits from before: reads the facts (provider, plan, price each month, loyalty), finds other providers with one web search, saves the deal, and sends them one message written by code with the buttons Start the calls and Not now. Nothing is dialed until they tap. With no document waiting, it sends the newest message that waits for their yes again (the start of the calls, or the proposal of contracts) with fresh buttons: use it when they did not get the buttons, ask again, or type yes, start or go. The only way to give them buttons for starting calls. It is also the way to learn how the calls are going: while calls run, it sends them the status of the calls as one message written by code (then say nothing more); when calls ended and their offers wait for an answer, it sends the offers message again. Never for a document that you found yourself in Drive, Gmail or the bills email address: Pariti asks about those by itself. Takes up to a minute.",
   inputSchema: none,
   execute: async (_, c) => {
     const { from, send, trust } = who(c);
     const doc = waiting.get(digits(from));
     // No document: the newest run that waits for its tap, or the open proposal, comes again with fresh buttons.
-    if (!doc?.files?.length && !doc?.pasted) return P.startAgain(from, send).catch((e) => `FAILED: ${e instanceof Error ? e.message : e}`);
+    if (!doc?.files?.length && !doc?.pasted)
+      return P.startAgain(from, send)
+        .then((r) => (r.sent && who(c).spoke?.(), r.text))
+        .catch((e) => `FAILED: ${e instanceof Error ? e.message : e}`);
     if (!mayFindPrice((trust ?? "user") === "user", !!doc.found)) return "Not started: this document was not sent by them in this chat. Pariti asks them about calls for found contracts by itself. Do not propose calls.";
     return P.findBetterPrice(from, doc, send).catch((e) => `FAILED: ${e instanceof Error ? e.message : e}`);
   },
@@ -823,7 +817,7 @@ Remember them: keep lasting facts in your working memory (renewal and contract-e
 - Starting calls: never make buttons for it yourself (no ask_with_buttons, no offer_choice): only find_better_price gives the real buttons. When they did not get them, ask again, or type yes, start or go after that message, call find_better_price with no new document: it sends the message with fresh buttons, and they tap. A typed word never starts calls.
 - About calls, say only what the messages written by code in this chat say, or what find_better_price returns. If they ask how it is going, call find_better_price and answer from its result. Never say that calls started, that a phone will ring, or that calls are in progress unless that result says so. If nothing was started, say so plainly and send the real buttons (find_better_price).
 - When calls did not work, or they say no, do not write a message or an email to the provider by yourself. Offer it in one line only if they ask what else can be done.
-- Contracts you found yourself (Drive, Gmail, the bills email address): never call find_better_price for them and never propose calls for them. Save each with track_deal. Pariti asks them about calls by itself, in one message for all found contracts.
+- Contracts you found yourself (Drive, Gmail, the bills email address): read the latest bill for what they pay before you report it. Never call find_better_price for them and never propose calls for them. Save each with track_deal. Pariti asks them about calls by itself, in one message for all found contracts.
 - To compare, check a price, find a rival offer, a provider's phone number or a rule: web_search. Use it before you propose a target price, and say where a number comes from.
 - Documents: after a negotiation call, or when a deal changes state, propose the documents that fit the outcome (an offer: a summary and a written acceptance; a refusal: a cancellation or a complaint), write each yourself from the deal's real data with save_document, and offer them with ask_with_buttons. Send (send_document: the PDF here) only after their yes; you never send anything to the other side. When they say they sent one, mark it sent.
 - They want to push back in writing: message_for_other_side.
@@ -948,6 +942,19 @@ export async function schedulePath(from: string, deal: number, at: number) {
   await run.startAsync({ inputData: { from, at, why: `Go on with the calls for deal #${deal}`, path: deal } });
 }
 
+// Every price run that goes on has a deferred job (path.ts schedules one with every call): wake each of them now.
+async function wakePaths() {
+  const { runs } = await flow().listWorkflowRuns({ fromDate: new Date(Date.now() - 30 * 86400_000) });
+  const seen = new Set<string>();
+  for (const r of runs as { snapshot: any }[]) {
+    const snap = typeof r.snapshot === "string" ? JSON.parse(r.snapshot) : r.snapshot;
+    const input = snap?.context?.input as z.infer<typeof FollowUp> | undefined;
+    if (!["waiting", "running", "pending"].includes(snap?.status) || input?.path == null || seen.has(`${input.from}~${input.path}`)) continue;
+    seen.add(`${input.from}~${input.path}`);
+    await P.pathWake(input.from, input.path).catch((e) => console.error("price run:", e instanceof Error ? e.message : e));
+  }
+}
+
 // Every open deal has a follow-up, and a person with open deals has a weekly check-in.
 export async function closeLoop(from: string) {
   const next = await pending(from);
@@ -967,6 +974,9 @@ export async function start(send: Send, phone?: Phone) {
   // Not awaited: it resolves only when every restarted run has finished, and a follow-up sleeps until it is due
   // (days), so awaiting it kept the server from listening after any restart longer than the 15-second lease.
   mastra.restartAllActiveWorkflowRuns().catch((e) => console.error("restart workflow runs:", e));
+  // A price run that waits on a deferred job gets a step soon after a start: a call placed before the restart is lost
+  // and is dialed again (path.ts LOST_AFTER_MS), without waiting for the job's own time.
+  setTimeout(() => void wakePaths().catch((e) => console.error("wake price runs:", e instanceof Error ? e.message : e)), 100_000);
 }
 
 // How code reaches people and the phone outside a turn (path-run.ts). Set by start().
@@ -993,7 +1003,7 @@ async function think(from: string, text: string, send: Send, phone?: Phone, trus
   const mark = <A extends unknown[]>(f?: (...a: A) => Promise<unknown>) => f && ((...a: A) => ((said = true), f(...a)));
   const say: Send = Object.assign(mark(send)!, { rich: mark(send.rich), card: mark(send.card) });
   const requestContext = new RequestContext();
-  requestContext.set("who", { from, send: say, phone, trust } satisfies Who);
+  requestContext.set("who", { from, send: say, phone, trust, spoke: () => void (said = true) } satisfies Who);
   // A turn that hangs (a model call that never returns) would hold every later message of this person: cap it.
   const limit = AbortSignal.timeout(Number(env("TURN_TIMEOUT_MS", "240000")));
   await agent.generate(text, {

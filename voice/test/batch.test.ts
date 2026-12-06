@@ -49,6 +49,8 @@ function world(read: Record<string, ContractFacts | null>) {
     dial: async () => "placed",
     schedule: async () => {},
     pause: async () => {},
+    startedAt: () => 0,
+    callsLive: async () => 0,
     setDeal: async () => {},
   };
   const e = engine(deps);
