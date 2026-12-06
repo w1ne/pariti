@@ -11,7 +11,7 @@ import { PLAIN } from "./plain.ts";
 import { dailySigned, dialinSecret } from "./daily.ts";
 import { NEGOTIATION_OUTCOME, callInstructions, hungUpOutcome, readOutcome, saidLines, type Acceptance, type Negotiation } from "../web/lib/negotiator.ts";
 import { testLockOn, testPhones } from "./numbers.ts";
-import { pathEnded } from "./path-run.ts";
+import { isRunCall, pathEnded } from "./path-run.ts";
 import { dealOf, ownerOf, safeId, type Call } from "./calls.ts";
 import { docId, renderPdf } from "./documents.ts";
 import { cachedPulse, recordErrors } from "./pulse.ts";
@@ -609,6 +609,8 @@ async function fillTranscript(c: Call) {
 // message with the link, not the files in the chat.
 async function sendCallFiles(c: Call) {
   if (c.kind !== "negotiation" || isWeb(c.owner) || c.duration_s < 3) return;
+  // A call of a price run sends nothing by itself: its offers message names where the recordings are (voice/path.ts).
+  if (await isRunCall(c.owner, c.deal_id, c.started_at)) return;
   const who = ((await profile(c.owner)).deals ?? []).find((d) => d.otherPhone && digits(d.otherPhone) === c.counterpart)?.other ?? `+${c.counterpart}`;
   await metaSend(c.owner, `Recording and transcript of the call with ${who}: ${await dashboardLink(c.owner)}`);
 }

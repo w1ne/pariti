@@ -44,6 +44,7 @@ function world(read: Record<string, ContractFacts | null>) {
     send: async (_o, t) => void log.push(`send: ${t}`),
     propose: async (_o, text, deals, buttons) => (proposals.push({ text, deals, buttons: buttons.map((b) => b.title) }), log.push("proposal")),
     showOffers: async () => {},
+    agreed: async () => {},
     search: async () => SEARCH,
     plan: async () => ({ kind: "current", company: "x", service: "x", now: { company: "x", monthly: 1, currency: "HUF" } }),
     dial: async () => "placed",

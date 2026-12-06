@@ -86,3 +86,15 @@ test("a typed 'How is it going?' during a running run gets the status from code 
   assert.equal(await R.first({ From: "000000000000079", Body: "How is it going?", NumMedia: "0" }, send), undefined, "no running run: the normal turn");
   assert.equal(await R.first({ From: owner, Body: "How is it going with Telekom?", NumMedia: "0" }, send), undefined, "not an exact phrase: the model");
 });
+
+test("a call of a price run sends no recording or link message by itself; other calls do", async () => {
+  const owner = "12025550103";
+  const at = Date.now();
+  const run = prepare(owner, 4, facts, search, "test", at, "Yettel");
+  run.stage = "done";
+  await A.setMeta(owner, { path: { runs: { "4": run }, found: [], queue: [] } });
+  assert.equal(await P.isRunCall(owner, 4, at + 1000), true);
+  assert.equal(await P.isRunCall(owner, 4, at - 60_000), false, "a call before the run");
+  assert.equal(await P.isRunCall(owner, 5, at + 1000), false, "another deal");
+  assert.equal(await P.isRunCall(owner, null, at + 1000), false);
+});

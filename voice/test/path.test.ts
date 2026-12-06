@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { offerLine, offersOf, offerToTake, type Offer } from "../../web/lib/offer.ts";
 import type { ContractFacts } from "../../web/lib/schema.ts";
-import { LOST_AFTER_MS, MAX_TRIES, MOCK_NUMBER, RETRY_MS, STUCK_MS, TEST_RETRY_MS, cardOffer, isStartTitle, modeOf, startsCalls, statusText, emptyState, engine, introText, mayFindPrice, nextProposal, prepare, target, when, type Deps, type Dial, type PathState, type Search } from "../path.ts";
+import { LOST_AFTER_MS, MAX_TRIES, MOCK_NUMBER, RETRY_MS, STUCK_MS, TEST_RETRY_MS, isStartTitle, offersView, otherPickText, modeOf, startsCalls, statusText, emptyState, engine, introText, mayFindPrice, nextProposal, prepare, target, when, type Deps, type Dial, type PathState, type Search } from "../path.ts";
 
 const OWNER = "12025550100"; // +1 202 555 0100: a number reserved for fiction, so the starter of a test run has a phone
 const TZ = "Europe/Budapest";
@@ -34,14 +34,15 @@ const SEARCH: Search = {
 const outcome = (...prices: number[]) => ({ reached_person: true, summary: "x", offers: prices.map((p) => ({ plan: "Fiber", monthly_price: p, currency: "HUF", loyalty_months: 12 })) });
 const NOBODY = { reached_person: false, summary: "menu", blocker: "menu" };
 
-function harness(o: { lock?: boolean; mode?: "mock" | "test" | "real"; now?: number; search?: Search; startedAt?: number; live?: number } = {}) {
+function harness(o: { lock?: boolean; mode?: "mock" | "test" | "real"; now?: number; search?: Search; startedAt?: number; live?: number; progress?: boolean } = {}) {
   const h = {
     now: o.now ?? MON_10,
     store: new Map<string, PathState>(),
     sent: [] as string[],
     dialed: [] as Dial[],
     scheduled: [] as number[],
-    shown: [] as { question: string; offers: Offer[] }[],
+    shown: [] as { head: string; offers: Offer[] }[],
+    agreed: [] as { deal: number; offer: Offer; evidence: string }[],
     proposals: [] as { text: string; deals: number[]; buttons: string[] }[],
     searches: 0,
     planned: [] as (Offer[] | undefined)[],
@@ -49,14 +50,15 @@ function harness(o: { lock?: boolean; mode?: "mock" | "test" | "real"; now?: num
   const deps: Deps = {
     now: () => h.now,
     tz: TZ,
-    progress: true,
+    progress: o.progress ?? true,
     mode: () => o.mode ?? (o.lock ? "test" : "real"),
     load: async (owner) => structuredClone(h.store.get(owner) ?? emptyState()),
     save: async (owner, s) => void h.store.set(owner, structuredClone(s)),
     lang: async () => "English",
     send: async (_o, text) => void h.sent.push(text),
     propose: async (_o, text, deals, buttons) => void h.proposals.push({ text, deals, buttons: buttons.map((b) => b.title) }),
-    showOffers: async (_o, _r, question, offers) => void h.shown.push({ question, offers }),
+    showOffers: async (_o, _r, offers, head) => void h.shown.push({ head: head ?? "", offers }),
+    agreed: async (_o, deal, offer, evidence) => void h.agreed.push({ deal, offer, evidence }),
     search: async () => (h.searches++, o.search ?? SEARCH),
     plan: async (run, called) => (h.planned.push(called), { kind: "current", company: run.provider, service: run.facts.service, now: { company: run.provider, monthly: run.facts.monthly, currency: run.facts.currency }, plan: undefined }),
     dial: async (_o, d) => (h.dialed.push(d), "The call is being placed."),
@@ -77,15 +79,15 @@ test("the happy run: other providers one by one, then the own provider with thei
   await e.offer(OWNER, sentDoc());
   assert.equal(h.dialed.length, 0, "nothing is dialed before the tap");
   assert.equal(await e.start(OWNER, 1, () => true), "started");
-  assert.deepEqual(h.dialed.map((d) => [d.to, d.negotiation.kind, d.negotiation.company]), [["+3610000001", "other", "Telekom"]]);
+  assert.deepEqual(h.dialed.map((d) => [d.to, d.negotiation?.kind, d.negotiation?.company]), [["+3610000001", "other", "Telekom"]]);
   assert.equal(h.dialed[0].anyNumber, true);
   assert.deepEqual(h.dialed[0].negotiation, { kind: "other", company: "Telekom", service: "home internet", now: { company: "Yettel", plan: "Home Internet 500", monthly: 9990, currency: "HUF", detail: undefined, loyalty: "ended on 1 March 2026" }, address: "1000 Budapest, Test utca 1", need: "home internet" });
   await e.ended(OWNER, lastTag(h), outcome(8000));
   assert.ok(h.sent.includes("Telekom: 8 000 HUF each month, 12 months loyalty."));
-  assert.equal(h.dialed.at(-1)!.negotiation.company, "One");
+  assert.equal(h.dialed.at(-1)!.negotiation?.company, "One");
   await e.ended(OWNER, lastTag(h), outcome(8500, 7900));
   const own = h.dialed.at(-1)!;
-  assert.equal(own.negotiation.kind, "current");
+  assert.equal(own.negotiation?.kind, "current");
   assert.equal(own.to, "+3610000009");
   assert.equal(own.customer, "Test Customer");
   assert.deepEqual(h.planned[0]!.map((x) => [x.company, x.monthly]), [["Telekom", 8000], ["One", 8500], ["One", 7900]]);
@@ -93,7 +95,6 @@ test("the happy run: other providers one by one, then the own provider with thei
   assert.equal(run(h).stage, "done");
   assert.equal(h.shown.length, 1);
   assert.deepEqual(h.shown[0].offers.map((x) => [x.company, x.monthly, !!x.own]), [["Telekom", 8000, false], ["One", 8500, false], ["One", 7900, false], ["Yettel", 8200, true]]);
-  assert.match(h.shown[0].question, /Nothing is agreed\. You decide\./);
   assert.equal(h.dialed.length, 3, "Flip has no number and is never dialed");
 });
 
@@ -116,7 +117,7 @@ test("a closed provider waits for a deferred job; the run goes on with the open 
   const { h, e } = harness({ now: SAT_12, search });
   await e.offer(OWNER, sentDoc(false, SAT_12, search));
   await e.start(OWNER, 1, () => true);
-  assert.deepEqual(h.dialed.map((d) => d.negotiation.company), ["One"]);
+  assert.deepEqual(h.dialed.map((d) => d.negotiation?.company), ["One"]);
   await e.ended(OWNER, lastTag(h), outcome(8000));
   const monday = Date.UTC(2026, 11, 7, 8, 0);
   assert.ok(h.sent.includes(`Closed now: Telekom. I will call on ${when(monday, TZ, "English")}.`), h.sent.join("|"));
@@ -125,7 +126,7 @@ test("a closed provider waits for a deferred job; the run goes on with the open 
   assert.equal(h.dialed.length, 1, "the own provider waits for Telekom");
   h.now = monday;
   await e.wake(OWNER, 1);
-  assert.deepEqual(h.dialed.map((d) => d.negotiation.company), ["One", "Telekom"]);
+  assert.deepEqual(h.dialed.map((d) => d.negotiation?.company), ["One", "Telekom"]);
 });
 
 test("all closed: one message with the time of the calls, and nothing is dialed", async () => {
@@ -146,18 +147,18 @@ test("a failed call is tried one more time after 30 minutes, then given up", asy
   const first = lastTag(h);
   await e.ended(OWNER, first, NOBODY);
   assert.ok(h.sent.some((t) => t.startsWith("Telekom: nobody could be reached. I will try again on Monday 7 December, 10:30.")), h.sent.join("|"));
-  assert.equal(h.dialed.at(-1)!.negotiation.company, "One", "the run goes on");
+  assert.equal(h.dialed.at(-1)!.negotiation?.company, "One", "the run goes on");
   assert.equal(await e.ended(OWNER, first, outcome(1)), false, "a late result of an old try changes nothing");
   await e.ended(OWNER, lastTag(h), outcome(8500));
   assert.equal(h.dialed.length, 2, "Telekom waits for its retry; the own provider waits for Telekom");
   h.now = MON_10 + RETRY_MS;
   await e.wake(OWNER, 1);
-  assert.equal(h.dialed.at(-1)!.negotiation.company, "Telekom");
+  assert.equal(h.dialed.at(-1)!.negotiation?.company, "Telekom");
   await e.ended(OWNER, lastTag(h), undefined); // hung up before report_outcome
   assert.ok(h.sent.includes("Telekom: nobody could be reached."));
   assert.equal(run(h).calls[0].state, "failed");
   assert.equal(run(h).calls[0].tries, MAX_TRIES);
-  assert.equal(h.dialed.at(-1)!.negotiation.company, "Yettel");
+  assert.equal(h.dialed.at(-1)!.negotiation?.company, "Yettel");
 });
 
 test("a call with no result for 45 minutes counts as failed", async () => {
@@ -167,7 +168,7 @@ test("a call with no result for 45 minutes counts as failed", async () => {
   h.now += STUCK_MS + 1;
   await e.wake(OWNER, 1);
   assert.equal(run(h).calls[0].state, "waiting");
-  assert.equal(h.dialed.at(-1)!.negotiation.company, "One");
+  assert.equal(h.dialed.at(-1)!.negotiation?.company, "One");
 });
 
 test("with the test lock on, every call rings the starter's phone, with no hours check and no deferred job", async () => {
@@ -196,7 +197,7 @@ test("a restart in the middle: the state is loaded again and the result arrives 
   const again = harness();
   again.h.store = first.h.store; // the stored state survives; the engine and its memory are new
   assert.equal(await again.e.ended(OWNER, tag, outcome(8000)), true);
-  assert.equal(again.h.dialed.at(-1)!.negotiation.company, "One");
+  assert.equal(again.h.dialed.at(-1)!.negotiation?.company, "One");
 });
 
 test("a run calls at most three other providers", () => {
@@ -329,10 +330,6 @@ test("offersOf reads the outcome of a call; offerLine prints numbers only", () =
   assert.deepEqual(offersOf({ offers: "no" }, "X"), []);
 });
 
-test("the card keeps the company, its number and the words for the call back", () => {
-  const [o] = offersOf(outcome(8000), "Telekom", "+3610000001");
-  assert.deepEqual(cardOffer(o, "English"), { label: "Telekom: Fiber", amount: 8000, lockInMonths: 12, permanent: true, detail: undefined, company: "Telekom", phone: "+3610000001", say: "8 000 HUF each month, 12 months loyalty" });
-});
 
 test("with the lock on, providers with no number found are still called, on the starter's phone", async () => {
   const bare: Search = { rivals: [{ company: "Telekom" }, { company: "One" }], own: {}, searchFailed: false };
@@ -345,7 +342,7 @@ test("with the lock on, providers with no number found are still called, on the 
   await e.offer(OWNER, r);
   await e.start(OWNER, 1, () => true);
   for (let i = 0; i < 3; i++) await e.ended(OWNER, lastTag(h), outcome(8000 + i));
-  assert.deepEqual(h.dialed.map((d) => [d.negotiation.company, d.to]), [["Telekom", "+12025550100"], ["One", "+12025550100"], ["Yettel", "+12025550100"]]);
+  assert.deepEqual(h.dialed.map((d) => [d.negotiation?.company, d.to]), [["Telekom", "+12025550100"], ["One", "+12025550100"], ["Yettel", "+12025550100"]]);
   const alone = prepare(OWNER, 1, facts(), { rivals: [], own: {}, searchFailed: false }, true, SUN_12, "Yettel");
   assert.deepEqual(alone.calls.map((c) => [c.company, c.state]), [["Yettel", "waiting"]], "no other provider found: the own provider is still called");
   assert.ok(introText(alone, "English").text.includes("I will call Yettel and ask for a lower price."));
@@ -466,7 +463,7 @@ test("after a restart, a call placed before it is dialed again at once, and its 
   after.h.store = before.h.store;
   await after.e.wake(OWNER, 1);
   assert.equal(after.h.dialed.length, 1);
-  assert.equal(after.h.dialed[0].negotiation.company, "Telekom");
+  assert.equal(after.h.dialed[0].negotiation?.company, "Telekom");
   assert.equal(run(after.h).calls[0].tries, 1, "the lost try does not count");
   assert.notEqual(lastTag(after.h), lostTag);
   assert.equal(await after.e.ended(OWNER, lostTag, outcome(1)), false, "a late result of the lost try changes nothing");
@@ -513,5 +510,122 @@ test("the stuck limit is 12 minutes, and the status shows since when a long call
   h.now = MON_10 + STUCK_MS + 1;
   await e.wake(OWNER, 1);
   assert.equal(run(h).calls[0].state, "waiting");
-  assert.equal(h.dialed.at(-1)!.negotiation.company, "One");
+  assert.equal(h.dialed.at(-1)!.negotiation?.company, "One");
+});
+
+// --- After the run: the offers message and a pick
+
+const withOffers = async (o: { progress?: boolean; lock?: boolean } = {}) => {
+  const x = harness({ lock: o.lock, progress: o.progress });
+  await x.e.offer(OWNER, sentDoc(!!o.lock));
+  await x.e.start(OWNER, 1, () => true);
+  await x.e.ended(OWNER, lastTag(x.h), { ...outcome(8500), recording_id: "AB-123" });
+  await x.e.ended(OWNER, lastTag(x.h), outcome(9500));
+  await x.e.ended(OWNER, lastTag(x.h), { reached_person: true, offers: [{ plan: "Home 500", monthly_price: 7490, currency: "Ft", loyalty_months: 12 }] });
+  return x;
+};
+const takeTag = (h: { dialed: Dial[] }) => h.dialed.at(-1)!.tag;
+
+test("row titles: the company is cut, never the price, and the currency is the code", () => {
+  const r = sentDoc();
+  const offers: Offer[] = [
+    { company: "Magyar Telekom Lakossági Szolgáltatás", plan: "", monthly: 8500, currency: "Ft" },
+    { company: "One", plan: "Fiber", monthly: 24.9, currency: "eur" },
+  ];
+  const v = offersView(r, offers, "English", "https://pariti.co/l/x");
+  assert.equal(v.rows[0].title, "A: Magyar Tel… 8 500 HUF");
+  assert.ok(v.rows[0].title.length <= 24);
+  assert.equal(v.rows[1].title, "B: One 24.9 EUR");
+  assert.deepEqual(v.rows[2], { choice: "keep", title: "Keep what you have" });
+  assert.ok(!v.body.includes(" Ft"));
+  assert.ok(!v.body.includes("Pick one") && !v.body.includes("Nothing is accepted for you"));
+});
+
+test("a run's calls send no offer line when the progress lines are off: the start line, then the offers message", async () => {
+  const x = await withOffers({ progress: false });
+  assert.deepEqual(x.h.sent, ["Starting the calls now, one at a time. Nothing is accepted for you."]);
+  assert.equal(x.h.shown.length, 1);
+});
+
+test("a pick of another company's offer: one message with its number and what to say, and no call", async () => {
+  const x = await withOffers();
+  const calls = x.h.dialed.length;
+  const telekom = x.h.shown[0].offers[0];
+  assert.equal(await x.e.pick(OWNER, 1, telekom), "other");
+  assert.equal(x.h.dialed.length, calls);
+  assert.equal(x.h.sent.at(-1), `To take this offer, call Telekom at +36 1 000 0001 and say:\n- Plan: Fiber\n- Price: 8 500 HUF each month\n- 12 months loyalty\n- You got this offer on a call on Monday 7 December, 10:00.\n- Reference from the call: AB-123`);
+  assert.equal(await x.e.pick(OWNER, 1, "keep"), "expired", "the offers are answered");
+});
+
+test("a pick of the own provider's offer: the call to take it, and each result gives its message", async () => {
+  const pickOwn = async () => {
+    const x = await withOffers();
+    const own = x.h.shown[0].offers.find((o) => o.own)!;
+    assert.equal(await x.e.pick(OWNER, 1, own), "take");
+    assert.equal(x.h.sent.at(-1), "I am calling Yettel to take the 7 490 HUF offer.");
+    const d = x.h.dialed.at(-1)!;
+    assert.equal(d.to, "+3610000009");
+    assert.equal(d.acceptance?.provider, "Yettel");
+    assert.equal(d.acceptance?.offer, "7 490 HUF each month, 12 months loyalty");
+    assert.ok(d.acceptance?.take?.identity?.includes("customer number 000000000"));
+    return { ...x, own };
+  };
+  const a = await pickOwn();
+  await a.e.ended(OWNER, takeTag(a.h), { reached_person: true, take_result: "applied", valid_from: "1 January 2027", reference: "R-77", how_customer_can_do_it: "sign the new contract sent by email" });
+  assert.equal(a.h.sent.at(-1), "Yettel confirmed the offer: 7 490 HUF each month. Valid from: 1 January 2027. Reference: R-77. What Yettel needs from you: sign the new contract sent by email.");
+  assert.equal(a.h.agreed[0].offer.monthly, 7490);
+  const n = await pickOwn();
+  await n.e.ended(OWNER, takeTag(n.h), { reached_person: true, take_result: "needs_customer", how_customer_can_do_it: "come to a shop with an ID" });
+  assert.equal(n.h.sent.at(-1), "Yettel needs this from you first: come to a shop with an ID. Call them at +36 1 000 0009.");
+  const nobody = await pickOwn();
+  await nobody.e.ended(OWNER, takeTag(nobody.h), NOBODY);
+  assert.equal(run(nobody.h).take?.state, "waiting");
+  nobody.h.now += RETRY_MS;
+  await nobody.e.wake(OWNER, 1);
+  await nobody.e.ended(OWNER, takeTag(nobody.h), NOBODY);
+  assert.equal(nobody.h.sent.at(-1), "I could not reach Yettel. To take the offer, call them at +36 1 000 0009 and say: 7 490 HUF each month, 12 months loyalty.");
+  assert.equal(run(nobody.h).take, undefined);
+});
+
+test("a withdrawn offer brings the list again without it, with the new offers of that call; find_better_price sends it too", async () => {
+  const x = await withOffers();
+  const own = x.h.shown[0].offers.find((o) => o.own)!;
+  await x.e.pick(OWNER, 1, own);
+  await x.e.ended(OWNER, takeTag(x.h), { reached_person: true, take_result: "withdrawn", offers: [{ plan: "Home 300", monthly_price: 7990, currency: "HUF" }, { plan: "Home 1000", monthly_price: 8990, currency: "HUF", loyalty_months: 24 }] });
+  const again = x.h.shown.at(-1)!;
+  assert.equal(again.head, "Yettel no longer gives this offer. The other options:");
+  assert.ok(!again.offers.some((o) => o.monthly === 7490));
+  assert.deepEqual(again.offers.filter((o) => o.own).map((o) => o.plan), ["Home 300", "Home 1000"]);
+  const state = await x.e.state(OWNER);
+  assert.equal(state?.kind, "offers");
+  assert.ok(!x.h.shown.at(-1)!.offers.some((o) => o.monthly === 7490), "the list again, without the withdrawn offer");
+});
+
+test("one call with two offers: two rows with their own titles, the plans in the body, both in the status", async () => {
+  const x = harness();
+  await x.e.offer(OWNER, sentDoc());
+  await x.e.start(OWNER, 1, () => true);
+  await x.e.ended(OWNER, lastTag(x.h), { reached_person: true, offers: [{ plan: "Fiber 500", monthly_price: 8500, currency: "HUF" }, { plan: "Fiber 1000", monthly_price: 9900, currency: "HUF" }] });
+  const status = (await x.e.status(OWNER))!;
+  assert.ok(status.includes("✅ Telekom: 8 500 HUF each month\n✅ Telekom: 9 900 HUF each month"), status);
+  await x.e.ended(OWNER, lastTag(x.h), outcome(9500));
+  await x.e.ended(OWNER, lastTag(x.h), outcome(7490));
+  const v = offersView(run(x.h), x.h.shown[0].offers, "English", "");
+  assert.deepEqual(v.rows.slice(0, 2).map((r) => r.title), ["A: Telekom 8 500 HUF", "B: Telekom 9 900 HUF"]);
+  assert.ok(v.body.includes("*A. Telekom, Fiber 500*") && v.body.includes("*B. Telekom, Fiber 1000*"));
+});
+
+test("the sample offers message and the message for a pick of another company, as code prints them", async () => {
+  const x = await withOffers();
+  const v = offersView(run(x.h), x.h.shown[0].offers, "English", "https://pariti.co/l/abc");
+  assert.equal(v.body, [
+    "You pay 9 990 HUF each month with Yettel now.",
+    "*A. Telekom, Fiber*: 8 500 HUF each month, you save 17 880 HUF a year\n12 months loyalty",
+    "*B. One, Fiber*: 9 500 HUF each month, you save 5 880 HUF a year\n12 months loyalty",
+    "*C. Yettel, Home 500*: 7 490 HUF each month, you save 30 000 HUF a year\n12 months loyalty",
+    "Tap one. For an offer of Yettel, I call Yettel and take it. For another company, I tell you the number and what to say.",
+    "Recordings and transcripts of the calls: https://pariti.co/l/abc",
+  ].join("\n\n"));
+  assert.deepEqual(v.rows.map((r) => r.title), ["A: Telekom 8 500 HUF", "B: One 9 500 HUF", "C: Yettel 7 490 HUF", "Keep what you have"]);
+  assert.ok(otherPickText(run(x.h), x.h.shown[0].offers[1], run(x.h).calls[1], "English", TZ).startsWith("To take this offer, call One at +36 1 000 0002 and say:"));
 });
