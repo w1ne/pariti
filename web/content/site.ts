@@ -5,8 +5,8 @@
 
 import type { IconName } from "@/app/(site)/blocks/icons";
 
-/** The WhatsApp start link used by every button on the site. */
-export const WA = "/wa?text=Hi+Pariti%2C+my+contract+is+ending.";
+/** The WhatsApp start link used by every button on the site: /wa opens the chat with `greeting` (below) ready to send. */
+export const WA = "/wa?l=en";
 
 // ---------------------------------------------------------------------------------------------
 // Shared chrome: the header menu and footer, on every public page (home, /privacy, /talk).
@@ -18,6 +18,7 @@ export const header = {
   menu: [
     { label: "How it works", href: "/#how-it-works" },
     { label: "Why Pariti", href: "/#why-pariti" },
+    { label: "For providers", href: "/#partners" },
   ],
   cta: { label: "Let’s talk", href: WA },
 };
@@ -54,6 +55,8 @@ export const hero = {
     { label: "Renewing soon", value: "a contract that’s ending", icon: "calendar-days" },
   ] as { label: string; value: string; icon: IconName }[],
   note: "One chat on WhatsApp. You’re always in control.",
+  /** The QR card under the form, shown on computers only. */
+  qr: { src: "/wa-qr.svg", eyebrow: "On your computer?", title: "Scan to chat on WhatsApp", note: "Opens on your phone", alt: "QR code that opens a WhatsApp chat with Pariti" },
 };
 
 export const trust = {
@@ -200,6 +203,22 @@ export const whyPariti = {
   ] as { icon: IconName; title: string; text: string }[],
 };
 
+/** For companies: providers with a better deal, group offers, referral partners. */
+export const partners = {
+  type: "partners" as const,
+  id: "partners",
+  eyebrow: "For providers and partners",
+  title: "Have a better deal? Bring it to people ready to switch.",
+  text: "Every day Pariti talks with people whose contracts are ending and who want a better price. If you can offer them one, we want to hear from you.",
+  cards: [
+    { icon: "handshake", title: "Offer a deal", text: "Send us your best offer for new customers. When it beats what someone pays, Pariti shows it to them next to the other options." },
+    { icon: "users", title: "Quote for a group", text: "We pool people who renew around the same time. Make one offer for the whole group and win many customers at once." },
+    { icon: "sparkles", title: "Refer your people", text: "Banks, employers, landlords and communities: send your people to Pariti so they pay less. Let’s talk about a referral partnership." },
+  ] as { icon: IconName; title: string; text: string }[],
+  button: { label: "Talk to us", href: "mailto:hello@pariti.co?subject=Partnership" },
+  note: "Customers always see the offers side by side and choose for themselves.",
+};
+
 export const footerCta = {
   type: "footerCta" as const,
   eyebrow: "Let’s make your next bill a better one",
@@ -214,9 +233,12 @@ export const footerCta = {
 // The home page: blocks from top to bottom. Reorder, delete or repeat entries freely.
 // ---------------------------------------------------------------------------------------------
 
-export type Block = typeof hero | typeof trust | typeof chatDemo | typeof howItWorks | typeof collective | typeof whyPariti | typeof footerCta;
+export type Block = typeof hero | typeof trust | typeof chatDemo | typeof howItWorks | typeof collective | typeof whyPariti | typeof partners | typeof footerCta;
 
-export const page: Block[] = [hero, trust, chatDemo, howItWorks, collective, whyPariti, footerCta];
+export const page: Block[] = [hero, trust, chatDemo, howItWorks, collective, whyPariti, partners, footerCta];
+
+/** The same page from any language's content (content/locales/<code>.ts). */
+export const pageOf = (s: Site): Block[] => [s.hero, s.trust, s.chatDemo, s.howItWorks, s.collective, s.whyPariti, s.partners, s.footerCta];
 
 /** Page title, description and social tags of the home page. */
 export const meta = {
@@ -224,3 +246,31 @@ export const meta = {
   description: "Pariti negotiates your mobile and home internet bills. One WhatsApp chat, better offers, and you stay in control.",
   ogDescription: "Less bill. More life. Let Pariti negotiate with your provider and its rivals, all through WhatsApp.",
 };
+
+// ---------------------------------------------------------------------------------------------
+// Everything above as one object: the English site. Each other language is a copy of this shape in
+// content/locales/<code>.ts, served at /<code>. The list of languages is content/locales/index.ts.
+// ---------------------------------------------------------------------------------------------
+
+export const site = {
+  lang: "en",
+  /** The language's own name, for the language menu. */
+  langName: "English",
+  /** The first message of the WhatsApp chat, ready to send, so Pariti answers in this language. */
+  greeting: "Hi Pariti, my contract is ending.",
+  /** The language menu's label. */
+  langLabel: "Language",
+  header,
+  footer,
+  hero,
+  trust,
+  chatDemo,
+  howItWorks,
+  collective,
+  whyPariti,
+  partners,
+  footerCta,
+  meta,
+};
+
+export type Site = typeof site;
