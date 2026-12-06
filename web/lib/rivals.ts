@@ -55,7 +55,9 @@ async function searchNotes(provider: string, service: string, currency: string):
 }
 
 // The numbers in a phone text, as written: "1414 (from abroad: +36 1 265 9210)" -> ["1414", "+36 1 265 9210"].
-const numbersIn = (text: string) => (text.match(/\+?\d[\d \-()./]*\d/g) ?? []).map((x) => x.replace(/[\s\-()./]+$/, "").trim());
+// An area code in brackets stays in the number ("(06-1) 265 9210"); other brackets end it ("9210 (24/7)"). Digits go on
+// over a single space, dash or dot.
+const numbersIn = (text: string) => text.replace(/\((\+?\d[\d -]*)\)\s?(?=\d)/g, "$1 ").replace(/[()]/g, "  ").match(/\+?\d(?:[\d.\-]| (?=\d))*\d|\d/g) ?? [];
 const international = (n: string) => /^(\+|00)[1-9]/.test(n.replace(/[\s\-()./]/g, "")) && n.replace(/\D/g, "").length >= 8;
 // Its digits are in the notes: as written, or without the country code (the notes may write it the domestic way,
 // "06 1 265 9210" for +36 1 265 9210). The model must not make one up.

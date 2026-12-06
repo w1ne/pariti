@@ -67,3 +67,7 @@ test("the search keeps the number only: the full international one, also when th
 });
 
 test.after(() => void web.close());
+
+test("a number written the domestic way with its area code in brackets stays whole", () => {
+  assert.equal(phoneIn("Telekom: (06-1) 265 9210", "(06-1) 265 9210 (8-20)"), "06-1 265 9210");
+});
