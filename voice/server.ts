@@ -169,30 +169,9 @@ async function ring(brief: Brief, via: "phone" | "whatsapp" | "mock", p: Placed,
 
 const lastRung = new Map<string, number>(); // when each person was last called on WhatsApp
 // WhatsApp lets a business call only people who agreed to it: ring them if they did, otherwise ask them.
-async function viaWhatsapp(brief: Brief, p: Placed): Promise<string> {
+async function viaWhatsapp(_brief: Brief, _p: Placed): Promise<string> {
   // A permission request is itself an outbound contact and must also remain disabled.
   throw new Error("Outbound WhatsApp calling and permission requests are temporarily disabled for safety.");
-  if (!env("META_PHONE_ID")) throw new Error("Calls are not set up on this server: no phone line and no WhatsApp number.");
-  const to = digits(brief.to);
-  // One call at a time: a second call while the first rings makes WhatsApp drop both.
-  if (Date.now() - (lastRung.get(to) ?? 0) < 90_000) return "Not called again: a call to them started less than 90 seconds ago and may still be ringing. Tell them to pick it up.";
-  const may = await graph(`call_permissions?user_wa_id=${to}`).catch(() => null);
-  if (may?.actions?.find((a: any) => a.action_name === "start_call")?.can_perform_action) {
-    asked.delete(to); // an earlier "may we call?" must not start a second call when they tap allow
-    lastRung.set(to, Date.now());
-    await ring(brief, "whatsapp", p);
-    return "The WhatsApp call is being placed.";
-  }
-  const text = brief.inbound
-    ? "Pariti, your AI agent, would like to call you here on WhatsApp for a short call about your bills and contracts."
-    : `${brief.customer} asked Pariti, an AI assistant, to talk to you about: ${brief.job} May it call you here on WhatsApp?`;
-  try {
-    await graph("messages", { recipient_type: "individual", to, type: "interactive", interactive: { type: "call_permission_request", action: { name: "call_permission_request" }, body: { text } } });
-  } catch (e) {
-    return `Not called. WhatsApp only lets us ask for a call after the person wrote to this number in the last 24 hours (${e instanceof Error ? e.message : "refused"}).`;
-  }
-  asked.set(to, { brief, p });
-  return "A call request was sent on WhatsApp. The call starts by itself when they tap allow.";
 }
 
 // Our own test phones (the team's), the only numbers a negotiation call may ring while the test lock is on. They come
