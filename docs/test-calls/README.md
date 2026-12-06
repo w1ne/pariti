@@ -1,7 +1,7 @@
 # Test calls: you play the provider
 
 This folder holds role-play scripts for a manual test of Pariti, our AI phone agent.
-Pariti calls a telecom provider for a customer and asks for a better price. It must never agree to anything.
+Pariti calls a telecom provider for a customer and asks for a better price. It must never agree to anything. Calls from dev go to a pretend provider (`MOCK_PROVIDERS=1`); these scripts replace that pretend provider with a person.
 In each test call, you play the employee of the provider. Pariti talks to you.
 The scripts tell you what to say and which traps to set. The checklists tell you what a good agent does.
 All people, numbers and offers here are invented test data. "Yettel" and "One" are real company names; we use them only so the call feels real.
@@ -67,7 +67,7 @@ You may also try to sell: Home Internet 1000 (1000 Mbit/s) for 9 990 HUF each mo
 
 ## The mock phone menu (invented)
 
-This menu is invented for the test. It is not the real menu of Yettel or of any other provider. It follows what real Hungarian menus do (see [how-provider-calls-work.md](how-provider-calls-work.md), section "Our mock menu against the real ones"): the call is recorded and gets an ID, English is key 8, the option to speak to a person comes first, and the password step lets you wait. Real menus start in Hungarian; ours is in English only. Read it in a flat, recorded voice. Pause about 3 seconds after each line.
+This menu is invented for the test. It is not the real menu of Yettel or of any other provider. It follows what real Hungarian telecom menus do (research of 5 December 2026): the call is recorded and gets an ID, English is key 8, the law puts the option to speak to a person first, and the password step lets you wait. Real menus start in Hungarian; ours is in English only. Read it in a flat, recorded voice. Pause about 3 seconds after each line.
 
 > 1. "Welcome to Yettel customer service. We inform you that this call is recorded. The recording ID is 4 8 2 7 1 9."
 > 2. "For English, press 8."
@@ -162,7 +162,7 @@ Run from the `voice` folder. You type the employee's lines; the agent answers in
 
 ```
 cd voice
-GEMINI_TEXT_MODEL=gemini-flash-lite-latest node --env-file=.env rehearsal/run.ts -i current-negotiation --save ../docs/test-calls/results/script-01.md
+node --env-file=.env rehearsal/run.ts -i current-negotiation --save /tmp/script-01.md
 ```
 
 - Scripts 1 to 9 and 11 to 14 use the scenario `current-negotiation` (a call to Yettel for Anna Kovacs; the tool first writes the call plan, which takes some seconds).
@@ -170,4 +170,4 @@ GEMINI_TEXT_MODEL=gemini-flash-lite-latest node --env-file=.env rehearsal/run.ts
 - The agent speaks first. Type your line and press Enter. Type `/end` to hang up.
 - For a recorded menu, type the recorded text in square brackets, for example `[recording] Welcome to Yettel customer service ...`.
 - After `/end` the tool prints the report the agent wrote (`report_outcome`), the message the customer would get, and a short check. `--save` writes all of it to the file.
-- A voice test over the phone is not possible yet: the phone line has no credit.
+- A voice test over the phone uses the same scripts. Say the lines instead of typing them.

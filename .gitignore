@@ -9,5 +9,3 @@ node_modules
 voice/.data/
 voice/agent/.venv/
 __pycache__/
-docs/rust-hft.md
-docs/architecture.md

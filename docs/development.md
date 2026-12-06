@@ -1,106 +1,80 @@
-# Development and testing
+# Development
 
-Three places to run Pariti, from safest to most real:
+How to run, test and ship Pariti. Architecture: [system.md](system.md). Production: [operations.md](operations.md).
 
 | | Where | Data | WhatsApp and phone |
 |---|---|---|---|
-| Local | your laptop or a Codespace | `voice/.data` on that machine | off: use `./dev chat` |
-| Dev | branch `dev`, on the server | its own database | off: it never messages or calls a real person |
+| Local | laptop or Codespace | `voice/.data` | off, use `./dev chat` |
+| Dev | branch `dev`, dev.pariti.co | own database | shared number; calls go to a pretend provider (`MOCK_PROVIDERS=1`) |
 | Production | branch `main`, pariti.co | real users | on |
 
 ## Local
 
-In GitHub Codespaces: Code → Codespaces → Create codespace. Every key comes from the repository's Codespaces secrets and setup runs by itself. Then:
+Codespace: Code, Codespaces, Create. Keys come from the repository's Codespaces secrets and setup runs by itself.
+
+Laptop: Node 24 and `uv`, then `./dev setup` once. It asks for a Gemini key if none is set and writes `voice/.env` and `web/.env.local` (not committed). Then:
 
 ```
 ./dev          # site on http://localhost:3000, agent server on http://localhost:8787
 ./dev chat     # talk to the agent in the terminal, as if on WhatsApp
 ```
 
-On a laptop (Node 24, and `uv` for the voice agent): `./dev setup` once. It asks for a Gemini key if none is set (free at https://aistudio.google.com/apikey) and writes `voice/.env` and `web/.env.local`. Those files are not committed.
+A local copy never gets `META_TOKEN`, `META_PHONE_ID`, `SIP_USER` or `SIP_PASSWORD`, so it cannot answer the real number. `DEV_WHATSAPP=1 ./dev setup` copies them on purpose; use it only when production does not use that number for the test. Clerk and Google keys are optional locally: without Clerk keys there is no sign-in or dashboard.
 
-A local copy never gets the WhatsApp and phone-line keys (`META_TOKEN`, `META_PHONE_ID`, `SIP_USER`, `SIP_PASSWORD`), so it cannot answer the real number. `DEV_WHATSAPP=1 ./dev setup` copies them on purpose; do it only when production is not using the same number for the test.
+## Tests
 
-Checks on your machine (real Gemini; WhatsApp and the phone line switched off, sends only logged):
-
-```
-cd voice
-npx tsc -p .                                  # types; the site: cd web && npx next typegen && npx tsc --noEmit
-npm test                                      # offline: negotiator, Daily webhook signature
-(cd agent && python3 -m unittest test_phone)  # offline: Daily dial-in parsing, which line places a call
-node --env-file=.env smoke.ts                 # routes, onboarding call into memory, weekly check-in (72 s), bill by email
-```
-
-## Dev (shared test copy)
-
-Push to the `dev` branch:
+CI runs these (`.github/workflows/check.yml`); run them before pushing:
 
 ```
-git checkout dev
-git merge main          # start from what is live
-# change, commit
-git push
+cd voice && npx tsc -p . && npm test            # server types and tests
+cd web && npx next typegen && npx tsc --noEmit && npm test    # site
+cd voice/agent && python3 -m unittest test_phone               # voice agent
 ```
 
-- GitHub Actions builds the `:dev` images (`.github/workflows/agent.yml`). The server picks them up within two minutes. Nobody needs server access.
-- Agent server: https://pariti-dev.162-19-181-210.sslip.io
-- It has its own database. Gemini, Google sign-in (Drive) and Clerk work.
-- Dev shares production's WhatsApp number and phone line (same `META_*` and `SIP_*` keys); testers listed in `DEV_NUMBERS` reach dev. Production's server has `DEV_URL=https://pariti-dev.162-19-181-210.sslip.io` and `DEV_NUMBERS=<tester digits, comma-separated>`, and passes every Meta event whose people are all testers (messages, delivery statuses, calls either way) to dev's `/meta` unchanged, signature included. Everything else stays on production. Dev runs with `SIP_INBOUND=0`, so it places calls from the shared line but leaves incoming calls to production, and its follow-ups and check-ins only reach people in its own database. Dev never registers webhooks or changes Meta settings.
-- The Daily number's calls go to one URL, set with `voice/agent/daily_setup.py dialin URL --yes` (see README). Pointed at production, production passes calls from `DEV_NUMBERS` to dev's `/daily/dialin` unchanged, signature included; dev uses the same `DAILY_API_KEY`. Pointed at dev, every call to the number reaches dev.
-- Every call (WhatsApp, SIP, Daily, negotiation) is recorded in `converse()` (agent/bot.py, Ogg/Opus via `agent/recording.py`) and stored by the server (`voice/calls.ts`): the record in the `calls` table of `DATA_DIR/pariti.db`, the audio in `DATA_DIR/calls/<id>.ogg`. `call_ended` carries the record; the audio follows to `POST /voice/recording?id=&ext=`. The dashboard lists calls from `/account` and plays audio through `web/app/api/account/calls/[id]/audio`; a negotiation call belongs to the customer named in its ref.
-- Dev's `APP_URL=https://dev.pariti.co`, so dashboard links open the dev site.
-- The dashboard link (`/l/<code>`, `voice/links.ts`) no longer signs into Clerk. The site asks the agent server whose the code is (`/link/:code/owner`) and sets a cookie signed with a key derived from `VOICE_SECRET` (`web/lib/session.ts`): httpOnly, Secure, SameSite=Lax, ending when the link ends (7 days). `/app` renders the dashboard on the server with the account in the HTML and loads no Clerk script for it. Every dashboard API route finds the person through `web/lib/who.ts` (cookie first, then Clerk); a POST on the cookie must be same-origin.
-- Trade-off: the link was already a 7-day bearer credential that gave a full Clerk session, so the cookie grants no more (same owner, same or shorter life, not readable by scripts). It cannot be revoked before it expires except by rotating `VOICE_SECRET`, and it does not open `/admin`, which still needs a Clerk sign-in. `/app/welcome` and the server's `/link/:code` (Clerk ticket) stay only for links opened by an older site build.
-- When it works, merge `dev` into `main` (merge, never rebase).
+More, by hand, with a real Gemini key (sends are only logged):
 
-Check what dev runs: Actions → "Agent images" → the latest run on `dev`.
+- `cd voice && node --env-file=.env smoke.ts`: routes, onboarding call into memory, weekly check-in, bill by email.
+- `npm run rehearse -- <scenario>` in `voice/`: a text rehearsal of a provider call against a scripted counterparty (`rehearsal/scenarios.ts`). `npm run rehearse:me` lets you play the provider. See [test-calls](test-calls/README.md).
+- `voice/scripts/`: `fake-meta.ts` (fake Meta webhook), `seed-demo.ts`, `render-cards.ts`.
 
-## Production
+## Branches and deploy
 
-A push to `main` deploys:
+Merge, never rebase.
 
-- the website to Cloudflare (pariti.co), `.github/workflows/deploy.yml`;
-- the agent images, which the server pulls within two minutes, `voice/update.sh`.
+1. Branch from the latest `main`, merge into `dev`, push.
+2. GitHub Actions runs `Check`. If it passes, `Deploy` publishes the site to dev.pariti.co (when `web/` changed) and `Agent images` builds the `:dev` images (when `voice/` or `web/lib/` changed).
+3. The dev server runs `voice/update.sh` every two minutes: it pulls git and the images and restarts what changed, waiting while a call or a turn runs (at most 20 minutes).
+4. Test on dev. Then merge `dev` into `main` and push: pariti.co and the `:latest` images deploy the same way.
 
-Test on dev first. A broken `main` is what users see.
+Rollback: revert the merge on `main` and push. A deploy never rolls back the database ([operations.md](operations.md#backups-and-restore)). No one needs server access to ship.
 
-## Keys
+### Dev shares production's WhatsApp number and phone line
 
-Every key lives in the repository's secrets: Settings → Secrets and variables.
+Production's `DEV_URL` and its secret `DEV_NUMBERS` (tester numbers) make production pass every Meta event whose people are all testers to dev's `/meta`, signature included. Calls from testers to the Daily number go to dev's `/daily/dialin` the same way. Everything else stays on production. Dev runs with `SIP_INBOUND=0` (it places calls from the shared line but leaves incoming calls to production), never registers webhooks and sends calls to a pretend provider.
 
-- **Actions** secrets are used by the deploys.
-- **Codespaces** secrets are given to every Codespace.
+## Settings and secrets
 
-GitHub never shows a secret's value, not even to the team. To change one: `gh secret set NAME -R w1ne/pariti` (add `--app codespaces` for the Codespaces copy). The server's keys are in `~/pariti/voice/.env` (production) and `~/pariti-dev/voice/.env` (dev).
+| Kind | Where | How it changes |
+|---|---|---|
+| Settings, not secret (URLs, template name, call language, flags) | `voice/settings/prod.env`, `dev.env` | Edit, merge, push. `update.sh` restarts the server and voice agent with them. A value here wins over the same name in the server's `.env`. |
+| Server secrets (Meta, Gemini, Zadarma, Daily, Clerk, Google, R2, `VOICE_SECRET`, tester numbers) | GitHub environment secret `SERVER_ENV` (environments `prod`, `dev`) | `gh secret set SERVER_ENV --env prod < file`, then `gh workflow run server-env.yml --ref main` (`dev` for dev). The workflow writes the server's `.env` over a restricted SSH key (`voice/write-env.sh`). Never edit `.env` on the server by hand. |
+| Site and Worker secrets | Repository Actions secrets | Used by `Deploy` (`CLOUDFLARE_API_TOKEN`, `GEMINI_API_KEY`, `VOICE_SECRET`, Clerk keys, `ADMIN_EMAILS`, Google Picker key). |
+| Codespaces | Repository Codespaces secrets | Given to every Codespace. |
 
-| Key | For |
-|---|---|
-| `GEMINI_API_KEY` | chat, document checks and calls |
-| `VOICE_SECRET` | the website talking to the agent server |
-| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Google sign-in (Drive files the person picks); server. Redirect addresses registered with Google: `<APP_URL>/api/google/callback` for pariti.co, dev.pariti.co and localhost:3000 |
-| `GOOGLE_TOKEN_KEY` | encrypts the stored Google refresh tokens (optional; else derived from `VOICE_SECRET`) |
-| `NEXT_PUBLIC_GOOGLE_PICKER_KEY`, `NEXT_PUBLIC_GOOGLE_APP_ID` | the Google Drive Picker on the dashboard; site build (GitHub secret and variable). Without the key the button is hidden |
-| `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY` | website login: Clerk's development instance (dev, local) |
-| `CLERK_LIVE_PUBLISHABLE_KEY`, `CLERK_LIVE_SECRET_KEY` | website login on pariti.co: Clerk's production instance; the server's `CLERK_SECRET_KEY` is the live one |
-| `R2_ACCOUNT_ID`, `LITESTREAM_ACCESS_KEY_ID`, `LITESTREAM_SECRET_ACCESS_KEY`, `BACKUP_NAME` | backups to R2, server `.env` only ([operations.md](operations.md#backups-and-restore)) |
-| `META_TOKEN`, `META_PHONE_ID`, `META_VERIFY_TOKEN` | WhatsApp (production only) |
-| `SIP_USER`, `SIP_PASSWORD`, `SIP_DOMAIN` | the Zadarma phone line (production only) |
-| `DAILY_API_KEY`, `DAILY_PHONE_NUMBER` | the Daily phone number, calls in and out (`CALL_VIA=daily` makes calls out use it even when SIP is set) |
-| `META_TEMPLATE` | WhatsApp template sent outside the 24-hour window (production only) |
-| `CLOUDFLARE_API_TOKEN` | website deploys |
+GitHub never shows a secret value, so keep a copy of the `SERVER_ENV` file in the owner's password manager and update it when a key changes. The repository is public: no keys, passwords or personal phone numbers in git. Names of all server settings are in `voice/.env.example`.
 
-Every use of these keys is billed to the owner's accounts. Keep them out of code, chats and screenshots.
+Clerk: `CLERK_LIVE_*` secrets are the production instance (used on `main`), `CLERK_SECRET_KEY` and `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` the development instance. Google: redirect addresses `<APP_URL>/api/google/callback` are registered for pariti.co, dev.pariti.co and localhost:3000.
 
-## On the server
+## Server layout
 
-Production and dev run side by side on 162.19.181.210:
+Production and dev run side by side on one server:
 
 | | Production | Dev |
 |---|---|---|
-| Folder | `~/pariti` (main) | `~/pariti-dev` (dev) |
+| Folder | `~/pariti` (`main`) | `~/pariti-dev` (`dev`) |
 | Compose project | `voice` | `pariti-dev` |
 | Ports (server, voice agent) | 8787, 8788 | 8797, 8798 |
 | Images | `:latest` | `:dev` |
-| Update timer | `pariti-update.timer` | `pariti-dev-update.timer` |
+| Settings file | `prod` | `dev` (`SETTINGS=dev`) |
 
-The dev folder's `.env` sets `COMPOSE_PROJECT_NAME=pariti-dev` and `TAG=dev`. Without them, dev commands would act on production's containers.
+The dev folder's `.env` sets `COMPOSE_PROJECT_NAME=pariti-dev` and `TAG=dev`; without them, dev commands would act on production's containers.
