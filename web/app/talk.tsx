@@ -166,9 +166,9 @@ export default function Talk({ context = "", mine = false, inline = false, compa
 
   if (compact)
     return <div className="relative shrink-0 flex items-center gap-1">
-      {error && <span role="alert" className="absolute bottom-full right-0 mb-2 w-52 rounded-lg border border-line bg-paper p-2 text-xs text-rust">{error}</span>}
-      {state === "live" && <button type="button" aria-label={muted ? "Unmute" : "Mute"} className="btn-quiet px-2 text-xs" onClick={() => setMuted((mute.current = !mute.current))}>{muted ? "Unmute" : "Mute"}</button>}
-      <button type="button" aria-label={state === "idle" ? "Start voice call" : "End call"} title={state === "idle" ? "Start voice call" : "End call"} disabled={disabled && state === "idle"} onClick={() => state === "idle" ? start() : stop.current()} className={`inline-flex h-11 min-w-11 items-center justify-center rounded-full border border-line px-2 ${state !== "idle" ? "bg-clay text-cream" : "text-ink"}`}>
+      {error && <span role="alert" className="dashboard-voice-error">{error}</span>}
+      {state === "live" && <button type="button" aria-label={muted ? "Unmute" : "Mute"} className="dashboard-button dashboard-button-outline dashboard-button-sm" onClick={() => setMuted((mute.current = !mute.current))}>{muted ? "Unmute" : "Mute"}</button>}
+      <button type="button" aria-label={state === "idle" ? "Start voice call" : "End call"} title={state === "idle" ? "Start voice call" : "End call"} disabled={disabled && state === "idle"} onClick={() => state === "idle" ? start() : stop.current()} className={`dashboard-voice${state !== "idle" ? " dashboard-voice-live" : ""}`}>
         {state === "starting" ? <span className="text-xs">Connecting…</span> : <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6 19.8 19.8 0 0 1-3.1-8.7A2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7l.5 3a2 2 0 0 1-.6 2.1l-1.3 1.3a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.6l3 .5a2 2 0 0 1 1.9 2.2Z"/>{state === "live" && <path d="m3 3 18 18"/>}</svg>}
       </button>
     </div>;

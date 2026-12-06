@@ -74,13 +74,20 @@ function When({ ms, date = false }: { ms: number; date?: boolean }) {
   return <>{local ? new Date(ms).toLocaleString(undefined, o) : `${new Date(ms).toLocaleString("en-GB", { ...o, timeZone: "UTC" })}${date ? "" : " UTC"}`}</>;
 }
 
-// Shared classes (the home page's palette, from site.css variables).
-const card = "rounded-2xl border border-(--border) bg-(--card) p-5";
-const label = "text-xs font-semibold uppercase tracking-wider text-(--muted-foreground)";
-const muted = "text-sm text-(--muted-foreground)";
-const primary = "inline-flex h-10 items-center justify-center rounded-md bg-(--primary) px-4 text-sm font-medium text-(--primary-foreground) hover:opacity-90 disabled:opacity-50";
-const quiet = "inline-flex h-10 items-center justify-center rounded-md border border-(--border) bg-(--card) px-4 text-sm font-medium hover:bg-(--accent)";
-const small = "text-sm text-(--muted-foreground) underline-offset-4 hover:text-(--foreground) hover:underline";
+// Shared classes: the design prototype's dashboard pieces (globals.css .dashboard-*, inside .site-look).
+const label = "dashboard-section-title";
+const muted = "dashboard-text";
+const primary = "dashboard-button dashboard-button-sm";
+const quiet = "dashboard-button dashboard-button-outline dashboard-button-sm";
+const small = "dashboard-link";
+// A deal's status chip: settled or found in the default colour, closed without a deal quiet, everything else pending.
+const chip = (status: string) => `dashboard-status${["no_deal", "dropped"].includes(status) ? " dashboard-status-quiet" : ["agreed", "found", "new"].includes(status) ? "" : " dashboard-status-pending"}`;
+const Chevron = () => (
+  <svg className="dashboard-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6" /></svg>
+);
+const Check = () => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5" /></svg>
+);
 
 // The money: what Pariti saved and what they owe it, from fee plans, agreed deals and charges. Nothing won yet: the
 // best open offer. Only figures that exist; no line at all when there are none.
@@ -99,11 +106,11 @@ function MoneyLine({ a }: { a: Account }) {
   ].filter((f): f is { n: string; what: string } => !!f && !!f.n);
   if (figures.length)
     return (
-      <section className="grid grid-cols-2 gap-x-6 gap-y-3 sm:grid-cols-3">
+      <section className="dashboard-money">
         {figures.map((f) => (
           <div key={f.what}>
-            <div className="font-display text-2xl font-bold sm:text-3xl">{f.n}</div>
-            <div className={muted}>{f.what}</div>
+            <div className="dashboard-money-figure">{f.n}</div>
+            <div className="dashboard-money-label">{f.what}</div>
           </div>
         ))}
       </section>
@@ -114,11 +121,11 @@ function MoneyLine({ a }: { a: Account }) {
     .sort((x, y) => y.saves - x.saves)[0];
   if (!best) return null;
   return (
-    <section>
-      <div className="font-display text-xl font-bold sm:text-2xl">
+    <section className="dashboard-money-best">
+      <div className="dashboard-money-offer">
         {name(best.d)}: {price(best.d.amount!, best.d.currency)} → {price(best.o.amount!, best.d.currency)} offered
       </div>
-      <div className={muted}>Waiting for your yes.</div>
+      <div className="dashboard-money-label">Waiting for your yes.</div>
     </section>
   );
 }
@@ -132,38 +139,42 @@ function offerText(o: Offer, d: Deal) {
 function Decision({ d, web }: { d: Deal; web?: boolean }) {
   const offers = openOffers(d);
   return (
-    <section className={`${card} border-(--primary)`}>
-      <h2 className={label}>Needs your decision</h2>
-      <p className="mt-2 font-display text-lg font-bold">
+    <section className="dashboard-section dashboard-section-decision" aria-labelledby={`decision-${d.id}`}>
+      <h2 id={`decision-${d.id}`} className={label}>Needs your decision</h2>
+      <h3 className="dashboard-deal-name">
         {name(d)}
-        {d.other && <span className="font-normal text-(--muted-foreground)"> · {d.what}</span>}
-      </p>
-      {d.amount != null && <p className={muted}>You pay {price(d.amount, d.currency)}{d.period === "year" ? " a year" : " a month"} now.</p>}
-      <ul className="mt-3 space-y-3">
-        {offers.map((o, i) => (
-          <li key={i} className="flex flex-wrap items-center justify-between gap-3">
-            <div>
+        {d.other && <span className="text-(--muted-foreground)"> · {d.what}</span>}
+      </h3>
+      {d.amount != null && <p className="dashboard-meta mt-1">You pay {price(d.amount, d.currency)}{d.period === "year" ? " a year" : " a month"} now.</p>}
+      <div className="dashboard-deal-detail">
+        <ul>
+          {offers.map((o, i) => (
+            <li key={i} className="dashboard-row">
               <div>
-                {offers.length > 1 && <span className="font-semibold">{"ABC"[i] ?? i + 1}: </span>}
-                {offerText(o, d)}
+                <div className="dashboard-row-name">
+                  {offers.length > 1 && <span className="font-semibold">{"ABC"[i] ?? i + 1}: </span>}
+                  {offerText(o, d)}
+                </div>
+                {o.detail && <div className="dashboard-row-detail">{o.detail}</div>}
               </div>
-              {o.detail && <div className={muted}>{o.detail}</div>}
-            </div>
-            {!web && (
-              <a className={primary} href={wa(`Accept the ${name(d)} offer${offers.length > 1 ? ` ${"ABC"[i]}` : ""}: ${o.amount != null ? price(o.amount, d.currency) : o.label}`)}>
-                Accept
-              </a>
-            )}
-          </li>
-        ))}
-      </ul>
-      {web ? (
-        <p className={`mt-3 ${muted}`}>Tell Pariti which one: tap Talk to Pariti.</p>
-      ) : (
-        <a className={`${quiet} mt-4`} href={wa(`Push ${name(d)} for a better offer on my ${d.what}`)}>
-          Push for more
-        </a>
-      )}
+              {!web && (
+                <a className={primary} href={wa(`Accept the ${name(d)} offer${offers.length > 1 ? ` ${"ABC"[i]}` : ""}: ${o.amount != null ? price(o.amount, d.currency) : o.label}`)}>
+                  Accept
+                </a>
+              )}
+            </li>
+          ))}
+        </ul>
+        {web ? (
+          <p className="dashboard-footnote">Tell Pariti which one: tap Talk to Pariti.</p>
+        ) : (
+          <div>
+            <a className={quiet} href={wa(`Push ${name(d)} for a better offer on my ${d.what}`)}>
+              Push for more
+            </a>
+          </div>
+        )}
+      </div>
     </section>
   );
 }
@@ -171,17 +182,20 @@ function Decision({ d, web }: { d: Deal; web?: boolean }) {
 // One call: when, how long, what came of it; the recording loads only when played, the transcript when opened.
 function CallItem({ c, audioUrl, change, who = false }: { c: CallRow; who?: boolean; audioUrl?: (id: string) => string; change: (body: object) => Promise<unknown> }) {
   return (
-    <li className="py-3">
-      <div className="text-sm">
+    <li className="dashboard-call dashboard-call-record">
+      <p className="text-(--foreground)">
         {who && <span>{c.with || (c.counterpart ? `+${c.counterpart}` : "Unknown number")} · </span>}
         <When ms={c.started_at} /> · {minutes(c.duration_s)} · {c.direction === "in" ? "incoming" : "outgoing"}
-      </div>
-      {c.summary && <p className="mt-1 text-sm">{c.summary}</p>}
-      {c.audio && audioUrl && <audio className="mt-2 h-10 w-full" controls preload="none" src={audioUrl(c.id)} />}
-      <details className="mt-1">
-        <summary className={`cursor-pointer ${small}`}>Transcript</summary>
-        <p className="mt-2 max-h-72 overflow-y-auto whitespace-pre-wrap text-sm">{c.transcript || "Nothing was said."}</p>
-        <button className={`mt-2 ${small}`} onClick={() => confirm("Delete this call, its recording and transcript?") && change({ deleteCall: c.id })}>
+      </p>
+      {c.summary && <p>{c.summary}</p>}
+      {c.audio && audioUrl && <audio className="dashboard-audio" controls preload="none" src={audioUrl(c.id)} />}
+      <details className="dashboard-call-detail">
+        <summary>
+          <Chevron />
+          Transcript
+        </summary>
+        <p className="max-h-72 overflow-y-auto whitespace-pre-wrap">{c.transcript || "Nothing was said."}</p>
+        <button className={small} onClick={() => confirm("Delete this call, its recording and transcript?") && change({ deleteCall: c.id })}>
           Delete call
         </button>
       </details>
@@ -197,38 +211,38 @@ function DealCard({ d, calls, charges, audioUrl, docUrl, change }: { d: Deal; ca
   const won = d.status === "agreed" && d.amount != null && d.newAmount != null && d.newAmount !== d.amount;
   const dates = [d.renews && `renews ${d.renews}`, d.noticeDays != null && `${d.noticeDays} days' notice`].filter(Boolean).join(" · ");
   return (
-    <li className={card}>
+    <li className="dashboard-deal">
       <details>
-      <summary className="cursor-pointer list-none [&::-webkit-details-marker]:hidden">
-      <div className="flex items-baseline justify-between gap-3">
-        <h3 className="font-display text-lg font-bold">
+      <summary className="dashboard-deal-summary">
+      <div className="min-w-0">
+        <h3 className="dashboard-deal-name">
           {name(d)}
-          {d.other && <span className="font-normal text-(--muted-foreground)"> · {d.what}</span>}
+          {d.other && <span className="text-(--muted-foreground)"> · {d.what}</span>}
         </h3>
-        <span className="shrink-0 text-sm text-(--muted-foreground)">{d.status.replace(/_/g, " ")} · <span aria-hidden="true">⌄</span></span>
+        <p className="dashboard-meta mt-1">
+          {won ? (
+            <>
+              {price(d.amount!, d.currency)} → <strong>{price(d.newAmount!, d.currency)}</strong>
+              {per}
+            </>
+          ) : d.amount != null ? (
+            `${price(d.amount, d.currency)}${per}`
+          ) : (
+            d.cost
+          )}
+        </p>
       </div>
-      <p className="mt-1">
-        {won ? (
-          <>
-            {price(d.amount!, d.currency)} → <strong>{price(d.newAmount!, d.currency)}</strong>
-            {per}
-          </>
-        ) : d.amount != null ? (
-          `${price(d.amount, d.currency)}${per}`
-        ) : (
-          d.cost
-        )}
-      </p>
+      <span className="dashboard-deal-state"><span className={chip(d.status)}>{d.status.replace(/_/g, " ")}</span><Chevron /></span>
       </summary>
-      <div className="mt-3 border-t border-line pt-3 space-y-2">
-      {dates && <p className={muted}>{dates}</p>}
+      <div className="dashboard-deal-detail">
+      {dates && <p className="dashboard-meta">{dates}</p>}
       {d.fee && (
-        <p className={muted}>
+        <p className="dashboard-meta">
           Saving {price(d.fee.savingsMonth, d.fee.currency)} a month · fee {d.fee.mode === "upfront" ? `${price(d.fee.upfront, d.fee.currency)} once` : `${price(d.fee.feeMonth, d.fee.currency)} a month`} · {d.fee.monthsLeft} of {d.fee.months} months left · saved so far {price(d.fee.totalSaved, d.fee.currency)}
         </p>
       )}
       {charges.length > 0 && (
-        <ul className="mt-1 text-sm text-(--muted-foreground)">
+        <ul className="dashboard-list">
           {charges.map((c) => (
             <li key={c.id}>
               {c.period === "upfront" ? "Fee, once" : `Fee ${c.period}`}: {price(c.amount, c.currency)} · {c.status}
@@ -236,14 +250,14 @@ function DealCard({ d, calls, charges, audioUrl, docUrl, change }: { d: Deal; ca
           ))}
         </ul>
       )}
-      {d.evidence && <p className={`mt-2 ${muted}`}>Their words: “{d.evidence}”</p>}
+      {d.evidence && <p className="dashboard-quote">Their words: “{d.evidence}”</p>}
       {d.at && d.next && (
-        <p className={`mt-2 ${muted}`}>
+        <p className="dashboard-meta">
           Next, <When ms={d.at} />: {d.next}
         </p>
       )}
       {calls.length > 0 && (
-        <ul className="mt-2 divide-y divide-(--border) border-t border-(--border)">
+        <ul className="dashboard-calls">
           {calls.map((c) => (
             <CallItem key={c.id} c={c} audioUrl={audioUrl} change={change} />
           ))}
@@ -251,28 +265,30 @@ function DealCard({ d, calls, charges, audioUrl, docUrl, change }: { d: Deal; ca
       )}
       {/* The deal's documents (written by the agent). */}
       {docUrl && d.documents?.length ? (
-        <ul className="mt-2 space-y-1 border-t border-(--border) pt-3 text-sm">
+        <ul className="dashboard-list dashboard-footnote-rule">
           {d.documents.map((x) => (
             <li key={x.id}>
-              {x.title} <span className="text-(--muted-foreground)">· {x.status}</span> ·{" "}
-              <a className="underline" href={`${docUrl(x.id)}?pdf=1`} target="_blank" rel="noreferrer">open</a> ·{" "}
-              <a className="underline" href={`${docUrl(x.id)}?pdf=1&download=1`}>PDF</a>
+              <span className="dashboard-list-item">{x.title}</span> · {x.status} ·{" "}
+              <a href={`${docUrl(x.id)}?pdf=1`} target="_blank" rel="noreferrer">open</a> ·{" "}
+              <a href={`${docUrl(x.id)}?pdf=1&download=1`}>PDF</a>
             </li>
           ))}
         </ul>
       ) : null}
       {d.emails?.length ? (
-        <ul className="mt-2 space-y-1 border-t border-(--border) pt-3 text-sm">
+        <ul className="dashboard-list dashboard-footnote-rule">
           {d.emails.map((x) => (
             <li key={x.at}>
-              Emailed {x.to}: {x.subject} <span className="text-(--muted-foreground)">· {new Date(x.at).toLocaleDateString()}</span>
+              <span className="dashboard-list-item">Emailed {x.to}: {x.subject}</span> · {new Date(x.at).toLocaleDateString()}
             </li>
           ))}
         </ul>
       ) : null}
-      <button className={`mt-3 ${small}`} onClick={() => confirm(`Remove ${d.what}${d.other ? ` with ${d.other}` : ""} from your deals?`) && change({ forgetDeal: d.id })}>
-        Remove
-      </button>
+      <div>
+        <button className={small} onClick={() => confirm(`Remove ${d.what}${d.other ? ` with ${d.other}` : ""} from your deals?`) && change({ forgetDeal: d.id })}>
+          Remove
+        </button>
+      </div>
       </div>
       </details>
     </li>
@@ -324,11 +340,11 @@ function DrivePicker() {
     }
   };
   return (
-    <div className="mt-2">
-      <button type="button" className="btn-quiet" onClick={open}>
+    <div className="mt-3">
+      <button type="button" className={quiet} onClick={open}>
         Choose bills from Google Drive
       </button>
-      {msg && <p className={`mt-1 ${muted}`}>{msg}</p>}
+      {msg && <p className="dashboard-row-detail">{msg}</p>}
     </div>
   );
 }
@@ -351,17 +367,18 @@ export function AccountView({ a, change, justConnected, callMe, audioUrl, docUrl
   const deciding = a.deals.filter((d) => openOffers(d).length);
 
   return (
-    <main className="mx-auto w-full max-w-3xl space-y-5 px-4 pb-28 pt-5 sm:px-6">
-      <header className="flex items-center justify-between gap-4">
+    <div className="dashboard-page">
+      <header className="dashboard-header">
         <Logo logo={header.logo} />
         <div className="flex items-center gap-3">
-          {accountView ? <a href="/app" className={quiet}>Back to deals</a> : <a href="/app?view=account" className="inline-flex h-11 w-11 items-center justify-center rounded-full border border-(--border) hover:bg-(--accent)" aria-label="My account" title="My account"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21v-2a8 8 0 0 1 16 0v2"/></svg></a>}
+          {accountView ? <a href="/app" className={quiet}>Back to deals</a> : <a href="/app?view=account" className="dashboard-avatar-link" aria-label="My account" title="My account"><span className="dashboard-avatar"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21v-2a8 8 0 0 1 16 0v2"/></svg></span></a>}
         </div>
       </header>
-      {justConnected && a.google && <p className="text-sm font-semibold">Google connected as {a.google}.</p>}
+      <main className="dashboard-main">
+      {justConnected && a.google && <p className="dashboard-notice">Google connected as {a.google}.</p>}
 
-      {actionError && <p role="alert" className="text-sm text-rust">{actionError}</p>}
-      {accountView && <div><h1 className="font-display text-2xl font-bold">My account</h1><p className={muted}>{a.number}</p></div>}
+      {actionError && <p role="alert" className="dashboard-error">{actionError}</p>}
+      {accountView && <div className="dashboard-title"><h1>My account</h1><p className="text-xs text-(--muted-foreground)">{a.number}</p></div>}
       {!accountView && <>
       <MoneyLine a={a} />
 
@@ -369,25 +386,25 @@ export function AccountView({ a, change, justConnected, callMe, audioUrl, docUrl
         <Decision key={d.id} d={d} web={a.web} />
       ))}
 
-      <section className="space-y-3">
-        <h2 className={label}>Your deals</h2>
+      <section className="dashboard-section" aria-labelledby="deals-title">
+        <h2 id="deals-title" className={label}>Your deals</h2>
         {a.deals.length === 0 && <p className={muted}>None yet. Tell Pariti what you pay for, or send a bill.</p>}
-        <ul className="space-y-3">
+        <ul>
           {a.deals.map((d) => (
             <DealCard key={d.id} d={d} calls={ofDeal(d)} charges={charges(d)} audioUrl={audioUrl} docUrl={docUrl} change={change} />
           ))}
         </ul>
         {a.checkIn && (
-          <p className={muted}>
+          <p className="dashboard-footnote">
             Weekly check-in {a.web ? "in the chat" : "on WhatsApp"}: next on <When ms={a.checkIn} date />.
           </p>
         )}
       </section>
 
       {other.length > 0 && (
-        <details className={card}>
-          <summary className="cursor-pointer font-medium">Other calls ({other.length})</summary>
-          <ul className="divide-y divide-(--border)">
+        <details className="dashboard-section dashboard-fold">
+          <summary className={label}>Other calls ({other.length})<Chevron /></summary>
+          <ul>
             {other.map((c) => (
               <CallItem key={c.id} c={c} audioUrl={audioUrl} change={change} who />
             ))}
@@ -396,11 +413,11 @@ export function AccountView({ a, change, justConnected, callMe, audioUrl, docUrl
       )}
 
       </>}
-      {accountView && <section className={card}>
-        <h2 className="font-display text-lg font-bold">Account settings</h2>
-        <div className="mt-4 space-y-5">
+      {accountView && <section aria-labelledby="settings-title">
+        <div className="dashboard-section">
+          <h2 id="settings-title" className={label}>Account settings</h2>
           {callMe && !a.web && (
-            <div className="flex items-center justify-between gap-4">
+            <div className="dashboard-row">
               <p className="text-sm">Call me now: Pariti asks what you pay for, and carries on in WhatsApp.</p>
               <button
                 className={`${quiet} shrink-0`}
@@ -414,12 +431,12 @@ export function AccountView({ a, change, justConnected, callMe, audioUrl, docUrl
               </button>
             </div>
           )}
-          {calling && calling !== "…" && <p className={muted}>{calling}</p>}
+          {calling && calling !== "…" && <p className="dashboard-notice">{calling}</p>}
 
-          <div className="grid gap-4 sm:grid-cols-2">
-            <label className="text-sm">
-              Voice on calls {saved && <span className="text-(--muted-foreground)">· saved</span>}
-              <select className="mt-1 w-full rounded-md border border-(--border) bg-(--card) px-3 py-2" value={a.settings.voice ?? "auto"} onChange={(e) => setSetting("voice", e.target.value)}>
+          <div className={`dashboard-settings ${callMe && !a.web ? "mt-4" : ""}`}>
+            <label>
+              <span>Voice on calls {saved && <span className="text-(--muted-foreground)">· saved</span>}</span>
+              <select value={a.settings.voice ?? "auto"} onChange={(e) => setSetting("voice", e.target.value)}>
                 {a.voices.map((v) => (
                   <option key={v} value={v}>
                     {v === "auto" ? "Let Pariti choose" : v}
@@ -427,25 +444,27 @@ export function AccountView({ a, change, justConnected, callMe, audioUrl, docUrl
                 ))}
               </select>
             </label>
-            <label className="text-sm">
+            <label>
               Language
-              <select className="mt-1 w-full rounded-md border border-(--border) bg-(--card) px-3 py-2" value={a.settings.language ?? "auto"} onChange={(e) => setSetting("language", e.target.value)}>
+              <select value={a.settings.language ?? "auto"} onChange={(e) => setSetting("language", e.target.value)}>
                 <option value="auto">From my phone number</option>
                 <option value="Hungarian">Hungarian</option>
                 <option value="English">English</option>
               </select>
             </label>
           </div>
+        </div>
 
-          <ul className="divide-y divide-(--border)">
+        <div className="dashboard-section">
+          <ul>
             {a.integrations.map((i) => (
-              <li key={i.name} className="flex items-center justify-between gap-4 py-3">
+              <li key={i.name} className="dashboard-row">
                 <div>
-                  <div>{i.name}</div>
-                  <div className={muted}>{i.detail}</div>
+                  <h3 className="dashboard-row-name">{i.name}</h3>
+                  <p className="dashboard-row-detail">{i.detail}</p>
                   {picker && PICKER_KEY && i.name === "Google" && a.google && <DrivePicker />}
                   {i.name === "Google" && a.google && a.gmailConnect && (
-                    <a className={`${primary} mt-2 inline-block`} href={a.gmailConnect}>
+                    <a className={`${primary} dashboard-button-wrap mt-3`} href={a.gmailConnect}>
                       {a.gmail ? "Also let Pariti email providers for you" : "Let Pariti find bills and email providers from your Gmail"}
                     </a>
                   )}
@@ -455,44 +474,46 @@ export function AccountView({ a, change, justConnected, callMe, audioUrl, docUrl
                     Disconnect
                   </button>
                 ) : i.name === "Google" && a.googleConnect ? (
-                  <a className={`${primary} shrink-0`} href={a.googleConnect}>
+                  <a className={`${quiet} shrink-0`} href={a.googleConnect}>
                     Connect
                   </a>
                 ) : (
-                  <span className="shrink-0 text-sm text-(--muted-foreground)">{i.state === "connected" ? "Connected" : "Waiting"}</span>
+                  <span className={`dashboard-status${i.state === "connected" ? "" : " dashboard-status-pending"}`}>{i.state === "connected" ? <><Check />Connected</> : "Waiting"}</span>
                 )}
               </li>
             ))}
           </ul>
           {a.email && (
-            <p className={muted}>
-              Forward bills to <span className="select-all font-mono text-(--foreground)">{a.email}</span> and Pariti checks them.
+            <p className="dashboard-footnote dashboard-footnote-rule">
+              Forward bills to <span className="select-all break-all font-mono text-(--foreground)">{a.email}</span> and Pariti checks them.
             </p>
           )}
+        </div>
 
-          <div>
-            <h3 className={label}>Billing</h3>
-            <p className={`mt-1 ${muted}`}>
-              Free unless Pariti saves you money: then {a.billing?.terms.percent ?? 25}% of what you save, for {a.billing?.terms.months ?? 12} months. {a.billing?.card ? "A card is saved." : "No card saved yet."}
-            </p>
-          </div>
+        <section className="dashboard-section" aria-labelledby="billing-title">
+          <h3 id="billing-title" className={label}>Billing</h3>
+          <p className={muted}>
+            Free unless Pariti saves you money: then {a.billing?.terms.percent ?? 25}% of what you save, for {a.billing?.terms.months ?? 12} months. {a.billing?.card ? "A card is saved." : "No card saved yet."}
+          </p>
+        </section>
 
-          <div>
-            <h3 className={label}>What Pariti remembers</h3>
-            {a.memory.length === 0 && <p className={`mt-1 ${muted}`}>Nothing yet.</p>}
-            <ul className="mt-2 space-y-2 text-sm">
-              {a.memory.map((m, i) => (
-                <li key={i} className="flex items-start justify-between gap-4">
-                  <span>{m}</span>
-                  <button className={`shrink-0 ${small}`} onClick={() => change({ forget: i })}>
-                    Forget
-                  </button>
-                </li>
-              ))}
-            </ul>
-            {a.document && <p className={`mt-2 ${muted}`}>Current document: {a.document}</p>}
-          </div>
+        <section className="dashboard-section" aria-labelledby="memory-title">
+          <h3 id="memory-title" className={label}>What Pariti remembers</h3>
+          {a.memory.length === 0 && <p className={muted}>Nothing yet.</p>}
+          <ul>
+            {a.memory.map((m, i) => (
+              <li key={i} className="dashboard-memory">
+                <span>{m}</span>
+                <button className={`shrink-0 ${small}`} onClick={() => change({ forget: i })}>
+                  Forget
+                </button>
+              </li>
+            ))}
+          </ul>
+          {a.document && <p className="dashboard-footnote">Current document: {a.document}</p>}
+        </section>
 
+        <div className="dashboard-account-actions">
           <button
             className={small}
             onClick={() => {
@@ -504,14 +525,15 @@ export function AccountView({ a, change, justConnected, callMe, audioUrl, docUrl
           {signOut && <div>{signOut}</div>}
         </div>
       </section>}
+      </main>
 
       {/* The dashboard's "Talk to Pariti" (chat and voice) comes as children; the settings page links to WhatsApp. */}
       {children ??
         (!a.web && (
-        <a href={wa("Hi Pariti")} className="fixed bottom-5 right-5 z-10 inline-flex h-12 items-center rounded-full bg-(--primary) px-5 font-medium text-(--primary-foreground) shadow-lg">
+        <a href={wa("Hi Pariti")} className="dashboard-button dashboard-talk">
           Talk to Pariti
         </a>
         ))}
-    </main>
+    </div>
   );
 }

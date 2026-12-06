@@ -71,40 +71,40 @@ export function Chat({ history, web = false, callMe }: { history: Said[]; web?: 
   return (
     <section className="flex min-h-0 flex-1 flex-col">
       {web && notify === "off" && (
-        <div className="flex items-center justify-between gap-3 border-b border-line px-5 py-3 text-sm">
-          <span className="text-muted">Get a notification when Pariti writes to you.</span>
-          <button className="btn-quiet text-sm" onClick={async () => setNotify((await notifications().catch(() => false)) ? "on" : "off")}>
+        <div className="dashboard-notification">
+          <span>Get a notification when Pariti writes to you.</span>
+          <button className="dashboard-button dashboard-button-outline dashboard-button-sm" onClick={async () => setNotify((await notifications().catch(() => false)) ? "on" : "off")}>
             Turn on
           </button>
         </div>
       )}
-      <div className="flex-1 space-y-2 overflow-y-auto p-5">
-        {messages.length === 0 && <p className="text-sm text-muted">Say hi, tell Pariti what you pay for, or attach a bill or contract.</p>}
+      <div className="dashboard-chat">
+        {messages.length === 0 && <p className="text-xs text-(--muted-foreground)">Say hi, tell Pariti what you pay for, or attach a bill or contract.</p>}
         {messages.map((m, mi) =>
           m.parts.map((p, i) => {
             const mine = m.role === "user";
-            const bubble = mine ? "ml-10 rounded-xl bg-bubble p-3" : "mr-10 rounded-xl border border-line bg-cream p-3";
+            const bubble = mine ? "dashboard-message dashboard-message-user" : "dashboard-message";
             if (p.type === "text" && p.text)
               return (
                 <div key={`${m.id}-${i}`} className={bubble}>
-                  <p className="whitespace-pre-wrap text-sm [overflow-wrap:anywhere]">{p.text.replace(/\*([^*\n]+)\*/g, "$1")}</p>
+                  <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{p.text.replace(/\*([^*\n]+)\*/g, "$1")}</p>
                 </div>
               );
             if (p.type === "file" && !mine && p.mediaType.startsWith("image/"))
               // A card Pariti drew (voice/rich.ts).
-              return <img key={`${m.id}-${i}`} src={p.url} alt="" className="mr-10 w-full max-w-sm rounded-xl border border-line" />;
+              return <img key={`${m.id}-${i}`} src={p.url} alt="" className="dashboard-message-image" />;
             if (p.type === "file")
               return (
-                <div key={`${m.id}-${i}`} className={`${bubble} text-sm text-muted`}>
+                <div key={`${m.id}-${i}`} className={`${bubble} text-(--muted-foreground)`}>
                   📎 {p.filename ?? p.mediaType}
                 </div>
               );
             // Reply buttons: only the newest message's buttons can be tapped.
             if (p.type === "data-buttons" && mi === messages.length - 1 && !busy)
               return (
-                <div key={`${m.id}-${i}`} className="mr-10 flex flex-wrap gap-2">
+                <div key={`${m.id}-${i}`} className="dashboard-chat-replies">
                   {(p.data as string[]).map((b) => (
-                    <button key={b} className="btn-quiet text-sm" onClick={() => send(b)}>
+                    <button key={b} className="dashboard-button dashboard-button-outline dashboard-button-sm" onClick={() => send(b)}>
                       {b}
                     </button>
                   ))}
@@ -113,34 +113,34 @@ export function Chat({ history, web = false, callMe }: { history: Said[]; web?: 
             return null;
           }),
         )}
-        {busy && <p className="text-sm text-muted">Pariti is working…</p>}
-        {error && <p className="text-sm text-rust">Something went wrong. Try again.</p>}
-        {voiceLines.map((l, i) => <div key={i} className={l.who === "you" ? "ml-10 rounded-xl bg-bubble p-3" : "mr-10 rounded-xl border border-line bg-cream p-3"}><p className="whitespace-pre-wrap text-sm [overflow-wrap:anywhere]">{l.text}</p></div>)}
-        {calling && <p role="status" className="text-sm text-muted">{calling}</p>}
+        {busy && <p className="text-xs text-(--muted-foreground)">Pariti is working…</p>}
+        {error && <p className="text-xs text-(--flow-block-ink)">Something went wrong. Try again.</p>}
+        {voiceLines.map((l, i) => <div key={i} className={l.who === "you" ? "dashboard-message dashboard-message-user" : "dashboard-message"}><p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{l.text}</p></div>)}
+        {calling && <p role="status" className="text-xs text-(--muted-foreground)">{calling}</p>}
         <div ref={end} />
       </div>
       {callMe && !web && <div className="px-3 text-right">
-        <button type="button" className="text-xs text-muted" aria-expanded={options} onClick={() => setOptions(!options)}>More call options</button>
-        {options && <button type="button" className="btn-quiet ml-2 text-sm" disabled={calling === "Calling…" || voiceActive || busy} onClick={async () => {
+        <button type="button" className="dashboard-link" aria-expanded={options} onClick={() => setOptions(!options)}>More call options</button>
+        {options && <button type="button" className="dashboard-button dashboard-button-outline dashboard-button-sm ml-2" disabled={calling === "Calling…" || voiceActive || busy} onClick={async () => {
           setCalling("Calling…");
           setOptions(false);
           try { setCalling(await callMe()); } catch { setCalling("Could not request a call."); }
         }}>Ring me on WhatsApp</button>}
-        {options && <p className="mt-1 text-xs text-muted">WhatsApp rings on your phone: answer it there. For a call right here, use the microphone below.</p>}
+        {options && <p className="mt-1 pb-2 text-xs text-(--muted-foreground)">WhatsApp rings on your phone: answer it there. For a call right here, use the microphone below.</p>}
       </div>}
       <form
-        className="flex items-end gap-2 border-t border-(--border) p-3"
+        className="dashboard-composer"
         onSubmit={(e) => {
           e.preventDefault();
           send(text);
         }}
       >
         <input ref={fileInput} type="file" accept="application/pdf,image/*,audio/*" multiple hidden onChange={(e) => setFiles(e.target.files ?? undefined)} />
-        <button type="button" className="btn-quiet px-3" title="Attach a bill or contract" onClick={() => fileInput.current?.click()}>
+        <button type="button" className="dashboard-button dashboard-button-outline px-3" title="Attach a bill or contract" onClick={() => fileInput.current?.click()}>
           📎{files?.length ? ` ${files.length}` : ""}
         </button>
         <textarea
-          className="field mt-0 min-h-11 min-w-0 flex-1 resize-none"
+          className="dashboard-input"
           rows={1}
           placeholder="Message Pariti"
           value={text}
@@ -156,7 +156,7 @@ export function Chat({ history, web = false, callMe }: { history: Said[]; web?: 
           setMessages((old) => [...old, ...lines.map((l): UIMessage => ({ id: crypto.randomUUID(), role: l.who === "you" ? "user" : "assistant", parts: [{ type: "text", text: l.text }] }))]);
           setVoiceLines([]);
         }} />
-        <button className="btn shrink-0" disabled={busy || voiceActive}>
+        <button className="dashboard-button shrink-0" disabled={busy || voiceActive}>
           Send
         </button>
       </form>

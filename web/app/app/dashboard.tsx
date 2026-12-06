@@ -34,13 +34,13 @@ export function Dashboard({ initial = null, initialError = "", accountView = fal
     return body.message ?? body.error ?? "Failed.";
   };
 
-  if (error && !a) return <main className="page py-16"><p>{error}</p><button className="btn" onClick={() => load(fetch("/api/account"))}>Retry</button> <a className="link" href="/app">Back to Pariti</a></main>;
-  if (!a) return <main className="page py-16 text-muted">Loading…</main>;
+  if (error && !a) return <main className="dashboard-main dashboard-state"><p>{error}</p><div className="mt-3 flex flex-wrap items-center gap-4"><button className="dashboard-button dashboard-button-sm" onClick={() => load(fetch("/api/account"))}>Retry</button> <a className="dashboard-link" href="/app">Back to Pariti</a></div></main>;
+  if (!a) return <main className="dashboard-main dashboard-state text-(--muted-foreground)">Loading…</main>;
   // Everything was deleted (and the website account with it).
-  if (!a.linked) return <main className="page py-16">Deleted. <a className="link" href="/">Back to Pariti</a></main>;
+  if (!a.linked) return <main className="dashboard-main dashboard-state">Deleted. <a className="dashboard-link" href="/">Back to Pariti</a></main>;
   // No chat on the page itself: "Talk to Pariti" opens it, with the voice call (talk-button.tsx).
   return (
-    <AccountView signOut={accountView ? (linkSession ? <form action="/api/account/logout" method="POST"><button className="btn-quiet" type="submit">Sign out</button></form> : <SignOutButton redirectUrl="/"><button type="button" className="btn-quiet">Sign out</button></SignOutButton>) : undefined} actionError={error} picker accountView={accountView} a={a} change={change} justConnected={justConnected} callMe={callMe} audioUrl={(id) => `/api/account/calls/${id}/audio`} docUrl={(id) => `/api/account/documents/${id}`}>
+    <AccountView signOut={accountView ? (linkSession ? <form action="/api/account/logout" method="POST"><button className="dashboard-button dashboard-button-outline dashboard-button-sm" type="submit">Sign out</button></form> : <SignOutButton redirectUrl="/"><button type="button" className="dashboard-button dashboard-button-outline dashboard-button-sm">Sign out</button></SignOutButton>) : undefined} actionError={error} picker accountView={accountView} a={a} change={change} justConnected={justConnected} callMe={callMe} audioUrl={(id) => `/api/account/calls/${id}/audio`} docUrl={(id) => `/api/account/documents/${id}`}>
       {!accountView && <TalkButton callMe={callMe} web={a.web} />}
     </AccountView>
   );

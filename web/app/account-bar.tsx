@@ -12,7 +12,7 @@ export function AccountBar() {
   const path = usePathname();
   if (PUBLIC.includes(path)) return null;
   return (
-    <div className="flex items-center justify-end gap-4 px-5 pt-3 text-sm">
+    <div className="account-bar flex items-center justify-end gap-4 px-5 pt-3 text-sm">
       <a href="/app" className="text-muted hover:text-ink">
         Your Pariti
       </a>

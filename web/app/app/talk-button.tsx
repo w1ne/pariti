@@ -11,7 +11,7 @@ export function TalkButton({ callMe, web }: { callMe?: () => Promise<string>; we
   return open ? (
     <ChatPanel close={() => setOpen(false)} callMe={callMe} web={web} />
   ) : (
-    <button onClick={() => setOpen(true)} className="fixed bottom-5 right-5 z-10 inline-flex h-12 items-center rounded-full bg-(--primary) px-5 font-medium text-(--primary-foreground) shadow-lg">
+    <button onClick={() => setOpen(true)} className="dashboard-button dashboard-talk">
       Talk to Pariti
     </button>
   );
