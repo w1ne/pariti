@@ -960,12 +960,7 @@ export async function tap(id: string, c: TapCtx): Promise<boolean | string> {
   if (p.kind === "path" || p.kind === "found") {
     const P = await import("./path-run.ts");
     const no = b === "no";
-    if (!no && b !== "pick" && !c.phone) return void (await P.say(c.from, t.noPhoneLine, c.send)), true;
-    if (p.kind === "found" && b === "pick") {
-      const rows = await P.foundRows(c.from, p.deals);
-      await bindChoice(c.from, c.send, { kind: "list", body: (await import("./path.ts")).pathText(c.lang).which, button: cut(T[c.lang].dealsButton, LIMITS.listButton), sections: [] }, p, rows.map((r) => ({ choice: String(r.deal), title: r.title, description: r.description })), c.state);
-      return true;
-    }
+    if (!no && !c.phone) return void (await P.say(c.from, t.noPhoneLine, c.send)), true;
     await c.handOff?.();
     if (p.kind === "path") {
       if (no) return void (await P.stopPath(c.from, p.deal), await P.say(c.from, t.ok, c.send)), true;

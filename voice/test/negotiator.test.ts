@@ -276,7 +276,7 @@ test("the call back to accept an offer has the form of the other calls", () => {
   assert.ok(p.startsWith("You are Pariti, an AI assistant on a phone call. You call Yettel for its customer Anna."));
   for (const s of [
     'Turn 1. Say only this: "Hello. I am Pariti, an AI assistant. Is this Yettel?" Then stop and wait for the answer. Do not say the name Anna in this turn.',
-    'Turn 2, only after they confirmed that this is Yettel. Say these short sentences in one turn: "I am calling you on behalf of Anna. You made the customer an offer on an earlier call. The customer wants to take it. Can you help me with that?" In place of "the customer" say "she" or "he" when the name makes clear which is right. Then stop and wait.',
+    'Turn 2, only after they confirmed that this is Yettel. Say these short sentences in one turn: "I am calling you on behalf of Anna. You made the customer an offer on an earlier call: 7 490 Ft a month, 12-month loyalty. The customer wants to take it. Can you help me with that?" In place of "the customer" say "she" or "he" when the name makes clear which is right. Then stop and wait.',
     "The offer that Anna picked: 7 490 Ft a month, 12-month loyalty.\n",
     'Step 1, the offer. When they are ready, say the offer in one short sentence, then ask: "Is this offer still available?" When they name a different price, a different loyalty period or another condition, do not agree to it. Ask one time what changed. It goes into the report.',
     'Step 2, how to take it. Ask: "What must the customer do to take this offer?" Then ask what they did not say yet. In this turn you may put two short questions: "When does the new price start? Can you send it in writing to the email address on the account?"',
@@ -422,4 +422,27 @@ test("every call to the other side says the quoted sentences in the opening lang
     assert.ok(p.includes("The opening language is Hungarian. Your first sentence of the call is in Hungarian. The sentences in quotes in these instructions show the meaning only: say each of them in Hungarian, never in English unless they switched to English."), kind);
     assert.ok(p.includes('One word in another language, such as "yes", "ok" or "hello", is no reason to switch'), kind);
   }
+});
+
+test("a price above what the customer pays now: no option, one ask for less, a check of a far number, no details without less", () => {
+  for (const p of [other(), callInstructions({ ...base, negotiation: current })]) {
+    assert.match(p, /above what the customer pays now \(about [\d ]+ \w+ each month\) is no option/);
+    assert.match(p, /ask one time for a plan below it/);
+    assert.match(p, /more than three times the current price, first check one time that you heard it right/);
+    assert.match(p, /nothing below it, ask no details: thank them and end the call/);
+    assert.match(p, /report that offer with its real price/);
+  }
+});
+
+test("the caller never points at a thing that they did not hear yet: the address and the offer are said themselves", () => {
+  const p = other({ address: "1137 Budapest, Pozsonyi ut 12" });
+  assert.ok(!/available at this address/i.test(p));
+  assert.match(p, /in a turn of its own, with the address right after "at"/);
+  assert.match(p, /never say "this address"/);
+  const take = callInstructions({ ...accepting, acceptance: { ...accepting.acceptance!, take: {} } });
+  for (const q of [callInstructions(accepting), take]) {
+    assert.match(q, /an offer on an earlier call: 7 490 Ft a month, 12-month loyalty\. The customer wants to take it/);
+    assert.match(q, /Never point at a thing that they did not hear yet/);
+  }
+  assert.match(p, /Never point at a thing that they did not hear yet/);
 });

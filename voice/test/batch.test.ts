@@ -30,7 +30,8 @@ const doc = (name: string, caption = ""): SentDoc => ({ files: [{ data: Buffer.f
 function world(read: Record<string, ContractFacts | null>) {
   const log: string[] = [];
   const store = new Map<string, PathState>();
-  const proposals: { text: string; deals: number[]; buttons: string[] }[] = [];
+  const proposals: { text: string; deals: number[]; buttons: string[]; rows: { choice: string; title: string; description?: string }[] }[] = [];
+  const searched: string[] = [];
   const intros: { text: string; buttons: string[] }[] = [];
   let deal = 0;
   const deps: Deps = {
@@ -42,10 +43,12 @@ function world(read: Record<string, ContractFacts | null>) {
     save: async (o, s) => void store.set(o, structuredClone(s)),
     lang: async () => "English",
     send: async (_o, t) => void log.push(`send: ${t}`),
-    propose: async (_o, text, deals, buttons) => (proposals.push({ text, deals, buttons: buttons.map((b) => b.title) }), log.push("proposal")),
+    propose: async (_o, text, deals, rows) => (proposals.push({ text, deals, buttons: rows.map((b) => b.title), rows }), log.push("proposal")),
+    link: async () => "https://pariti.co/l/abc",
     showOffers: async () => {},
     agreed: async () => {},
-    search: async () => SEARCH,
+    // Vidanet: the search finds nobody to call.
+    search: async (f) => (searched.push(f.provider), f.provider === "Vidanet" ? { rivals: [], own: {}, searchFailed: false } : SEARCH),
     plan: async () => ({ kind: "current", company: "x", service: "x", now: { company: "x", monthly: 1, currency: "HUF" } }),
     dial: async () => "placed",
     schedule: async () => {},
@@ -74,10 +77,10 @@ function world(read: Record<string, ContractFacts | null>) {
       await e.addFound(o, ++deal, f);
       return deal;
     },
-    propose: (o, total, deals, noPrice, failed) => e.proposeSent(o, total, deals, noPrice, failed),
+    propose: (o, total, deals, noPrice, failed) => e.sentBatch(o, total, deals, noPrice, failed),
     turn: async (_o, caption) => void log.push(`turn: ${caption}`),
   };
-  return { log, proposals, intros, store, b, e };
+  return { log, proposals, intros, store, b, e, searched };
 }
 
 test("the batcher waits for the last file, says once that it reads, and flushes them together", () => {
@@ -105,15 +108,6 @@ test("one file: the path runs in code, with no turn of the model, and the intro 
   assert.ok(w.intros[0].text.startsWith("*Yettel*"));
 });
 
-test("four files: one proposal with the three that cost the most; the fourth waits for the next proposal; no turn", async () => {
-  const w = world({ a: facts("Yettel", 9990), b: facts("MVM", 14200), c: facts("One", 7990), d: facts("Digi", 5990) });
-  await handleDocuments(OWNER, ["a", "b", "c", "d"].map((x) => doc(x)), w.b);
-  assert.deepEqual(w.log, ["proposal"]);
-  assert.equal(w.proposals[0].text, "I read 4 contracts. These 3 cost the most each month:\n1. MVM, home internet: 14 200 HUF\n2. Yettel, home internet: 9 990 HUF\n3. One, home internet: 7 990 HUF\nShall I call around for better prices? Nothing is accepted for you: you choose at the end.");
-  assert.deepEqual(w.proposals[0].buttons, ["Yes, all 3", "Choose", "Not now"]);
-  assert.equal(w.store.get(OWNER)!.found.find((f) => f.facts.provider === "Digi")!.state, "new");
-  assert.ok(!w.log.some((l) => /couldn't read|fallback|turn/.test(l)));
-});
 
 test("one file with no price each month: the usual turn of the model, with the document loaded", async () => {
   const w = world({ lease: null });
@@ -121,19 +115,7 @@ test("one file with no price each month: the usual turn of the model, with the d
   assert.deepEqual(w.log, ["fallback turn: lease + Is this rent fair?"]);
 });
 
-test("a batch where one has no price: the proposal for the others, then one line", async () => {
-  const w = world({ a: facts("Yettel", 9990), b: facts("MVM", 14200), lease: null });
-  await handleDocuments(OWNER, [doc("a"), doc("lease"), doc("b")], w.b);
-  assert.deepEqual(w.log, ["proposal", "send: 1 of them has no price each month, so there is nothing to call around for. Send one alone if you want its terms checked."]);
-  assert.ok(w.proposals[0].text.startsWith("I read 3 contracts. These 2 have a price each month:\n1. MVM"));
-  assert.deepEqual(w.proposals[0].buttons, ["Yes, both", "Choose", "Not now"]);
-});
 
-test("all of a batch fit in the proposal: 'I read 3 contracts:'", async () => {
-  const w = world({ a: facts("Yettel", 9990), b: facts("MVM", 14200), c: facts("One", 7990) });
-  await handleDocuments(OWNER, [doc("a"), doc("b"), doc("c")], w.b);
-  assert.ok(w.proposals[0].text.startsWith("I read 3 contracts:\n"));
-});
 
 test("a caption with a question: the turn of the model runs after the code message", async () => {
   const w = world({ yettel: facts("Yettel", 9990) });
@@ -144,13 +126,65 @@ test("a caption with a question: the turn of the model runs after the code messa
   assert.equal(wantsAnswer("why so high?"), true);
 });
 
-test("a batch replaces an open proposal: its contracts go back on the list", async () => {
+
+const LINK = "send: I read 3 contracts. You can find them here: https://pariti.co/l/abc\nNow I check whom I can call for each.";
+
+test("a batch of three: the link, one search each, then one list of those with someone to call", async () => {
+  const w = world({ a: facts("Yettel", 9990), b: facts("MVM", 14200), c: facts("Vidanet", 6990) });
+  await handleDocuments(OWNER, [doc("a"), doc("b"), doc("c")], w.b);
+  assert.deepEqual(w.log, [LINK, "proposal"]);
+  assert.deepEqual(w.searched.sort(), ["MVM", "Vidanet", "Yettel"]);
+  assert.equal(w.proposals[0].text, "Whom shall I call? Tap a contract to start its calls now, or tap all.\nI found nobody to call for: Vidanet.");
+  assert.deepEqual(w.proposals[0].rows, [
+    { choice: "all", title: "All 2" },
+    { choice: "1", title: "Yettel 9 990 HUF", description: "home internet, I will call 2 companies" },
+    { choice: "2", title: "MVM 14 200 HUF", description: "home internet, I will call 2 companies" },
+    { choice: "no", title: "Not now" },
+  ]);
+  assert.ok(!w.log.some((l) => /couldn't read|fallback|turn:/.test(l)));
+});
+
+test("a tap on a row starts that run at once, with no second search and no start button", async () => {
   const w = world({ a: facts("Yettel", 9990), b: facts("MVM", 14200) });
-  await w.e.addFound(OWNER, 90, facts("Old", 20000));
-  await w.e.propose(OWNER);
-  assert.deepEqual(w.proposals[0].deals, [90]);
   await handleDocuments(OWNER, [doc("a"), doc("b")], w.b);
+  const searches = w.searched.length;
+  assert.equal(await w.e.approve(OWNER, [2], () => true), "started");
+  assert.equal(w.searched.length, searches);
+  assert.equal(w.store.get(OWNER)!.runs["2"].stage, "running");
+  assert.ok(w.log.includes("send: MVM: I found Telekom. I will call them, then MVM."), w.log.join("|"));
+});
+
+test("a batch where one has no price: the list for the others, and one line about it", async () => {
+  const w = world({ a: facts("Yettel", 9990), lease: null, b: facts("MVM", 14200) });
+  await handleDocuments(OWNER, [doc("a"), doc("lease"), doc("b")], w.b);
+  assert.ok(w.proposals[0].text.endsWith("1 of them has no price each month, so there is nothing to call around for. Send one alone if you want its terms checked."));
+  assert.deepEqual(w.proposals[0].buttons, ["All 2", "Yettel 9 990 HUF", "MVM 14 200 HUF", "Not now"]);
+});
+
+test("a contract whose run ended yesterday is not in the list", async () => {
+  const w = world({ a: facts("Yettel", 9990), b: facts("MVM", 14200) });
+  const s = emptyState();
+  const old = prepare(OWNER, 50, facts("Yettel", 9990), SEARCH, false, NOW - 2 * 86400_000, "Yettel");
+  Object.assign(old, { stage: "done", doneAt: NOW - 86400_000, answered: true });
+  s.runs["50"] = old;
+  w.store.set(OWNER, s);
+  await handleDocuments(OWNER, [doc("a"), doc("b")], w.b);
+  assert.deepEqual(w.proposals[0].buttons, ["MVM 14 200 HUF", "Not now"]);
+  assert.deepEqual(w.searched, ["MVM"], "no search for it either");
+});
+
+test("after the first run is answered, the list comes again with the contracts that are left", async () => {
+  const w = world({ a: facts("Yettel", 9990), b: facts("MVM", 14200) });
+  await handleDocuments(OWNER, [doc("a"), doc("b")], w.b);
+  await w.e.approve(OWNER, [1], () => true);
+  const run = () => w.store.get(OWNER)!.runs["1"];
+  for (let i = 0; i < 5 && run().stage === "running"; i++) {
+    const tag = run().calls.find((c) => c.state === "calling")!.tag!;
+    await w.e.ended(OWNER, tag, { reached_person: true, offers: [{ plan: "x", monthly_price: 8000, currency: "HUF" }] });
+  }
+  assert.equal(run().stage, "done");
+  assert.equal(w.proposals.length, 1, "no list while its offers wait for an answer");
+  assert.equal(await w.e.pick(OWNER, 1, "keep"), "kept");
   assert.equal(w.proposals.length, 2);
-  assert.ok(!w.proposals[1].deals.includes(90));
-  assert.equal(w.store.get(OWNER)!.found.find((f) => f.deal === 90)!.state, "new");
+  assert.deepEqual(w.proposals[1].buttons, ["MVM 14 200 HUF", "Not now"]);
 });

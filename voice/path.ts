@@ -48,10 +48,13 @@ export type Run = {
   offered?: boolean; // the offers message was sent
   answered?: boolean; // the person kept what they have, an offer was confirmed, or they picked another company's offer
   take?: Take;
+  doneAt?: number; // when the calls ended
 };
-export type Found = { deal: number; facts: ContractFacts; state: "new" | "proposed" | "approved" | "started" | "declined"; at: number };
-// proposal.text and buttons: kept so find_better_price can send the same proposal again with fresh buttons.
-export type PathState = { runs: Record<string, Run>; found: Found[]; proposal?: { deals: number[]; at: number; text?: string; buttons?: { choice: string; title: string }[] }; queue: number[]; paused?: boolean };
+// source "sent": a batch of files that the person sent (batch is its time), researched at once (search kept here, so the
+// run does not search again). Otherwise found by Pariti (Drive, Gmail, the bills address): searched only at the yes.
+export type Found = { deal: number; facts: ContractFacts; state: "new" | "proposed" | "approved" | "started" | "declined"; at: number; source?: "sent"; batch?: number; search?: Search };
+// proposal.text and rows: kept so find_better_price can send the same proposal again with fresh rows.
+export type PathState = { runs: Record<string, Run>; found: Found[]; proposal?: { deals: number[]; at: number; text?: string; buttons?: { choice: string; title: string; description?: string }[] }; queue: number[]; paused?: boolean };
 export type Contact = { phone?: string; hours?: OpeningHours };
 export type Search = { rivals: (Contact & { company: string })[]; own: Contact; searchFailed: boolean };
 export type Dial = { to: string; customer: string; negotiation?: Negotiation; acceptance?: Acceptance; tag: string; deal: number; anyNumber: boolean };
@@ -65,7 +68,9 @@ export type Deps = {
   lang(owner: string): Promise<Lang>;
   mode(): Mode; // MOCK_PROVIDERS=1: "mock"; else the test lock (NEGOTIATION_TEST_NUMBERS not "off"): "test"; else "real"
   send(owner: string, text: string): Promise<unknown>;
-  propose(owner: string, text: string, deals: number[], buttons: { choice: string; title: string }[]): Promise<unknown>;
+  // A list message whose rows are bound to the proposal (rich.ts bindChoice, kind "found").
+  propose(owner: string, text: string, deals: number[], rows: { choice: string; title: string; description?: string }[]): Promise<unknown>;
+  link(owner: string): Promise<string>; // the dashboard link (agent.ts dashboardLink); "" when there is none
   // The offers message with its bound rows (offersView); head: a first line above it.
   showOffers(owner: string, run: Run, offers: Offer[], head?: string): Promise<unknown>;
   search(facts: ContractFacts): Promise<Search>;
@@ -106,6 +111,13 @@ const T = {
     sFoot: "You get every offer side by side when the calls end.",
     sNone: "No calls are in progress.",
     saves: (x: string) => `you save ${x} a year`,
+    readLink: (n: number, link: string) => `I read ${n} contracts.${link ? ` You can find them here: ${link}` : ""}\nNow I check whom I can call for each.`,
+    listHead: "Whom shall I call? Tap a contract to start its calls now, or tap all.",
+    allN: (n: number) => `All ${n}`,
+    willCall: (n: number) => (n === 1 ? "I will call 1 company" : `I will call ${n} companies`),
+    nobodyFor: (x: string) => `I found nobody to call for: ${x}.`,
+    noLower: (p: string, now: string) => `No company gave a lower price, so you keep what you have: ${p}, ${now}.`,
+    higherLeft: (n: number) => (n === 1 ? "1 offer costs more than you pay now, so it is not in the list." : `${n} offers cost more than you pay now, so they are not in the list.`),
     costsMore: (x: string) => `${x} more a year`,
     payNow: (now: string, p: string) => `You pay ${now} with ${p} now.`,
     tapDoes: (p: string) => `Tap one. For an offer of ${p}, I call ${p} and take it. For another company, I tell you the number and what to say.`,
@@ -166,9 +178,6 @@ const T = {
     reading: "I am reading it. One minute.",
     needPhone: "The calls ring your own phone while calls are in test mode, so they need a phone number. Connect WhatsApp on this page to use them.",
     readFailed: "I could not read it right now. Send it again in a few minutes.",
-    sentAll: (n: number) => `I read ${n} contracts:`,
-    sentTop: (n: number, k: number) => `I read ${n} contracts. These ${k} cost the most each month:`,
-    sentPriced: (n: number, k: number) => (k === 1 ? `I read ${n} contracts. This one has a price each month:` : `I read ${n} contracts. These ${k} have a price each month:`),
     noPrice: (n: number) => `${n} of them ${n === 1 ? "has" : "have"} no price each month, so there is nothing to call around for. Send one alone if you want its terms checked.`,
     nonePrice: "None of them has a price each month, so there is nothing to call around for. Send one alone if you want its terms checked.",
     failedRead: (n: number) => `I could not read ${n} of them. Send ${n === 1 ? "it" : "them"} again.`,
@@ -190,6 +199,13 @@ const T = {
     sFoot: "Minden ajánlatot egymás mellett kapsz meg, amikor a hívások véget érnek.",
     sNone: "Most nincs folyamatban hívás.",
     saves: (x: string) => `évente ${x} megtakarítás`,
+    readLink: (n: number, link: string) => `${n} szerződést olvastam el.${link ? ` Itt találod őket: ${link}` : ""}\nMost megnézem, kiket hívhatok fel mindegyikhez.`,
+    listHead: "Kiket hívjak fel? Koppints egy szerződésre, és most indítom a hívásait, vagy koppints az összesre.",
+    allN: (n: number) => `Mind a ${n}`,
+    willCall: (n: number) => `${n} céget hívok fel`,
+    nobodyFor: (x: string) => `Nem találtam kit felhívni ehhez: ${x}.`,
+    noLower: (p: string, now: string) => `Egyik cég sem adott alacsonyabb árat, így marad a mostani: ${p}, ${now}.`,
+    higherLeft: (n: number) => `${n} ajánlat többe kerül, mint amit most fizetsz, ezért nincs a listában.`,
     costsMore: (x: string) => `évente ${x}-tal drágább`,
     payNow: (now: string, p: string) => `Most ${now} fizetsz itt: ${p}.`,
     tapDoes: (p: string) => `Koppints egyre. Ha ${p} ajánlatát választod, felhívom őket, és kérem. Ha egy másik cégét, megadom a számukat, és hogy mit mondj.`,
@@ -250,9 +266,6 @@ const T = {
     reading: "Olvasom. Egy perc.",
     needPhone: "Teszt módban a hívások a te telefonodat csörgetik, ezért telefonszám kell hozzájuk. Kapcsold össze a WhatsAppot ezen az oldalon.",
     readFailed: "Most nem tudtam elolvasni. Küldd el újra pár perc múlva.",
-    sentAll: (n: number) => `${n} szerződést olvastam el:`,
-    sentTop: (n: number, k: number) => `${n} szerződést olvastam el. Ez a ${k} kerül a legtöbbe havonta:`,
-    sentPriced: (n: number, k: number) => (k === 1 ? `${n} szerződést olvastam el. Ennek van havi díja:` : `${n} szerződést olvastam el. Ennek a ${k}-nek van havi díja:`),
     noPrice: (n: number) => `${n} közülük nem havi díjas, így nincs miért körbetelefonálni. Ha a feltételeit nézzem át, küldd el külön.`,
     nonePrice: "Egyiknek sincs havi díja, így nincs miért körbetelefonálni. Ha valamelyik feltételeit nézzem át, küldd el külön.",
     failedRead: (n: number) => `${n} dokumentumot nem tudtam elolvasni. Küldd el újra.`,
@@ -295,11 +308,18 @@ export function when(at: number, tz: string, l: Lang) {
 //   the search found a number for the provider, and they play each provider.
 // - real: the provider's own number; no number found: no call.
 export const MOCK_NUMBER = "+36000000000";
+// The number in a phone text of the search: "1220 (toll-free within the Yettel network)" -> "1220",
+// "+36 1 265 9210 (24/7)" -> "+36 1 265 9210". Only digits, +, and spaces between digits.
+export function shownNumber(text: string | undefined) {
+  const m = (text ?? "").match(/\+?\d[\d ]*\d|\d/);
+  return m ? m[0].trim() : "";
+}
 export function target(mode: Mode | boolean, owner: string, providerPhone: string | undefined) {
   const m: Mode = typeof mode === "boolean" ? (mode ? "test" : "real") : mode;
-  if (m === "mock") return (providerPhone && phoneNumber(providerPhone)) || MOCK_NUMBER;
-  if (m === "real" && !providerPhone) return undefined;
-  const n = callableNumber(m === "test" ? `+${owner.replace(/\D/g, "")}` : (providerPhone ?? ""));
+  const number = shownNumber(providerPhone);
+  if (m === "mock") return (number && phoneNumber(number)) || MOCK_NUMBER;
+  if (m === "real" && !number) return undefined;
+  const n = callableNumber(m === "test" ? `+${owner.replace(/\D/g, "")}` : number);
   return n && inCallCountry(n) ? n : undefined;
 }
 
@@ -360,8 +380,11 @@ function runLine(r: Run, l: Lang) {
 }
 
 // The offers of a run for the offers message: in the currency of the contract, at most 9 (the cheapest), in the order of the calls.
+// An offer that costs more each month than they pay now is no option: it is left out (higherOffers counts them).
+const comparable = (r: Run) => r.calls.flatMap((c) => c.offers).filter((o) => iso(o.currency) === iso(r.facts.currency));
+export const higherOffers = (r: Run) => comparable(r).filter((o) => o.monthly > r.facts.monthly).length;
 export function finalOffers(r: Run): Offer[] {
-  const all = r.calls.flatMap((c) => c.offers).filter((o) => iso(o.currency) === iso(r.facts.currency));
+  const all = comparable(r).filter((o) => o.monthly <= r.facts.monthly);
   const keep = new Set([...all].sort((a, b) => a.monthly - b.monthly).slice(0, 9));
   return all.filter((o) => keep.has(o));
 }
@@ -370,6 +393,8 @@ export function finalOffers(r: Run): Offer[] {
 // and where the recordings are. Rows: "A: Telekom 8 500 HUF" (24 characters at most: the company is cut, never the
 // price), then "Keep what you have". Choices: the index of the offer in `offers`, or "keep". Pure.
 export const LETTERS = "ABCDEFGHI";
+// A row title of a WhatsApp list: 24 characters at most. The name is cut, never the price.
+export const rowTitle = (prefix: string, name: string, price: string) => `${prefix}${cut(name, Math.max(24 - prefix.length - 1 - price.length, 2))} ${price}`;
 // Cut to n characters, with an ellipsis when cut (as rich.ts cut).
 const cut = (x: string, n: number) => {
   const a = Array.from(x.trim());
@@ -385,11 +410,11 @@ export function offersView(r: Run, offers: Offer[], l: Lang, link: string, head?
     const second = [p.then, p.loyalty, p.once].filter(Boolean).join(", ");
     return `*${LETTERS[i]}. ${o.company}${o.plan ? `, ${o.plan}` : ""}*: ${[p.price, diff].filter(Boolean).join(", ")}${second ? `\n${second}` : ""}`;
   });
-  const body = [head ?? "", t.payNow(nowText(r.facts, l), r.provider), ...lines, t.tapDoes(r.provider), link ? t.recordings(link) : ""].filter(Boolean).join("\n\n");
+  const higher = higherOffers(r);
+  const body = [head ?? "", t.payNow(nowText(r.facts, l), r.provider), ...lines, higher ? t.higherLeft(higher) : "", t.tapDoes(r.provider), link ? t.recordings(link) : ""].filter(Boolean).join("\n\n");
   const rows = offers.map((o, i) => {
     const price = money(o.monthly, o.currency);
-    const room = 24 - `${LETTERS[i]}: `.length - 1 - price.length;
-    return { choice: String(i), title: `${LETTERS[i]}: ${cut(o.company, Math.max(room, 2))} ${price}` };
+    return { choice: String(i), title: rowTitle(`${LETTERS[i]}: `, o.company, price) };
   });
   return { body, rows: [...rows, { choice: "keep", title: t.keep }], button: t.chooseButton };
 }
@@ -399,7 +424,7 @@ export function otherPickText(r: Run, o: Offer, c: PathCall | undefined, l: Lang
   const t = T[l];
   const p = offerParts({ ...o, currency: iso(o.currency) }, l);
   return [
-    c?.found ? t.callTo(o.company, c.found) : t.callNoNumber(o.company),
+    c?.found && shownNumber(c.found) ? t.callTo(o.company, shownNumber(c.found)) : t.callNoNumber(o.company),
     o.plan ? `- ${t.planIs(o.plan)}` : "",
     `- ${t.priceIs(p.price)}`,
     p.then ? `- ${p.then}` : "",
@@ -428,27 +453,43 @@ export const mayFindPrice = (userTurn: boolean, foundByPariti: boolean) => userT
 // One open question at a time: no proposal while one is open, while a run waits for its tap or goes on, while approved
 // contracts wait, or while the person has not picked or declined the offers of a run before. "Not now" pauses
 // proposals until Pariti finds a new contract.
-export function nextProposal(s: PathState, now: number): Found[] | null {
-  if (s.proposal || s.paused || s.queue.length) return null;
+const DAY_MS = 24 * 3600_000;
+const blocked = (s: PathState, now: number) => {
+  if (s.proposal || s.paused || s.queue.length) return true;
   const runs = Object.values(s.runs);
-  if (runs.some((r) => r.stage === "running" || (r.stage === "asked" && now - r.at < 24 * 3600_000))) return null;
-  if (runs.some((r) => r.offered && !r.answered)) return null;
-  const fresh = s.found.filter((f) => f.state === "new");
+  return runs.some((r) => r.stage === "running" || !!r.take || (r.stage === "asked" && now - r.at < DAY_MS) || (r.offered && !r.answered));
+};
+// A contract whose calls go on, or ended in the last 30 days: the same deal, or the same provider, service and price.
+// It is not proposed again. (A run from a single document has no item on the found list, so the list alone missed it.)
+export function recentRun(s: PathState, f: Found, now: number) {
+  const same = (r: Run) =>
+    r.deal === f.deal || (spokenName(r.facts).toLowerCase() === spokenName(f.facts).toLowerCase() && r.facts.service.toLowerCase() === f.facts.service.toLowerCase() && r.facts.monthly === f.facts.monthly);
+  return Object.values(s.runs).some((r) => same(r) && (r.stage === "running" || !!r.take || (r.stage === "done" && now - (r.doneAt ?? r.at) < 30 * DAY_MS)));
+}
+// How many calls a contract of a sent batch would get: the other providers and the own provider that have a number.
+export const callers = (owner: string, f: Found, mode: Mode, now: number) =>
+  f.search ? prepare(owner, f.deal, f.facts, f.search, mode, now, spokenName(f.facts)).calls.filter((c) => c.state !== "none").length : 0;
+
+// The contracts of the next proposal of found contracts (Drive, Gmail, the bills address): at most three new ones, the
+// most expensive each month first. null: no proposal now.
+export function nextProposal(s: PathState, now: number): Found[] | null {
+  if (blocked(s, now)) return null;
+  const fresh = s.found.filter((f) => f.state === "new" && f.source !== "sent" && !recentRun(s, f, now));
   if (!fresh.length) return null;
   return [...fresh].sort((a, b) => b.facts.monthly - a.facts.monthly).slice(0, PROPOSE);
 }
+// The contracts of the newest sent batch that are left to call about: researched, with someone to call.
+function sentLeft(owner: string, s: PathState, now: number, mode: Mode) {
+  const sent = s.found.filter((f) => f.source === "sent" && f.state === "new" && !recentRun(s, f, now));
+  const batch = Math.max(0, ...sent.map((f) => f.batch ?? 0));
+  return sent.filter((f) => (f.batch ?? 0) === batch && callers(owner, f, mode, now) > 0).slice(0, 8);
+}
 
-const rows = (picked: Found[]) => picked.map((f, i) => `${i + 1}. ${f.facts.provider}, ${f.facts.service}: ${money(f.facts.monthly, f.facts.currency)}`);
+// The body of the list of found contracts; the rows name them.
 export function proposalText(picked: Found[], total: number, l: Lang) {
-  return [T[l].proposal(total, picked.length), ...rows(picked), T[l].shall].join("\n");
+  return [T[l].proposal(total, picked.length), T[l].shall].join("\n");
 }
 
-// The proposal for contracts the person sent together: total is how many documents were read.
-export function sentProposalText(picked: Found[], total: number, priced: number, l: Lang) {
-  const t = T[l];
-  const head = picked.length === total ? t.sentAll(total) : picked.length < priced ? t.sentTop(total, picked.length) : t.sentPriced(total, picked.length);
-  return [head, ...rows(picked), t.shall].join("\n");
-}
 
 // --- The engine. Every entry point runs one at a time for a person.
 export function engine(deps: Deps) {
@@ -568,7 +609,7 @@ export function engine(deps: Deps) {
 
   // --- After a pick: the call to take an offer of the own provider.
   const retryAfter = (r: Run) => (modeOf(r) === "real" ? RETRY_MS : TEST_RETRY_MS);
-  const ownNumber = (r: Run) => ownOf(r)?.found ?? ownOf(r)?.phone ?? "";
+  const ownNumber = (r: Run) => shownNumber(ownOf(r)?.found) || ownOf(r)?.phone || "";
   const same = (a: Offer, b: Offer) => JSON.stringify(a) === JSON.stringify(b);
 
   async function takeStep(owner: string, s: PathState, r: Run, l: Lang) {
@@ -660,12 +701,17 @@ export function engine(deps: Deps) {
 
   async function finish(owner: string, s: PathState, r: Run, l: Lang) {
     r.stage = "done";
+    r.doneAt = deps.now();
     const offers = finalOffers(r);
     if (offers.length) r.offered = true;
     else r.answered = true;
     await deps.save(owner, s);
     if (offers.length) await deps.showOffers(owner, r, offers);
-    else await deps.send(owner, T[l].noOffers(r.provider, nowText(r.facts, l)));
+    else {
+      const link = await deps.link(owner);
+      const text = higherOffers(r) ? T[l].noLower(r.provider, nowText(r.facts, l)) : T[l].noOffers(r.provider, nowText(r.facts, l));
+      await deps.send(owner, [text, link ? T[l].recordings(link) : ""].filter(Boolean).join("\n"));
+    }
     await next(owner, s);
   }
 
@@ -682,7 +728,7 @@ export function engine(deps: Deps) {
     f.state = "started";
     await deps.save(owner, s);
     const l = await deps.lang(owner);
-    const found = await deps.search(f.facts).catch((): Search => ({ rivals: [], own: {}, searchFailed: true }));
+    const found = f.search ?? (await deps.search(f.facts).catch((): Search => ({ rivals: [], own: {}, searchFailed: true })));
     const provider = spokenName(f.facts);
     const r = prepare(owner, deal, f.facts, found, deps.mode(), deps.now(), provider);
     s.runs[String(deal)] = r;
@@ -698,21 +744,36 @@ export function engine(deps: Deps) {
   }
 
   async function propose(owner: string, s: PathState) {
-    const picked = nextProposal(s, deps.now());
-    if (!picked) return;
+    const now = deps.now();
+    if (blocked(s, now)) return;
     const l = await deps.lang(owner);
-    const total = s.found.filter((f) => f.state === "new").length;
-    await ask(owner, s, picked, proposalText(picked, total, l), l);
+    const left = sentLeft(owner, s, now, deps.mode());
+    if (left.length) return void (await ask(owner, s, left, T[l].listHead, l, true));
+    const picked = nextProposal(s, now);
+    if (!picked) return;
+    const total = s.found.filter((f) => f.state === "new" && f.source !== "sent").length;
+    await ask(owner, s, picked, proposalText(picked, total, l), l, false);
   }
 
-  async function ask(owner: string, s: PathState, picked: Found[], text: string, l: Lang) {
+  // One list message: "All N" when there are several, a row for each contract, "Not now". counted: a sent batch,
+  // whose rows say how many companies Pariti will call.
+  async function ask(owner: string, s: PathState, picked: Found[], text: string, l: Lang, counted: boolean) {
     const t = T[l];
+    const now = deps.now();
     for (const f of picked) f.state = "proposed";
     const deals = picked.map((f) => f.deal);
-    const buttons = [{ choice: "all", title: t.yes(deals.length) }, ...(deals.length > 1 ? [{ choice: "pick", title: t.choose }] : []), { choice: "no", title: t.notNow }];
-    s.proposal = { deals, at: deps.now(), text, buttons };
+    const rows = [
+      ...(deals.length > 1 ? [{ choice: "all", title: t.allN(deals.length) }] : []),
+      ...picked.map((f) => ({
+        choice: String(f.deal),
+        title: rowTitle("", spokenName(f.facts), money(f.facts.monthly, f.facts.currency)),
+        description: counted ? `${f.facts.service}, ${t.willCall(callers(owner, f, deps.mode(), now))}` : f.facts.service,
+      })),
+      { choice: "no", title: t.notNow },
+    ];
+    s.proposal = { deals, at: now, text, buttons: rows };
     await deps.save(owner, s);
-    await deps.propose(owner, text, deals, buttons);
+    await deps.propose(owner, text, deals, rows);
     return text;
   }
 
@@ -887,26 +948,53 @@ export function engine(deps: Deps) {
     // Several documents that the person sent together (batch.ts): one proposal for them now, even while a run goes on
     // or an older proposal is open (that one is replaced: its contracts go back on the list). The person asked for it.
     // Returns what was sent, for the model's thread.
-    proposeSent: (owner: string, total: number, deals: number[], noPrice: number, failed: number) =>
-      serial(owner, async () => {
+    // Several documents that the person sent together (batch.ts): the link to them, the research for each (the search
+    // of a run, at most three at one time, kept for the run), then one list of this batch's contracts with someone to
+    // call. The list comes now, even while a run goes on or an older proposal is open (that one is replaced: the person
+    // asked). Returns what was sent, for the model's thread.
+    sentBatch: async (owner: string, total: number, deals: number[], noPrice: number, failed: number) => {
+      const batch = deps.now();
+      const l = await deps.lang(owner);
+      const t = T[l];
+      const todo = await serial(owner, async () => {
         const s = await deps.load(owner);
-        const l = await deps.lang(owner);
-        const t = T[l];
+        for (const f of s.found)
+          if (deals.includes(f.deal)) {
+            Object.assign(f, { source: "sent" as const, batch, search: undefined });
+            if (f.state === "declined" || f.state === "proposed") f.state = "new";
+          }
+        await deps.save(owner, s);
+        return s.found.filter((f) => f.batch === batch && f.state === "new" && !recentRun(s, f, batch));
+      });
+      const link = await deps.link(owner);
+      const first = t.readLink(total, link);
+      await deps.send(owner, first);
+      const found = new Map<number, Search>();
+      for (let i = 0; i < todo.length; i += 3)
+        await Promise.all(todo.slice(i, i + 3).map(async (f) => found.set(f.deal, await deps.search(f.facts).catch((): Search => ({ rivals: [], own: {}, searchFailed: true })))));
+      return serial(owner, async () => {
+        const s = await deps.load(owner);
+        const now = deps.now();
+        for (const f of s.found) if (f.batch === batch && found.has(f.deal)) f.search = found.get(f.deal);
         if (s.proposal) for (const f of s.found) if (f.state === "proposed" && s.proposal.deals.includes(f.deal)) f.state = "new";
         s.proposal = undefined;
         s.paused = false;
-        const batch = s.found.filter((f) => deals.includes(f.deal));
-        for (const f of batch) if (f.state === "declined" || f.state === "proposed") f.state = "new";
-        const fresh = batch.filter((f) => f.state === "new");
-        const sent: string[] = [];
-        if (fresh.length) {
-          const picked = [...fresh].sort((a, b) => b.facts.monthly - a.facts.monthly).slice(0, PROPOSE);
-          sent.push(await ask(owner, s, picked, sentProposalText(picked, total, fresh.length, l), l));
-        } else await deps.save(owner, s);
-        const after = [noPrice ? (fresh.length ? t.noPrice(noPrice) : t.nonePrice) : "", failed ? t.failedRead(failed) : ""].filter(Boolean);
-        for (const line of after) await deps.send(owner, line);
-        return [...sent, ...after].join("\n");
-      }),
+        const mine = s.found.filter((f) => f.batch === batch && f.state === "new" && !recentRun(s, f, now));
+        const calls = mine.filter((f) => callers(owner, f, deps.mode(), now) > 0).slice(0, 8);
+        const nobody = mine.filter((f) => !calls.includes(f));
+        for (const f of nobody) f.state = "declined"; // nobody to call: named in the message, not a row
+        const lines = [nobody.length ? t.nobodyFor(names(nobody.map((f) => spokenName(f.facts)), l)) : "", noPrice ? t.noPrice(noPrice) : "", failed ? t.failedRead(failed) : ""].filter(Boolean);
+        if (calls.length) {
+          const text = [t.listHead, ...lines].join("\n");
+          await ask(owner, s, calls, text, l, true);
+          return [first, text].join("\n");
+        }
+        await deps.save(owner, s);
+        const text = (lines.length ? lines : [t.nonePrice]).join("\n");
+        await deps.send(owner, text);
+        return [first, text].join("\n");
+      });
+    },
     // The yes to a proposal: the contracts it named (or the one picked from its list), one run after another.
     approve: (owner: string, deals: number[], allowed: () => boolean) =>
       serial(owner, async (): Promise<"started" | "expired" | "limit"> => {

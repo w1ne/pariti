@@ -63,8 +63,9 @@ export function offersOf(outcome: unknown, company: string, phone?: string, own?
   return out;
 }
 
+const months = (m: number) => (m === 1 ? "1 month" : `${m} months`);
 const WORDS = {
-  English: { each: "each month", then: (m: number, p: string) => `for ${m} months, then ${p}`, loyalty: (m: number) => `${m} months loyalty`, noLoyalty: "no loyalty period", once: (p: string) => `${p} one-time cost` },
+  English: { each: "each month", then: (m: number, p: string) => `for ${months(m)}, then ${p}`, loyalty: (m: number) => `${months(m)} loyalty`, noLoyalty: "no loyalty period", once: (p: string) => `${p} one-time cost` },
   Hungarian: { each: "havonta", then: (m: number, p: string) => `${m} hónapig, utána ${p}`, loyalty: (m: number) => `${m} hónap hűségidő`, noLoyalty: "nincs hűségidő", once: (p: string) => `${p} egyszeri költség` },
 };
 
@@ -90,9 +91,9 @@ export function offerLine(o: Offer, lang: "English" | "Hungarian" = "English") {
 // /talk test page writes (offerTerms in web/app/(site)/talk/provider-call.tsx).
 export function offerTerms(o: Offer): string {
   const parts: string[] = [];
-  if (o.loyaltyMonths !== undefined) parts.push(o.loyaltyMonths ? `${o.loyaltyMonths} months loyalty` : "no loyalty period");
+  if (o.loyaltyMonths !== undefined) parts.push(o.loyaltyMonths ? `${months(o.loyaltyMonths)} loyalty` : "no loyalty period");
   if (o.oneTime !== undefined) parts.push(o.oneTime ? `one-time cost ${num(o.oneTime)} ${o.currency}` : "no one-time cost");
-  if (o.discountMonths) parts.push(`for ${o.discountMonths} months${o.afterDiscount !== undefined ? `, then ${num(o.afterDiscount)}` : ""}`);
+  if (o.discountMonths) parts.push(`for ${months(o.discountMonths)}${o.afterDiscount !== undefined ? `, then ${num(o.afterDiscount)}` : ""}`);
   else if (o.afterDiscount !== undefined) parts.push(`then ${num(o.afterDiscount)}`);
   if (o.availableAtAddress !== undefined) parts.push(o.availableAtAddress ? "available at the address" : "not available at the address");
   if (o.validUntil) parts.push(`valid until ${o.validUntil}`);
@@ -102,6 +103,6 @@ export function offerTerms(o: Offer): string {
 // The offer to take on a call back, from its numbers only: "7 490 HUF each month, 12 months loyalty".
 // The same words as the /talk test page passes to the call back (offerLine in provider-call.tsx).
 export function offerToTake(o: Offer): string {
-  const loyalty = o.loyaltyMonths === undefined ? "" : o.loyaltyMonths ? `, ${o.loyaltyMonths} months loyalty` : ", no loyalty period";
+  const loyalty = o.loyaltyMonths === undefined ? "" : o.loyaltyMonths ? `, ${months(o.loyaltyMonths)} loyalty` : ", no loyalty period";
   return `${num(o.monthly)} ${o.currency} each month${loyalty}`;
 }
