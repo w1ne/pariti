@@ -15,12 +15,13 @@ import { join } from "node:path";
 const PORT = 8799;
 const URL_ = `http://127.0.0.1:${PORT}`;
 const SECRET = process.env.VOICE_SECRET || "smoke-secret";
+const META_SECRET = process.env.META_APP_SECRET || "smoke-meta-secret";
 const PHONE = `3620${Math.floor(1e6 + Math.random() * 9e6)}`; // a new person every run
 const log: string[] = [];
 
 const server = spawn(process.execPath, ["server.ts"], {
   cwd: import.meta.dirname,
-  env: { ...process.env, PORT: String(PORT), DATA_DIR: mkdtempSync(join(tmpdir(), "pariti-smoke-")), VOICE_SECRET: SECRET, META_TOKEN: "", META_PHONE_ID: "", SIP_USER: "", AGENT_URL: "http://127.0.0.1:9", WEEKLY_HOURS: "0.02" },
+  env: { ...process.env, PORT: String(PORT), DATA_DIR: mkdtempSync(join(tmpdir(), "pariti-smoke-")), VOICE_SECRET: SECRET, META_APP_SECRET: META_SECRET, META_TOKEN: "", META_PHONE_ID: "", SIP_USER: "", AGENT_URL: "http://127.0.0.1:9", WEEKLY_HOURS: "0.02" },
 });
 for (const s of [server.stdout, server.stderr]) s.on("data", (d) => (process.stdout.write(`  [server] ${d}`), log.push(String(d))));
 process.on("exit", () => server.kill());
@@ -45,8 +46,8 @@ check("/settings with a bad link is 403", (await call("/settings?t=bad")).status
 check("/meta verification", process.env.META_VERIFY_TOKEN ? (await (await fetch(`${URL_}/meta?hub.mode=subscribe&hub.verify_token=${process.env.META_VERIFY_TOKEN}&hub.challenge=42`)).text()) === "42" : true);
 check("/meta wrong verify token is 403", (await fetch(`${URL_}/meta?hub.verify_token=wrong&hub.challenge=1`)).status === 403);
 const metaBody = (text: string) => JSON.stringify({ entry: [{ changes: [{ value: { messages: [{ from: PHONE, text: { body: text } }] } }] }] });
-const sig = (raw: string) => "sha256=" + createHmac("sha256", process.env.META_APP_SECRET ?? "").update(raw).digest("hex");
-if (process.env.META_APP_SECRET) check("/meta bad signature is 403", (await fetch(`${URL_}/meta`, { method: "POST", body: metaBody("hi"), headers: { "x-hub-signature-256": "sha256=0" } })).status === 403);
+const sig = (raw: string) => "sha256=" + createHmac("sha256", META_SECRET).update(raw).digest("hex");
+check("/meta bad signature is 403", (await fetch(`${URL_}/meta`, { method: "POST", body: metaBody("hi"), headers: { "x-hub-signature-256": "sha256=0" } })).status === 403);
 
 // A new person writes "Hi": onboarding starts in the chat. Pariti's replies are logged (no WhatsApp keys).
 const whatsappIn = async (text: string) => {
