@@ -53,6 +53,18 @@ test("find_better_price with a tracked deal goes the way of a read bill, up to t
   assert.equal(deals[0].currency, "HUF"); // from "Ft" in what they pay
 });
 
+test("find_better_price never says no call is in progress while one is (also after a restart); the wake's state names it", async () => {
+  await A.tasks.placedCall({ ref: "ref-flex-3", owner: who, deal_id: 6, provider: "FlexMobil Kft.", placed_at: Date.now() - 60_000 });
+  for (const input of [{}, { deal_id: 6 }]) {
+    const { text, sent } = await findBetterPrice(input);
+    assert.match(text, /^Not started: A call to FlexMobil Kft\. for deal #6 placed at .* is in progress/, text);
+    assert.doesNotMatch(text, /No calls are in progress/);
+    assert.equal(sent.length, 0);
+  }
+  assert.match(await A.taskState({ owner: who, deal_id: 6 }), /A call to FlexMobil Kft\. for deal #6 placed at .* is in progress/);
+  await A.tasks.endedCall("ref-flex-3");
+});
+
 test("find_better_price says exactly what a deal lacks, and never asks for an uploaded bill", async () => {
   await A.saveDeals(who, [{ id: 7, what: "gym", other: "FitPlus", status: "found" }]);
   const { text, sent } = await findBetterPrice({ deal_id: 7 });

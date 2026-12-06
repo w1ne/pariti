@@ -312,6 +312,49 @@ test("a tap answered by code counts as their own turn: 'Not now' on a card lets 
   assert.equal((await s.get(A, t.id))!.status, "waiting_customer");
 });
 
+test("the check never moves a task out of waiting for a call: the approval tap that placed it (dev, 2026-12-06 03:04)", async () => {
+  const s = store();
+  const t = await s.add(A, { what: "Call FlexMobil instead of writing", deal_id: 6 }, 0);
+  // They tap Approve on the call; code places it and the task waits for the result. The check then wants it open.
+  const since = Date.now();
+  await s.placedCall({ ref: "ref-flex-1", owner: A, deal_id: 6, provider: "FlexMobil Kft.", placed_at: since });
+  await s.calling(A, 6, "A call to FlexMobil Kft. for deal #6 was placed at 03:04 UTC; waiting for its result.");
+  const wantsOpen = asker({ changes: [{ id: t.id, status: "open", deal_id: null }] });
+  await checkTurn(s, wantsOpen.ask, seenTurn({ said: "[They tapped “Approve call” (a button of Pariti's \"call\" message about deal #6)]", tap: true, since }));
+  assert.equal((await s.get(A, t.id))!.status, "waiting_other_side");
+  // A later message of theirs while the call is in progress: still waiting for it.
+  await checkTurn(s, wantsOpen.ask, seenTurn({ said: "ok thanks", since: Date.now() + 1 }));
+  assert.equal((await s.get(A, t.id))!.status, "waiting_other_side");
+  // Their own words, with no call in progress any more: they may let it go on.
+  await s.endedCall("ref-flex-1");
+  await checkTurn(s, wantsOpen.ask, seenTurn({ said: "Forget the call, write to them after all", since: Date.now() + 2 }));
+  assert.equal((await s.get(A, t.id))!.status, "open");
+  // A tap alone never does.
+  await s.update(A, t.id, { status: "waiting_other_side" }, 0);
+  await checkTurn(s, wantsOpen.ask, seenTurn({ said: "[They tapped “OK”]", tap: true, since: Date.now() + 3 }));
+  assert.equal((await s.get(A, t.id))!.status, "waiting_other_side");
+});
+
+test("after a restart with a call in progress, the wake does nothing but wait; the call's result lets the task go on", async () => {
+  const d = dir();
+  const s = store(d);
+  const t = await s.add(A, { what: "Call FlexMobil instead of writing", deal_id: 6 }, past());
+  await s.placedCall({ ref: "ref-flex-2", owner: A, deal_id: 6, provider: "FlexMobil Kft.", placed_at: Date.now() - 20_000 });
+  // The new process: its start pass finds the open task.
+  const r = runs(d, s, async () => void (await s.update(A, t.id, { status: "done" })));
+  await r.kick(A);
+  await until("waiting for the call", async () => (await r.status()).includes("suspended"));
+  assert.equal(r.seen.length, 0); // no turn: no false "the call did not start"
+  assert.equal((await s.get(A, t.id))!.status, "waiting_other_side");
+  assert.match((await s.get(A, t.id))!.note, /call to FlexMobil Kft\. placed at .* is in progress/);
+  // The call ends and its result arrives (server.ts call_ended, then the result's turn): the task goes on.
+  await s.endedCall("ref-flex-2");
+  await s.answered(A, 6);
+  await r.kick(A);
+  await until("the run ends", async () => (await r.status()).includes("success"));
+  assert.equal(r.seen.length, 1);
+});
+
 test("the check never runs for turns of outside content, Pariti's own wakes, or with TASK_CHECK=0", async () => {
   const s = store();
   const a = asker({ missed: [{ what: "Something", deal_id: null }] });

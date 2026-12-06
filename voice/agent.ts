@@ -13,7 +13,7 @@ import { createStep, createWorkflow } from "@mastra/core/workflows";
 import { LibSQLStore, LibSQLVector } from "@mastra/libsql";
 import { linkStore } from "./links.ts";
 import { callStore } from "./calls.ts";
-import { taskStore, taskLines, taskFlow, kick, stopRuns, checkTurn, checkAsk, RECOVERY, TASK_STATUSES, type TurnSeen } from "./tasks.ts";
+import { taskStore, taskLines, taskFlow, kick, stopRuns, checkTurn, checkAsk, RECOVERY, CALL_LIVE_MS, TASK_STATUSES, type PlacedCall, type TurnSeen } from "./tasks.ts";
 import { documentStore, renderPdf } from "./documents.ts";
 import { billingStore, feeTerms, plan as feePlan, roundMoney } from "./billing.ts";
 import { checkoutLink, deleteCustomer } from "./stripe.ts";
@@ -648,6 +648,11 @@ const findBetterPrice = createTool({
       const m = await meta(from);
       doc = { facts, deal: d.id, ...((m.path?.found ?? []).some((f) => f.deal === d.id) && { found: true }) };
     }
+    // A call for it is in progress (also one that outlived a restart): no new start, and never "no calls are in progress".
+    if (!doc?.files?.length && !doc?.pasted) {
+      const live = await tasks.callsInProgress(from, a.deal_id ?? null);
+      if (live.length) return `Not started: ${live.map(inProgress).join(" ")} Tell them in one line that the result comes when the call ends.`;
+    }
     // No document: the newest run that waits for its tap, or the open proposal, comes again with fresh buttons.
     if (!doc?.files?.length && !doc?.pasted && !doc?.facts) {
       // A follow-up or a check-in that woke the agent is no new action of the person: it sends no buttons or lists.
@@ -1177,6 +1182,7 @@ export async function taskState(t: { owner: string; deal_id: number | null }) {
   const mine = t.deal_id != null ? deals.filter((d) => d.id === t.deal_id) : deals.filter((d) => !DONE.includes(d.status));
   const picked = (await meta(t.owner)).rich?.accepting;
   const runs = await P.runStatus(t.owner).catch(() => "");
+  const live = await tasks.callsInProgress(t.owner, t.deal_id);
   const recent = (await calls.list(t.owner))
     .filter((c) => c.kind === "negotiation" && c.started_at > Date.now() - 2 * 86400_000 && (t.deal_id == null || c.deal_id === t.deal_id))
     .slice(0, 3)
@@ -1185,15 +1191,21 @@ export async function taskState(t: { owner: string; deal_id: number | null }) {
     ...(mine.length ? [`Deal${mine.length > 1 ? "s" : ""}: ${mine.map(dealLine).join("\n")}`] : []),
     ...(picked ? [`They picked the offer ${picked.label} for deal #${picked.deal} at ${new Date(picked.at).toISOString().slice(0, 16)} UTC.`] : []),
     ...(runs ? [`Their price runs: ${runs}`] : []),
+    ...live.map(inProgress),
     ...recent,
   ].join("\n");
 }
+// A call in progress, in words (the wake's state, find_better_price).
+export const inProgress = (c: PlacedCall) => `A call to ${c.provider}${c.deal_id != null ? ` for deal #${c.deal_id}` : ""} placed at ${new Date(c.placed_at).toISOString().slice(0, 16)} UTC is in progress: its result comes when it ends. Do not start it again.`;
+
 // Code placed a call for a deal (server.ts callOtherSide): the deal's tasks wait for its result, and a check comes
 // back after CALL_RESULT_MIN: a result that never arrived (lost in a restart) opens them again, saying so.
-const CALL_RESULT_MIN = 20;
-export async function callPlaced(from: string, deal: number, at = Date.now()) {
+const CALL_RESULT_MIN = CALL_LIVE_MS / 60_000;
+// ref: the call's reference, so its end (server.ts call_ended, call_failed) takes it off the calls in progress.
+export async function callPlaced(from: string, deal: number, at = Date.now(), ref?: string) {
   const d = ((await profile(from)).deals ?? []).find((x) => x.id === deal);
   const provider = d?.other ?? d?.what ?? "the other side";
+  if (ref) await tasks.placedCall({ ref, owner: digits(from), deal_id: deal, provider, placed_at: at });
   const when = new Date(at).toISOString().slice(0, 16);
   await tasks.calling(from, deal, `A call to ${provider} for deal #${deal} was placed at ${when} UTC; waiting for its result.`, at);
   const run = await flow().createRun({ resourceId: digits(from) });
@@ -1231,7 +1243,7 @@ async function afterTurn(seen: TurnSeen) {
 
 // A tap on a button or a list that code answered without a turn of the agent (rich.ts first): their own act all the
 // same, so it gets the check. said: what they tapped and on what; replies: what code answered.
-export const tapped = (from: string, said: string, replies: string[]) => hold(afterTurn({ owner: digits(from), person: true, trust: "user", said, did: [], replies }));
+export const tapped = (from: string, said: string, replies: string[], since = Date.now()) => hold(afterTurn({ owner: digits(from), person: true, trust: "user", said, did: [], replies, since, tap: true }));
 
 // --- One turn of the agent for one person: what they wrote, or a follow-up that fell due. ---
 // person: the person started it (their own message, a caption with their files, a call with them): it gets the check.
@@ -1241,10 +1253,11 @@ export const running = (from: string) => queue.get(digits(from)); // the turn ru
 export const turns = () => queue.size + held.size; // turns running or waiting, and work held after them, for deploys (server.ts /busy)
 export function turn(from: string, text: string, send = io!.send, phone = io?.phone, trust: Trust = "user", person = false) {
   const k = digits(from);
+  const since = Date.now();
   const run = (queue.get(k) ?? Promise.resolve()).catch(() => {}).then(() => think(from, text, send, phone, trust));
   queue.set(k, run);
   // Off the reply path: the check runs after the turn, while their next message may already be in the queue.
-  hold(run.then((r) => afterTurn({ owner: k, person, trust, said: text, did: r.did, replies: r.replies }), () => kickTasks(k)));
+  hold(run.then((r) => afterTurn({ owner: k, person, trust, said: text, did: r.did, replies: r.replies, since, tap: text.startsWith("[Tapped") }), () => kickTasks(k)));
   return run.finally(() => queue.get(k) === run && queue.delete(k));
 }
 async function think(from: string, text: string, send: Send, phone?: Phone, trust: Trust = "user"): Promise<{ did: string[]; replies: string[] }> {
