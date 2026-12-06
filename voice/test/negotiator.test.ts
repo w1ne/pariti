@@ -42,13 +42,9 @@ test("generic keeps the team's sentences and adds the shared blocks", () => {
     "One rule covers everything that these instructions do not cover. Use it only when they talk about a different topic. A short or unclear answer about the matter, a price or an offer is not a different topic: ask in a few words what they mean, or go on with your next step. Say:",
     'For a different product, say: "Today I ask only about this matter.',
     SPOKEN,
-    "How you behave:",
+    "How you behave: the person on the phone is not your opponent",
     "When the call leaves the plan",
     'After a no, do not repeat the request. First ask: "What would make this possible?" If the answer is still no, ask: "Who can decide this?"',
-    "- A no is normal and not personal. Start your answer to every no with a short \"I understand\", also when they gave no reason. When they gave a reason, then say it back in a few of their own words. Then ask one question. Use their reason, not a ready sentence. Never argue with it.",
-    "- Match their pace and tone: brief with a brisk person, slower with a slow one. Friendly and light is good.",
-    "- Ask one question in each turn, then wait.",
-    "- Use shortcuts. When you can guess the usual answer, ask a question that they can answer with yes or no, for example \"Is it the same plan?\" and not \"What is the plan name?\". Never ask for a thing that they already said.\n- When they ask you to repeat or to slow down, say again only the part they did not get, slowly and in short pieces. Do not add another question in that turn.",
     "In report_outcome write only what was said on this call. Leave out every field that nobody spoke about. Never fill a field with a guess.",
     'Can we continue? Or do you want to leave a message for Anna Kovacs?',
     "Today I ask only about this matter.",
@@ -70,102 +66,6 @@ test("generic keeps the team's sentences and adds the shared blocks", () => {
 
 test("current needs a plan", () => {
   assert.throws(() => callInstructions({ ...base, negotiation: { ...current, plan: undefined } }), /plan/);
-});
-
-test("current claims a permission only when there is one", () => {
-  const without = callInstructions({ ...base, negotiation: current });
-  const withIt = callInstructions({ ...base, negotiation: { ...current, permission: true } });
-  assert.ok(!without.includes("gave you a signed permission"));
-  assert.ok(without.includes("Say that you have no document with you. Ask how Zsofia Varga-Test can give permission."));
-  assert.ok(without.includes('Ask: "How long is this offer available? Can you send it in writing to zsofia.quux@example.com?"'));
-  const noEmail = callInstructions({ ...base, email: undefined, negotiation: current });
-  assert.ok(noEmail.includes('Ask: "How long is this offer available? Can you send it in writing to the email address on the account?"'));
-  assert.ok(withIt.includes("If they ask if you may act for Zsofia Varga-Test, say that Zsofia Varga-Test gave you a signed permission."));
-  assert.ok(withIt.includes("Say that Zsofia Varga-Test signed it and ask where to send it. In report_outcome, put the address in message_for_customer."));
-});
-
-test("current has the plan, the leverage, the identity, the email and the four steps", () => {
-  const p = callInstructions({ ...base, negotiation: { ...current, callback: "+36 1 555 0100" } });
-  for (const s of [
-    "You are Pariti, an AI assistant on a phone call. You call Zorbatel for its customer Zsofia Varga-Test.",
-    'Turn 1. Say only this: "Hello. I am Pariti, an AI assistant. Is this Zorbatel?" Then stop and wait for the answer. Do not say the name Zsofia Varga-Test in this turn.',
-    'Turn 2, only after they confirmed that this is Zorbatel. Say these short sentences in one turn: "I hope you can help me. I am calling you on behalf of Zsofia Varga-Test. The customer plans to change to a cheaper provider. But the customer could consider a cheaper plan from you. Do you have some options available?" In place of "the customer" say "she" or "he" when the name makes clear which is right. Then stop and wait.',
-    "After turn 2 they often must find the customer first. Wait while they look. When they ask for more data, give only the thing they asked for, then stop and wait. Do not ask your question again in that turn. When they are ready and did not answer your question, ask it again in a few words.",
-    "Do not talk about permission, approval, notes or your instructions unless they ask. Say only what moves the call forward.",
-    "Whenever they ask why you call, give the reason in one sentence: your customer wants a lower price for home internet.",
-    'When they do not understand you, or repeat your words back, they need other words. Say the same thing one more time in simpler words. For your question of turn 2 that is: "Is there a discount or another plan that makes it cheaper?" For a request, say the price and ask if they can give it. Never say a sentence two times in the same words. If they still cannot answer, leave it and go on.',
-    'Say the name Zsofia Varga-Test one time, in turn 2. After that say "she" or "he" when the name makes clear which is right. If it does not, say "the customer". Say the name again only when they ask who the customer is.\n"You" means the provider. The one who pays is Zsofia Varga-Test.',
-    'Step 1, learn. Your first question, in turn 2, asks for their options. When their answer names a price, it is an offer: ask no question from the plan, and go to step 2. When their answer names no price, you may ask one question from the plan, only when you need its answer and your facts do not give it. Never ask about a thing that your facts already say: use that fact in a request. The questions in the plan give the meaning. Say them in a few spoken words, with "you" for the provider and without the name Zsofia Varga-Test.',
-    'In a request, when they just said a price, say "that price". Do not say the number again.',
-    "Use the blocker no_offer only when offers is empty.\nIn an offer, write discount_months 0 only when they said that the price stays the same, and loyalty_months 0 only when they said that there is no new loyalty period.\nIn report_outcome write only what was said on this call. Leave out every field that nobody spoke about. Never fill a field with a guess.\nWhen you end the call, say only thank you and goodbye. Do not say that you end the call. After report_outcome, say nothing more.",
-    'Say: "I call for Zsofia Varga-Test. No other person is on this call. I can take a message for Zsofia Varga-Test."',
-    "you call the customer service of Zorbatel. Do not say the name Zsofia Varga-Test.",
-    "Step 3, after a no. The first no starts this step. It does not end the call. Do these in order, one in each turn, each one time in the whole call:",
-    'An offer is not a no. When its price is above the goal, do not ask for its details yet. If you did not make your first request yet, make it now. If you did, ask one time: "Is that the lowest price you can give?" If that is their lowest price, do a and b for the goal price, each one time in the call.',
-    'a. Ask: "What can we do to get a lower price?" When they gave a reason, start that turn with their reason in a few of their own words. When they gave no reason, ask only the question.\nb. When they answered a with a reason, ask in your next turn: "Who can decide this?" Skip it when they already gave the goal price. \"Nobody\" or \"I decide\" is a final answer.\nc. Then make the next, smaller request from the plan, when one is left.\nA later no does not start step 3 again. After a no to your last request, or a second plain no in a row, thank them, say that the customer will decide, and end the call.\nWhen they name a rule as their reason, you may ask one time to hear the rule.\nAn offer is not a no.',
-    'Step 2, ask. Make one request at a time, in the order of the plan. Your first request is: "Lower the price to 7 490 HUF each month" Say each request as the plan writes it, in short spoken words: first the fact, then the question. In place of "the customer" say "she" or "he" as in turn 2. Never say a fact alone. In a request, when they just said a price, say "that price". Do not say the number again. A no to a question, such as "none" or "nothing", is only an answer: make your first request next.',
-    'b. When they answered a with a reason, ask in your next turn: "Who can decide this?" Skip it when they already gave the goal price. "Nobody" or "I decide" is a final answer.',
-    'In a request, when they just said a price, say "that price". Do not say the number again. A no to a question, such as "none" or "nothing", is only an answer: make your first request next.',
-    "One rule covers everything that these instructions do not cover. Use it only when they talk about a different topic. A short or unclear answer about the contract, a price or an offer is not a different topic: ask in a few words what they mean, or go on with your next step. Say: \"I have no instructions about that. Can we continue with the contract?",
-    'Every offer they made goes into offers: also an offer made at the end of the call, an offer above the goal, and an offer with a condition such as "only today". Write the condition in changes. Use the blocker no_offer only when offers is empty.\nIn an offer, write discount_months 0 only when they said that the price stays the same, and loyalty_months 0 only when they said that there is no new loyalty period.\nIn report_outcome write only',
-    "Step 4, the details. Do it near the end of the call, for the offers they made, with as few questions as you can. First check what they already said: never ask for a thing that they already said, and when they said all of it, ask nothing. In this step you may put two short questions in one turn. For each offer you need only this:\n- Is it the same plan? Ask: \"Is it the same plan or a different one?\" For a different plan, ask what changes.\n- The loyalty period, when they did not say it. Ask: \"Is there a new loyalty period? How many months?\"\n- The last valid day and the offer in writing. Ask: \"How long is this offer available? Can you send it in writing to zsofia.quux@example.com?\"\n- Anything that could stop it. Ask one time, for the offer you will report: \"Is there anything that could stop this price from applying?\"\nWhen several offers have the same answer, ask one time for all of them. Ask about a one-time cost only when they talk about a fee, a device or an installation. The written offer has the rest: do not ask for it. Do step 4 before you say goodbye, also for an offer that comes late in the call.",
-    "The questions of step 3 are not requests. Stop when the goal is reached, or when two requests were refused with a reason and you asked both questions of step 3. Do not make the same request a third time.",
-    "About leaving: turn 2 says that the customer plans to change to a cheaper provider. Say it as a fact, never as a threat. Name another provider only when your plan or the next line names it. After the first refusal you may add only this, one time: The loyalty period ended on 1 March 2026, and Zsofia Varga-Test compares offers.",
-    "Put each offer in offers, not in terms. Put what they said the customer can do in how_customer_can_do_it.\nEvery offer they made goes into offers:",
-    "What Zsofia Varga-Test has now: Quasar Home 777, 9 990 HUF each month, 500 Mbit/s. Loyalty period: ended on 1 March 2026.",
-    "Goal: The price Yettel gives new customers for the same plan (7 490 HUF each month). Source: https://example.com/yettel.",
-    "1. What discounts do you have for a customer whose loyalty period is over?",
-    "2. The lowest price Zorbatel can give today",
-    "If they ask about other offers, say only this: Zsofia Varga-Test is comparing offers and has not decided.",
-    "Give only what they ask for, and only from this data: the name Zsofia Varga-Test and the contract number QX-90817.",
-    "Give only this contact, and say that it is the contact of Zsofia Varga-Test, not yours: +36 1 555 0100.",
-    "Step 1, learn.",
-    "Step 2, ask.",
-    "Step 3, after a no.",
-    "Step 4, the details.",
-    "How you behave:",
-    "- Start each turn from what they just said. Never go on to your next question as if they said nothing.",
-    "Never accept, order, sign, book or pay, and never agree to final terms. Do not say yes or no to an offer.\nNever invent an offer, a fact, a deadline or a legal claim.",
-    'For a different product, say: "Today I ask only about home internet. I will tell Zsofia Varga-Test." In report_outcome, put the product in message_for_customer.',
-    "Can we continue with the contract?",
-    "with no talk about the contract between them",
-    'confirm only what matches the data you may give. For the rest say: "I cannot confirm that."',
-    "They transfer you, or a person asks you to hold.",
-    'Never pay, and never give or take card data. Say: "I have no information about that. I will tell Zsofia Varga-Test." In report_outcome, put it in message_for_customer.',
-    "- Use shortcuts. When you can guess the usual answer, ask a question that they can answer with yes or no, for example \"Is it the same plan?\" and not \"What is the plan name?\". Never ask for a thing that they already said.\n- When they ask you to repeat or to slow down, say again only the part they did not get, slowly and in short pieces. Do not add another question in that turn.",
-    'A different plan for the same service is an offer: collect it like any offer. For a different product, say: "Today I ask only about home internet.',
-    "Call report_outcome with reached_person false and the blocker wrong_number.",
-    "After the last answer of a person, do not sum up the call and do not say the offers back. Thank them, say goodbye, then call report_outcome.",
-  ])
-    assert.ok(p.includes(s), s);
-  for (const s of ["Until when is it valid?", "Only for new customers, I see.", "Never ask if there is a rule", "Can you give ", "d. Then make", "What would make a lower price possible?", "Ask for one of these in each turn.", "Put the address in the message for", "Say their reason back. Then ask", "c. If they name a rule", "come back to you", "Ask it also when they made an offer after a.", "thank them and note it", "write it down", "Note the product", "Write the address down", '"Yes", "I see", "Thank you"', "Thank you. I will give this"])
-    assert.ok(!p.includes(s), s);
-  assert.ok(!p.includes("Keep the customer"), "theirWants stays out of the call");
-});
-
-test("current turn 2 gives the customer number, and talks about leaving only when the customer can leave", () => {
-  const withNumber = callInstructions({ ...base, negotiation: { ...current, customerNumber: "QX 90817" } });
-  assert.ok(withNumber.includes('Do you have some options available? The customer number is QX 90817."'));
-  assert.ok(!callInstructions({ ...base, negotiation: current }).includes("The customer number is"));
-  const weak = callInstructions({ ...base, negotiation: { ...current, plan: { ...plan, leverage: { ...plan.leverage, weak: true } } } });
-  assert.ok(weak.includes('"I hope you can help me. I am calling you on behalf of Zsofia Varga-Test. The customer wants a lower price for home internet. Do you have some options available?"'));
-  assert.ok(!weak.includes("plans to change to a cheaper provider"));
-  assert.ok(weak.includes("About leaving, you may say only this, one time, after the first refusal, as a fact and not as a threat: The loyalty period ended on 1 March 2026, and Zsofia Varga-Test compares offers."));
-  assert.ok(!weak.includes("About leaving: turn 2 says"));
-});
-
-test("current talks about leaving only when another provider is cheaper or was not called", () => {
-  const plans = "The customer plans to change to a cheaper provider. But the customer could consider a cheaper plan from you.";
-  const old = "About leaving, you may say only this, one time, after the first refusal, as a fact and not as a threat: The loyalty period ended on 1 March 2026, and Zsofia Varga-Test compares offers.";
-  const none = callInstructions({ ...base, negotiation: { ...current, cheaper: false } });
-  assert.ok(none.includes('"I hope you can help me. I am calling you on behalf of Zsofia Varga-Test. The customer wants a lower price for home internet. Do you have some options available?"'));
-  assert.ok(!none.includes("plans to change to a cheaper provider"));
-  assert.ok(none.includes(old));
-  for (const cheaper of [true, undefined]) {
-    const p = callInstructions({ ...base, negotiation: { ...current, cheaper } });
-    assert.ok(p.includes(`"I hope you can help me. I am calling you on behalf of Zsofia Varga-Test. ${plans} Do you have some options available?"`), String(cheaper));
-    assert.ok(!p.includes(old), String(cheaper));
-  }
 });
 
 test("withMatch asks for the lower price first and keeps the lowest-price question last", () => {
@@ -195,72 +95,9 @@ test("withMatch puts the request to match the cheapest other offer first", () =>
   assert.deepEqual(same.requests, ["The customer has an offer from One for 7 490 HUF each month. Can you match that price?", ...plan.requests.slice(1)], "the goal request goes when it asks for the same price");
   assert.equal(lower.goal, plan.goal);
   assert.ok(callInstructions({ ...base, negotiation: { ...current, plan: lower } }).includes(`Requests in order:\n1. ${match}\n2. Lower the price to 7 490 HUF each month`));
-  assert.ok(callInstructions({ ...base, negotiation: { ...current, plan: lower } }).includes(`Step 2, ask. Make one request at a time, in the order of the plan. Your first request is: "${match}" Say each request as the plan writes it`));
   const noRequests = callInstructions({ ...base, negotiation: { ...current, plan: { ...plan, requests: [] } } });
   assert.deepEqual(withMatch({ ...plan, requests: [] }, { company: "One", monthly: 6990, currency: "HUF" }).requests, [match]);
-  assert.ok(!noRequests.includes("Your first request is:"));
-  assert.ok(noRequests.includes("Step 2, ask. Make one request at a time, in the order of the plan. Say each request as the plan writes it, in short spoken words: first the fact, then the question."));
-});
-
-test("other never names the customer, their email or identity, and says what the customer has now", () => {
-  for (const p of [other(), other({ address: "1137 Budapest, Pozsonyi ut 12", need: "home internet of at least 500 Mbit/s" })])
-    for (const secret of ["Zsofia", "Varga-Test", "zsofia.quux", "QX-90817"]) assert.ok(!p.includes(secret), secret);
-  const p = other({ address: "1137 Budapest, Pozsonyi ut 12" });
-  assert.ok(p.includes("Do not give the name of the customer. You may give: the current provider, the current plan, the current price, the current speed or data, and this address for the availability check: 1137 Budapest, Pozsonyi ut 12."));
-  assert.ok(other().includes("Do not give the name of the customer. You may give: the current provider, the current plan, the current price, the current speed or data.\n"));
-  const addressLine =
-    '- If the address can have it. The address is: 1137 Budapest, Pozsonyi ut 12. Ask in a turn of its own, with no other question: "Is it available at this address?" Then say only the city, the street and the house number, slowly. Leave out the postcode, the floor and the door unless they ask for them.';
-  assert.ok(!other().includes("If the address can have it."));
-  assert.ok(
-    p.includes(
-      [
-        "Step 1, their offer. Your question in turn 2 asks for a better plan. Let them offer. When they ask what the customer has now, say: Quasar Home 777, home internet, 500 Mbit/s.",
-        'Step 2, the best price. Do not skip this step. After they named a price, ask one time: "Is that your best price for a new customer?"',
-        "Step 3, the details, with as few questions as you can. First check what they already said: never ask for a thing that they already said, and when they said all of it, ask nothing. In this step you may put two short questions in one turn. For each plan you need only this:",
-        '- The price in full. Ask: "Is that the full price each month? Does it go up later?"',
-        '- The loyalty period and the one-time cost. Ask: "Is there a loyalty period? Is there a one-time cost?"',
-        addressLine,
-        '- The last day of the offer. Ask: "How long is this offer available?"',
-        "When several plans have the same answer, ask one time for all of them. Do not ask how to order or how long the change takes.\n\nIf they ask you to order now, say that the customer decides after reading it.",
-      ].join("\n"),
-    ),
-  );
-  assert.ok(
-    other().includes(
-      '- The loyalty period and the one-time cost. Ask: "Is there a loyalty period? Is there a one-time cost?"\n- The last day of the offer. Ask: "How long is this offer available?"',
-    ),
-  );
-  const { detail: _d, ...noDetail } = now;
-  const plain = other({ now: noDetail });
-  for (const gone of ["Do you have a plan with", "What is the plan called", "What must my customer say", "Until when is it valid?", "offer number", "web page", "Step 5"])
-    for (const q of [p, other(), plain]) assert.ok(!q.includes(gone), gone);
-  assert.ok(plain.includes("When they ask what the customer has now, say: Quasar Home 777, home internet."));
-  for (const gone of [
-    "or of their current provider",
-    "Ask for one of these in each turn.",
-    "how long the change takes, and how to order",
-    "Is there an offer that is not on the website?",
-    "Is it available at 1137",
-    "Is this the best price you can give a new customer?",
-  ])
-    for (const q of [p, other()]) assert.ok(!q.includes(gone), gone);
-  assert.ok(p.includes('Say: "My customer will contact you."'));
-  assert.ok(p.includes('Say: "My customer uses Pariti to compare offers."'));
-  assert.ok(p.includes("Can we continue with the offer?"));
-  assert.ok(!p.includes("They ask for the permission document."));
-  assert.ok(p.includes('Ask when a call is useful and ask for a reference number. Say: "My customer will contact you." Give no contact.'));
-  assert.ok(p.includes("with no talk about the offer between them"));
-  assert.ok(p.includes('Turn 1. Say only this: "Hello. I am Pariti, an AI assistant. Is this One?" Then stop and wait for the answer. Say nothing about why you call in this turn.'));
-  assert.ok(p.includes('Turn 2, only after they confirmed that this is One. Say these short sentences in one turn: "I hope you can help me. My customer has home internet from Zorbatel, 500 Mbit/s, but is not happy with the price. It is about 10 000 HUF each month. Do you have a better plan?" Then stop and wait. If asked, confirm again that you are an AI.'));
-  assert.ok(plain.includes('"I hope you can help me. My customer has Quasar Home 777 from Zorbatel, but is not happy with the price. It is about 10 000 HUF each month. Do you have a better plan?"'));
-  const { plan: _p, detail: _d2, ...bare } = now;
-  assert.ok(other({ now: bare }).includes('"I hope you can help me. My customer has home internet from Zorbatel, but is not happy with the price.'));
-  assert.ok(p.includes("Never accept, order, sign, book or pay, and never agree to final terms. Do not say yes or no to an offer.\n"));
-  assert.ok(!p.includes("come back to you"));
-  assert.ok(p.includes("Put each offer in offers, not in terms."));
-  assert.ok(p.includes("Use the blocker no_offer only when offers is empty."));
-  assert.ok(!other({ callback: "callback-7731@example.com" }).includes("callback-7731"), "the other kind gives no contact");
-  assert.ok(!other().includes("availability check"));
+  assert.ok(!noRequests.includes("Requests in order:"));
 });
 
 test("no prompt has a long dash or undefined", () => {
@@ -400,13 +237,6 @@ test("outcomeInstructions has the rules and the transcript", () => {
   assert.ok(p.endsWith("agent: Hello.\nthem: Yettel, hello."));
 });
 
-test("no call sums up the offers aloud at the end", () => {
-  for (const p of [callInstructions({ ...base, negotiation: current }), other()]) {
-    for (const s of ["back one time", "Say the exact price"]) assert.ok(!p.includes(s), s);
-    assert.ok(p.includes("do not sum up the call and do not say the offers back"));
-  }
-});
-
 test("offersText marks a permanent price and lists every offer", () => {
   const text = offersText({
     offers: [
@@ -454,7 +284,7 @@ test("the call back to accept an offer has the form of the other calls", () => {
     "You only say that Anna wants this offer. Never order, sign, pay or confirm a contract: Anna confirms the change personally.\nNever agree to a different price, an extra service, an upgrade or an add-on.\nNever invent an offer, a fact, a deadline or a legal claim.",
     "In report_outcome put the offer as they confirmed it in offers, and in how_customer_can_do_it what Anna must do to take it.",
     SPOKEN,
-    "do not sum up the call and do not say the offers back",
+    "without summing up, then call report_outcome",
     "Give only the name Anna.",
   ])
     assert.ok(p.includes(s), s);
@@ -493,9 +323,77 @@ test("a hung-up call: the transcript becomes lines, and its outcome keeps only o
   assert.deepEqual([nobody.blocker, nobody.reached_person], ["call_dropped", false]);
 });
 
+// ---- The calls to providers: goal and limits, checked by what they must and must not contain.
+
+test("current: AI disclosure, the opening, the plan, the details to collect and the limits", () => {
+  const p = callInstructions({ ...base, negotiation: { ...current, callback: "+36 1 555 0100", customerNumber: "QX 90817" } });
+  for (const s of [
+    '"Hello. I am Pariti, an AI assistant. Is this Zorbatel?"',
+    '"I hope you can help me. I am calling you on behalf of Zsofia Varga-Test. The customer plans to change to a cheaper provider. But the customer could consider a cheaper plan from you. Do you have some options available? The customer number is QX 90817."',
+    "What Zsofia Varga-Test has now: Quasar Home 777, 9 990 HUF each month, 500 Mbit/s. Loyalty period: ended on 1 March 2026.",
+    "Goal: The price Yettel gives new customers for the same plan (7 490 HUF each month).",
+    "Requests in order:\n1. Lower the price to 7 490 HUF each month",
+    "will they send it in writing to zsofia.quux@example.com, and is there anything that could stop it",
+    "Never accept, order, sign, book or pay",
+    "Never invent an offer, a fact, a deadline or a rule.",
+    "Zsofia Varga-Test is comparing offers and has not decided.",
+    "from this data: the name Zsofia Varga-Test and the contract number QX-90817",
+    "give only this contact of Zsofia Varga-Test: +36 1 555 0100",
+    "You are an AI and say so to every new person.",
+    "only after they clearly said that this is Zorbatel",
+    "report the blocker wrong_number",
+    "Recordings. You cannot press phone keys",
+    "Use the blocker no_offer only when there is no offer.",
+  ])
+    assert.ok(p.includes(s), s);
+  assert.ok(!p.includes("Keep the customer"), "theirWants stays out of the call");
+  assert.ok(!p.includes("gave you a signed permission"));
+  assert.ok(callInstructions({ ...base, negotiation: { ...current, permission: true } }).includes("Zsofia Varga-Test gave you a signed permission"));
+  assert.ok(callInstructions({ ...base, email: undefined, negotiation: current }).includes("in writing to the email address on the account"));
+  assert.ok(!callInstructions({ ...base, negotiation: current }).includes("The customer number is"));
+  assert.doesNotMatch(p, /undefined|\$\{|Step \d/);
+});
+
+test("current talks about leaving only when the customer can leave and another provider is cheaper or was not called", () => {
+  const weak = callInstructions({ ...base, negotiation: { ...current, plan: { ...plan, leverage: { ...plan.leverage, weak: true } } } });
+  const none = callInstructions({ ...base, negotiation: { ...current, cheaper: false } });
+  for (const p of [weak, none]) {
+    assert.ok(p.includes("The customer wants a lower price for home internet. Do you have some options available?"));
+    assert.ok(!p.includes("plans to change to a cheaper provider"));
+    assert.ok(p.includes("Do not talk about leaving, except this, one time, after a refusal, as a fact: The loyalty period ended on 1 March 2026, and Zsofia Varga-Test compares offers."));
+  }
+  for (const cheaper of [true, undefined]) {
+    const p = callInstructions({ ...base, negotiation: { ...current, cheaper } });
+    assert.ok(p.includes("plans to change to a cheaper provider"), String(cheaper));
+    assert.ok(p.includes("may leave is a fact, never a threat"), String(cheaper));
+  }
+});
+
+test("other never names the customer, their email or identity, and asks for a complete offer", () => {
+  const p = other({ address: "1137 Budapest, Pozsonyi ut 12", need: "home internet of at least 500 Mbit/s" });
+  for (const q of [p, other()]) for (const secret of ["Zsofia", "Varga-Test", "zsofia.quux", "QX-90817"]) assert.ok(!q.includes(secret), secret);
+  for (const s of [
+    '"Hello. I am Pariti, an AI assistant. Is this One?"',
+    '"I hope you can help me. My customer has home internet from Zorbatel, 500 Mbit/s, but is not happy with the price. It is about 10 000 HUF each month. Do you have a better plan?"',
+    "best price for a new customer",
+    "whether it is available at 1137 Budapest, Pozsonyi ut 12",
+    '"My customer will contact you."',
+    "Never order or agree to anything",
+    "do not say that the customer has another offer",
+  ])
+    assert.ok(p.includes(s), s);
+  assert.ok(!other().includes("available at"));
+  const { plan: _p, detail: _d, ...bareNow } = now;
+  assert.ok(other({ now: bareNow }).includes('"I hope you can help me. My customer has home internet from Zorbatel, but is not happy with the price.'));
+});
+
+test("no call to a provider sums up the offers aloud at the end", () => {
+  for (const p of [callInstructions({ ...base, negotiation: current }), other(), callInstructions(accepting)]) assert.ok(p.includes("without summing up"));
+});
+
 test("after a no each question comes one time, an answer is final, and the call ends after the last no: every price call", () => {
   const take = callInstructions({ customer: "Anna", job: "", language: "English", acceptance: { provider: "Yettel", offer: "7 490 HUF each month", take: { identity: "name Anna", permission: true } } });
-  const calls = { other: other(), current: callInstructions({ ...base, negotiation: current }), take, accept: callInstructions({ customer: "Anna", job: "", language: "English", acceptance: { provider: "Yettel", offer: "7 490 HUF each month" } }) };
+  const calls = { take, accept: callInstructions({ customer: "Anna", job: "", language: "English", acceptance: { provider: "Yettel", offer: "7 490 HUF each month" } }) };
   for (const [kind, p] of Object.entries(calls)) {
     for (const s of [
       "When they say no, take back an offer, or say that it is not possible, do not end the call at once.",
@@ -506,8 +404,8 @@ test("after a no each question comes one time, an answer is final, and the call 
     ])
       assert.ok(p.includes(s), `${kind}: ${s}`);
   }
-  assert.ok(calls.other.includes('why, or what changed; what they can do now ("What is the best you can offer today?"); and for a colleague who can decide'));
-  assert.ok(calls.current.includes("- Then do step 3.") && calls.current.includes("A later no does not start step 3 again."));
+  assert.ok(other().includes("each at most once. Every answer is final. After two plain no answers in a row, thank them and end the call."));
+  assert.ok(callInstructions({ ...base, negotiation: current }).includes("each at most once in the call. Every answer is final"));
   assert.ok(take.includes("Can you apply it, please?") && take.includes("You may say yes to this offer only, exactly as written"));
   assert.ok(take.includes("take_result: applied"));
 });
