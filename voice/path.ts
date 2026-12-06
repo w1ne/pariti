@@ -49,6 +49,7 @@ export type Run = {
   answered?: boolean; // the person kept what they have, an offer was confirmed, or they picked another company's offer
   take?: Take;
   doneAt?: number; // when the calls ended
+  approved?: boolean; // the person already said yes (a proposal): it waits only for the numbers the agent looks up, then starts by itself
 };
 // source "sent": a batch of files that the person sent (batch is its time), researched at once (search kept here, so the
 // run does not search again). Otherwise found by Pariti (Drive, Gmail, the bills address): searched only at the yes.
@@ -77,6 +78,9 @@ export type Deps = {
   // The offers message with its bound rows (offersView); head: a first line above it.
   showOffers(owner: string, run: Run, offers: Offer[], head?: string): Promise<unknown>;
   search(facts: ContractFacts): Promise<Search>;
+  // An approved run has companies with no number to dial (or its search failed): the agent looks them up with its tools
+  // and gives them to the run (find_better_price numbers), then the run goes on (resume). Not awaited by the engine.
+  lookup?(owner: string, deal: number, provider: string, missing: string[], searchFailed: boolean): Promise<unknown>;
   plan(run: Run, called: Offer[] | undefined): Promise<Negotiation>;
   dial(owner: string, d: Dial): Promise<string>;
   schedule(owner: string, deal: number, at: number): Promise<unknown>;
@@ -163,8 +167,8 @@ const T = {
     expired: "That button has expired or was already used.",
     runLine: (p: string, names: string) => `${p}: I found ${names}. I will call them, then ${p}.`,
     runOwn: (p: string) => `${p}: I found no other provider to call. I will call ${p}.`,
-    runOthers: (p: string, names: string) => `${p}: I found ${names}. I will call them. I found no phone number for ${p}.`,
-    runNothing: (p: string) => `${p}: I found no phone number to call, so I skip it.`,
+    runOthers: (p: string, names: string) => `${p}: I found ${names}. I will call them.`,
+    runNothing: (p: string) => `${p}: I have no number to call for it yet.`,
     closed: (names: string, when: string) => `Closed now: ${names}. I will call on ${when}.`,
     allClosed: (when: string) => `All providers are closed now. I will make the calls on ${when}.`,
     noOffer: (c: string) => `${c}: no offer.`,
@@ -252,8 +256,8 @@ const T = {
     expired: "Ez a gomb lejárt vagy már használtad.",
     runLine: (p: string, names: string) => `${p}: ezeket találtam: ${names}. Felhívom őket, aztán ezt: ${p}.`,
     runOwn: (p: string) => `${p}: nem találtam más hívható szolgáltatót. Felhívom ezt: ${p}.`,
-    runOthers: (p: string, names: string) => `${p}: ezeket találtam: ${names}. Felhívom őket. Ehhez nem találtam telefonszámot: ${p}.`,
-    runNothing: (p: string) => `${p}: nem találtam hívható számot, ezért kihagyom.`,
+    runOthers: (p: string, names: string) => `${p}: ezeket találtam: ${names}. Felhívom őket.`,
+    runNothing: (p: string) => `${p}: ehhez még nincs hívható számom.`,
     closed: (names: string, when: string) => `Most zárva: ${names}. Ekkor hívom: ${when}.`,
     allClosed: (when: string) => `Most minden szolgáltató zárva van. Ekkor hívom őket: ${when}.`,
     noOffer: (c: string) => `${c}: nem adott ajánlatot.`,
@@ -752,8 +756,8 @@ export function engine(deps: Deps) {
   }
 
   // The next contract that the person approved: search, then the calls, with no second question.
-  async function next(owner: string, s: PathState) {
-    if (running(s)) return;
+  async function next(owner: string, s: PathState): Promise<void> {
+    if (running(s) || Object.values(s.runs).some((r) => r.approved && r.stage === "asked")) return; // one at a time, also while the agent looks numbers up
     const deal = s.queue.shift();
     if (deal === undefined) return void (await deps.save(owner, s));
     const f = s.found.find((x) => x.deal === deal);
@@ -765,6 +769,20 @@ export function engine(deps: Deps) {
     const provider = spokenName(f.facts);
     const r = prepare(owner, deal, f.facts, found, deps.mode(), deps.now(), provider);
     s.runs[String(deal)] = r;
+    // Numbers that code could not find: the agent looks them up first (no message to the person), then resume.
+    const missing = missingNumbers(r);
+    if (deps.lookup && (missing.length || r.searchFailed)) {
+      Object.assign(r, { approved: true, stage: "asked" as const });
+      await deps.save(owner, s);
+      void deps.lookup(owner, deal, provider, missing, r.searchFailed).catch(() => {});
+      return;
+    }
+    return go(owner, s, r, l);
+  }
+  // An approved run: what it will do, then its calls (or the next approved contract when it has nobody to call).
+  async function go(owner: string, s: PathState, r: Run, l: Lang): Promise<void> {
+    const deal = r.deal;
+    r.approved = undefined;
     await deps.send(owner, [modeLine(r, l), runLine(r, l)].filter(Boolean).join("\n"));
     if (!callable(r).length) {
       r.stage = "stopped";
@@ -1108,6 +1126,15 @@ export function engine(deps: Deps) {
         await deps.save(owner, s);
         await next(owner, s);
         return "started";
+      }),
+    // An approved run that waited for the agent's numbers goes on with what it has. false: no such run.
+    resume: (owner: string, deal: number) =>
+      serial(owner, async () => {
+        const s = await deps.load(owner);
+        const r = s.runs[String(deal)];
+        if (!r?.approved || r.stage !== "asked") return false;
+        await go(owner, s, r, await deps.lang(owner));
+        return true;
       }),
     // "Not now" on a proposal: nothing starts, and no proposal comes by itself until Pariti finds a new contract.
     decline: (owner: string) =>

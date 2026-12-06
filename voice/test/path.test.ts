@@ -763,3 +763,39 @@ test("a file of an already negotiated contract sent again gets one line; open of
   assert.equal(await open.e.resent(OWNER, facts()), true);
   assert.equal(open.h.shown.length, 2, "the open offers again");
 });
+
+test("an approved found contract with no number to dial: the agent looks it up, then the run starts with no second question and no dead end", async () => {
+  const short: Search = { rivals: [{ company: "Telekom", phone: "+36 1 000 0001" }], own: { phone: "1220" }, searchFailed: false };
+  const { h, deps, e } = harness({ search: short });
+  const lookups: { deal: number; missing: string[] }[] = [];
+  deps.lookup = async (_o, deal, _p, missing) => void lookups.push({ deal, missing });
+  await e.addFound(OWNER, 1, facts());
+  await e.propose(OWNER);
+  await e.approve(OWNER, [1], () => true);
+  assert.deepEqual(lookups, [{ deal: 1, missing: ["Yettel"] }], "the agent is asked to find Yettel's number");
+  assert.equal(h.sent.length, 0, "nothing to the person yet: no 'I found no phone number… I skip it'");
+  assert.equal(h.dialed.length, 0);
+  assert.equal(run(h).stage, "asked");
+  await e.numbers(OWNER, 1, [{ company: "Yettel", phone: "+36 20 200 0000" }]);
+  assert.equal(await e.resume(OWNER, 1), true);
+  assert.equal(run(h).stage, "running");
+  assert.ok(h.sent.includes("Yettel: I found Telekom. I will call them, then Yettel."), h.sent.join("|"));
+  assert.ok(!h.sent.some((x) => /no phone number|skip it/.test(x)));
+  while (run(h).stage === "running") await e.ended(OWNER, lastTag(h), outcome(5000));
+  assert.deepEqual(h.dialed.map((d) => d.to), ["+3610000001", "+36202000000"]);
+  assert.equal(await e.resume(OWNER, 1), false, "resumes once");
+});
+
+test("a failed search on an approved found contract goes to the agent too; when the agent finds nothing, the run goes on with what it has", async () => {
+  const { h, deps, e } = harness({ search: { rivals: [], own: { phone: "+36 1 000 0009" }, searchFailed: true } });
+  const lookups: boolean[] = [];
+  deps.lookup = async (_o, _d, _p, _m, failed) => void lookups.push(failed);
+  await e.addFound(OWNER, 1, facts());
+  await e.propose(OWNER);
+  await e.approve(OWNER, [1], () => true);
+  assert.deepEqual(lookups, [true]);
+  assert.equal(h.sent.length, 0);
+  assert.equal(await e.resume(OWNER, 1), true, "the agent's turn ended without numbers");
+  assert.equal(run(h).stage, "running");
+  assert.deepEqual(h.dialed.map((d) => d.to), ["+3610000009"]);
+});

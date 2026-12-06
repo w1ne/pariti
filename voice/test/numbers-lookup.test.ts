@@ -68,7 +68,12 @@ test("the search keeps the number only: the full international one, also when th
   assert.equal(phoneIn(notes, "Call the office"), undefined);
 });
 
-test.after(() => void web.close());
+test.after(async () => {
+  web.close();
+  await A.mastra.stopWorkers().catch(() => {});
+  // A.start (the last test) leaves the follow-up runs that the run planned for the next opening time asleep.
+  setTimeout(() => process.exit(process.exitCode ?? 0), 200).unref();
+});
 
 test("a number written the domestic way with its area code in brackets stays whole", () => {
   assert.equal(phoneIn("Telekom: (06-1) 265 9210", "(06-1) 265 9210 (8-20)"), "06-1 265 9210");
@@ -112,4 +117,31 @@ test("a number the agent found that cannot be dialed goes back to the agent, not
   assert.match(r, /^NOT DONE: nothing was sent yet\. Vidanet: "\+36 1 203" cannot be dialed/);
   assert.equal(sent.length, 0);
   assert.match(String(await tool.execute({ deal_id: 5 }, { requestContext: ctx })), /^Saved as deal #5\. Sent to the customer/, "without numbers it sends the message with what it has");
+});
+
+test("a found contract they said yes to, waiting for a number: the agent's number goes on the run and the calls go on, no second question", async () => {
+  const { prepare } = await import("../path.ts");
+  const owner = "36201234600";
+  const run = { ...prepare(owner, 7, { customer: "X", provider: "Vidanet", service: "home internet", monthly: 9900, currency: "HUF", offers: [] }, { rivals: [{ company: "Telekom", phone: "+36 1 265 9210" }], own: { phone: "1203" }, searchFailed: false }, "real", Date.now(), "Vidanet"), approved: true };
+  await A.saveDeals(owner, [{ ...VIDA, id: 7 }]);
+  await A.setMeta(owner, { settings: { language: "English" }, path: { runs: { "7": run }, found: [{ deal: 7, facts: run.facts, state: "started", at: Date.now() }], queue: [] } });
+  const P = await import("../path-run.ts");
+  const told: string[] = [];
+  const dialed: string[] = [];
+  await A.start(Object.assign(async (_t: string, b: string) => void told.push(b), {}), { callCustomer: async () => "", callOtherSide: async (b) => (dialed.push(b.to), "placed") });
+  assert.equal(await P.waitsForNumbers(owner, 7), true);
+  const sent: string[] = [];
+  const ctx = new RequestContext();
+  ctx.set("who", { from: owner, send: Object.assign(async (_t: string, b: string) => void sent.push(b), {}), trust: "user", spoke: () => {} });
+  const tool = A.toolsFor({ drive: false, gmail: false, send: false }).find_better_price as any;
+  const r = String(await tool.execute({ deal_id: 7, numbers: [{ company: "Vidanet", phone: "+36 96 426 360" }] }, { requestContext: ctx }).catch((e: Error) => e.message));
+  const after = (await A.meta(owner)).path!.runs["7"];
+  assert.deepEqual(after.calls.map((c) => [c.company, c.phone]), [["Telekom", "+3612659210"], ["Vidanet", "+3696426360"]]);
+  assert.equal(after.approved, undefined, `the run went on (${r})`);
+  assert.equal(await P.waitsForNumbers(owner, 7), false);
+  assert.match(r, /^Started: they had already said yes/);
+  assert.ok(told.includes("Vidanet: I found Telekom. I will call them, then Vidanet."), told.join("|"));
+  assert.equal(after.stage, "running", "the calls go on by themselves (now, or at the next opening time)");
+  assert.ok(dialed.every((n) => n === "+3612659210"));
+  assert.ok(!told.some((x) => /no phone number|skip it|cannot call/.test(x)));
 });

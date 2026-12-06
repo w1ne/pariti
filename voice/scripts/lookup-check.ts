@@ -4,6 +4,7 @@
 //
 //   node --env-file=.env scripts/lookup-check.ts                  (Vidanet, short code 1203 only)
 //   node --env-file=.env scripts/lookup-check.ts --failed-search  (the search for other providers failed)
+//   node --env-file=.env scripts/lookup-check.ts --approved       (a bill Pariti found, approved from the proposal)
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -38,7 +39,19 @@ const sent: string[] = [];
 const send = Object.assign(async (_to: string, body: string, buttons?: string[]) => void (sent.push(body), console.log(`← ${s()} ${body}${buttons ? ` [${buttons.join(" | ")}]` : ""}`)), {
   rich: async (_to: string, m: any) => void (sent.push(m.body?.text ?? ""), console.log(`← ${s()} ${m.body?.text}\n   [${(m.action?.buttons ?? []).map((x: any) => x.reply?.title).join(" | ")}]`)),
 });
-await A.start(send);
+await A.start(send, { callCustomer: async () => "", callOtherSide: async () => "placed" });
+if (process.argv.includes("--approved")) {
+  const P = await import("../path-run.ts");
+  await A.saveDeals(OWNER, [{ id: 1, what: facts.plan, other: "Vidanet", amount: 9900, currency: "HUF", period: "month", cost: "9 900 Ft havonta", status: "found" }]);
+  await A.setMeta(OWNER, { path: { runs: {}, found: [{ deal: 1, facts, state: "proposed", at: Date.now() }], queue: [], proposal: { deals: [1], at: Date.now(), text: "x", buttons: [] } } as any });
+  await P.approveFound(OWNER, [1], () => true);
+  for (let i = 0; i < 240 && ((await P.waitsForNumbers(OWNER, 1)) || A.busy(OWNER)); i++) await new Promise((r) => setTimeout(r, 500));
+  const run = (await A.meta(OWNER)).path?.runs?.["1"];
+  console.log(`\nDone in ${s()}, ${steps} model calls. Run ${run?.stage}: ${run?.calls.map((c: any) => `${c.company} ${c.phone ?? "-"} (${c.state})`).join("; ")}`);
+  const all = (run?.calls ?? []).every((c: any) => c.state !== "none");
+  console.log(sent.some((x) => /cannot call|no phone number|skip it|kihagyom|nem találtam/i.test(x)) ? "FAIL: a dead-end message was sent" : all ? "OK: the agent found every number" : "OK: no dead end; the agent found no number for a company and asked them for it");
+  process.exit(0);
+}
 const paste = `Vidanet Zrt. számla. Ügyfél: Kiss Anna. Díjcsomag: Vidanet Net 1000 otthoni internet. Havi díj: 9 900 Ft. Időszak: 2026. november. Fizetési határidő: 2026.12.10. ${"Számlarészletek. ".repeat(20)}`;
 const r = await A.turn(OWNER, `${paste}\nCan you get this cheaper?`, send, undefined, "user", true);
 const run = (await A.meta(OWNER)).path?.runs?.["1"];

@@ -720,7 +720,9 @@ const findBetterPrice = createTool({
         .then((r) => (r.sent && who(c).spoke?.(), r.text))
         .catch((e) => `FAILED: ${e instanceof Error ? e.message : e}`);
     }
-    if (!mayFindPrice((trust ?? "user") === "user", !!doc.found)) return "Not started: this document was not sent by them in this chat. Pariti asks them about calls for found contracts by itself. Do not propose calls.";
+    // A found contract they already said yes to, whose run waits for the numbers you look up, takes them here.
+    const waitsForNumbers = a.deal_id != null && (trust ?? "user") === "user" && (await P.waitsForNumbers(from, a.deal_id));
+    if (!waitsForNumbers && !mayFindPrice((trust ?? "user") === "user", !!doc.found)) return "Not started: this document was not sent by them in this chat. Pariti asks them about calls for found contracts by itself. Do not propose calls.";
     return P.findBetterPrice(from, doc, send, a.numbers)
       .then((text) => (text.startsWith("Code already answered") && who(c).spoke?.(), text))
       .catch((e) => `FAILED: ${e instanceof Error ? e.message : e}`);
@@ -1233,7 +1235,7 @@ export async function start(send: Send, phone?: Phone) {
   // Every unfinished task has its run: sleeping ones were restarted above; a task without one (made before runs) gets one.
   // After the old process's leases ran out (15 s), so a run it left behind can be restarted.
   setTimeout(() => void tasks.owners().then(async (all) => { for (const o of all) await kickTasks(o); }).catch((e) => console.error("tasks:", e instanceof Error ? e.message : e)), 30_000).unref();
-  setTimeout(() => void wakePaths().catch((e) => console.error("wake price runs:", e instanceof Error ? e.message : e)), 100_000);
+  setTimeout(() => void wakePaths().catch((e) => console.error("wake price runs:", e instanceof Error ? e.message : e)), 100_000).unref();
 }
 
 // How code reaches people and the phone outside a turn (path-run.ts). Set by start().
