@@ -134,8 +134,8 @@ const asked = new Map<string, { brief: Brief; p: Placed; owner: string; at: numb
 const summaries = new Map<string, string>(); // a customer call's report_outcome summary, until the call ends
 const outcomes = new Map<string, any>(); // every call's report_outcome arguments, until the call ends (kept with its record)
 
-async function ring(brief: Brief, via: "phone" | "whatsapp" | "mock", p: Placed, owner = "", mock?: { provider: string; instructions: string }, deal?: number) {
-  if (via !== "mock") await outboundPolicy.reserve(brief.to, owner || digits(brief.to));
+async function ring(brief: Brief, via: "phone" | "whatsapp" | "mock", p: Placed, owner = "", mock?: { provider: string; instructions: string }, deal?: number, approvedCallback = false) {
+  if (via !== "mock") await outboundPolicy.reserve(brief.to, owner || digits(brief.to), "call", approvedCallback);
   // A negotiation call carries its customer (and its deal, when known) in the ref, so its result still reaches them
   // after a restart and its record is stored with the deal (calls.ts dealOf).
   // A call of a price run also carries its tag, so its result reaches the run after a restart (voiceTool).
@@ -184,7 +184,7 @@ async function viaWhatsapp(brief: Brief, p: Placed, owner = digits(brief.to)): P
   const text = brief.inbound
     ? "Pariti, your AI agent, would like to call you here on WhatsApp for a short call about your bills and contracts."
     : `${brief.customer} asked Pariti, an AI assistant, to talk to you about: ${brief.job} May it call you here on WhatsApp?`;
-  await outboundPolicy.reserve(brief.to, owner);
+  await outboundPolicy.reserve(brief.to, owner, "permission");
   try {
     await graph("messages", { recipient_type: "individual", to, type: "interactive", interactive: { type: "call_permission_request", action: { name: "call_permission_request" }, body: { text } } });
   } catch (e) {
@@ -334,7 +334,7 @@ app.post("/meta", async (c) => {
     if (Date.now() - o.at > 15 * 60_000) continue;
     if (r.yes && Date.now() - (lastRung.get(r.from) ?? 0) < 90_000) continue; // already called them meanwhile
     if (r.yes) lastRung.set(r.from, Date.now());
-    if (r.yes) ring(o.brief, "whatsapp", o.p, o.brief.inbound ? "" : o.owner).catch((e) => o.p.report(e instanceof Error ? e.message : "The call could not start."));
+    if (r.yes) ring(o.brief, "whatsapp", o.p, o.brief.inbound ? "" : o.owner, undefined, undefined, true).catch((e) => o.p.report(e instanceof Error ? e.message : "The call could not start."));
     else o.p.report("They declined the call on WhatsApp.");
   }
   metaFailures(b); // a message Meta could not deliver, e.g. outside the 24-hour window
