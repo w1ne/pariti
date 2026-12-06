@@ -1,7 +1,7 @@
 // Channel glue: WhatsApp messages in from Meta and out, bills forwarded by email, the settings link, Google sign-in.
 // The agent itself, its memory and its tools are in agent.ts (Mastra).
 
-import { createHmac } from "node:crypto";
+import { createHmac, timingSafeEqual } from "node:crypto";
 import { GoogleGenAI } from "@google/genai";
 import PostalMime from "postal-mime";
 import { notify } from "./push.ts";
@@ -179,9 +179,14 @@ export function metaFailures(b: any) {
       }
 }
 
+// A webhook is Meta's only when signed with the app secret. Without the secret nothing is accepted: anyone could
+// otherwise post a message "from" any number and run the agent as that person.
 export function metaSigned(raw: string, signature: string) {
-  if (!env("META_APP_SECRET")) return true;
-  return "sha256=" + createHmac("sha256", env("META_APP_SECRET")).update(raw).digest("hex") === signature;
+  const secret = env("META_APP_SECRET");
+  if (!secret) return false;
+  const want = Buffer.from("sha256=" + createHmac("sha256", secret).update(raw).digest("hex"));
+  const got = Buffer.from(signature);
+  return got.length === want.length && timingSafeEqual(got, want);
 }
 
 // One call to Meta's Graph API for our number. Throws Meta's own message on refusal.
