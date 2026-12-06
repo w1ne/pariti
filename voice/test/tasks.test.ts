@@ -4,18 +4,42 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 process.env.DATA_DIR ??= mkdtempSync(join(tmpdir(), "pariti-tasks-data-"));
-const { taskStore, runDue, backoff, MAX_ATTEMPTS } = await import("../tasks.ts");
+const { taskStore, taskFlow, kick, stopRuns, checkTurn, backoff, MAX_ATTEMPTS } = await import("../tasks.ts");
+const { Mastra } = await import("@mastra/core");
+const { LibSQLStore } = await import("@mastra/libsql");
 
-const store = () => taskStore(mkdtempSync(join(tmpdir(), "pariti-tasks-")));
+const store = (dir = mkdtempSync(join(tmpdir(), "pariti-tasks-"))) => taskStore(dir);
 const A = "36201234567";
 const B = "36209876543";
 const MIN = 60_000;
-// A turn that records what woke whom, and finishes when told.
-function turns() {
-  const seen: { owner: string; text: string; trust: string }[] = [];
-  return { seen, turn: async (owner: string, text: string, trust: string) => void seen.push({ owner, text, trust }) };
+type Store = ReturnType<typeof store>;
+type Seen = { owner: string; text: string; trust: string };
+// The task runs on Mastra with LibSQL in `dir`, like the server; `turn` stands in for a turn of the agent.
+function runs(dir: string, s: Store, turn: (t: Seen, n: number) => unknown, o: { backoff?: number; leaseTtlMs?: number } = {}) {
+  const seen: Seen[] = [];
+  const flow = taskFlow(s, {
+    turn: async (owner, text, trust) => {
+      const t = { owner, text, trust };
+      seen.push(t);
+      await turn(t, seen.length);
+    },
+    backoff: () => o.backoff ?? 30,
+    leaseTtlMs: o.leaseTtlMs,
+  });
+  const mastra = new Mastra({ storage: new LibSQLStore({ id: "t", url: `file:${dir}/pariti.db` }), workflows: { taskRuns: flow }, logger: false, recovery: { workflowScanIntervalMs: 300, workflowGraceMs: 100 } });
+  const get = () => mastra.getWorkflow("taskRuns") as typeof flow;
+  const status = async () => {
+    const { runs } = await get().listWorkflowRuns({});
+    return (runs as { snapshot: any }[]).map((r) => (typeof r.snapshot === "string" ? JSON.parse(r.snapshot) : r.snapshot).status);
+  };
+  return { mastra, seen, kick: (owner: string) => kick(s, get, owner), stop: (owner: string) => stopRuns(get, owner), status };
 }
-const pass = async (s: ReturnType<typeof store>, t: ReturnType<typeof turns>, now: number, busy = (_: string) => false) => Promise.all(await runDue(s, { turn: t.turn, busy }, now));
+async function until(what: string, f: () => Promise<boolean> | boolean, ms = 10_000) {
+  for (const end = Date.now() + ms; Date.now() < end; await new Promise((r) => setTimeout(r, 20))) if (await f()) return;
+  assert.fail(`timed out waiting: ${what}`);
+}
+const dir = () => mkdtempSync(join(tmpdir(), "pariti-taskrun-"));
+const past = () => Date.now() - 10 * MIN; // a task made then is due now
 
 test("a task belongs to its owner: add, update, list, and only live ones by default", async () => {
   const s = store();
@@ -44,78 +68,182 @@ test("forgetting a deal drops its tasks; erasing the account removes them", asyn
   assert.equal((await s.list(A, true)).length, 0);
 });
 
-test("the loop wakes open tasks that are due, and nothing else", async () => {
-  const s = store();
-  const now = 1_000_000;
-  const due = await s.add(A, { what: "Take the offer" }, now - 5 * MIN);
-  await s.add(B, { what: "Not yet" }, now); // due in 2 minutes
-  const waiting = await s.add(A, { what: "Waits for them" }, now - 5 * MIN);
-  await s.update(A, waiting.id, { status: "waiting_customer" });
-  const t = turns();
-  await pass(s, t, now);
-  assert.equal(t.seen.length, 1);
-  assert.equal(t.seen[0].owner, A);
-  assert.match(t.seen[0].text, new RegExp(`Task #${due.id} is still open: Take the offer`));
-  assert.equal(t.seen[0].trust, "user");
+test("a task's run acts, sleeps the backoff while it is open, acts again, and ends when it is done", async () => {
+  const d = dir();
+  const s = store(d);
+  const task = await s.add(A, { what: "Take the DK Hosting offer" }, past());
+  const r = runs(d, s, async (_t, n) => n === 2 && void (await s.update(A, task.id, { status: "done" })));
+  await r.kick(A);
+  await until("the run ends", async () => (await r.status()).includes("success"));
+  assert.equal(r.seen.length, 2);
+  assert.match(r.seen[0].text, new RegExp(`Task #${task.id} is still open: Take the DK Hosting offer`));
+  assert.equal(r.seen[0].trust, "user");
+  assert.equal((await s.get(A, task.id))!.attempts, 2);
+  await r.kick(A); // done: no new run
+  assert.deepEqual(await r.status(), ["success"]);
 });
 
-test("backoff grows with each wake; after the last try it waits for the person, who is told", async () => {
-  const s = store();
-  let now = 0;
-  const task = await s.add(A, { what: "Take the offer" }, now);
-  const t = turns();
-  const gaps: number[] = [];
-  for (let i = 0; i < MAX_ATTEMPTS; i++) {
-    now = (await s.get(A, task.id))!.next_at;
-    await pass(s, t, now - 1); // not yet due
-    assert.equal(t.seen.length, i);
-    await pass(s, t, now);
-    assert.equal(t.seen.length, i + 1);
-    const next = (await s.get(A, task.id))!;
-    assert.equal(next.attempts, i + 1);
-    gaps.push(next.next_at - now);
-  }
-  assert.ok(gaps.every((g, i) => i === 0 || g >= gaps[i - 1]), `gaps grow: ${gaps}`);
-  await pass(s, t, (await s.get(A, task.id))!.next_at);
+test("after the last try the task waits for the person, who is told; the run is suspended, not woken again", async () => {
+  const d = dir();
+  const s = store(d);
+  const task = await s.add(A, { what: "Take the offer" }, past());
+  const r = runs(d, s, () => {});
+  await r.kick(A);
+  await until("the run is suspended", async () => (await r.status()).includes("suspended"));
+  assert.equal(r.seen.length, MAX_ATTEMPTS + 1);
+  assert.match(r.seen.at(-1)!.text, /still not done after 5 tries/);
   assert.equal((await s.get(A, task.id))!.status, "waiting_customer");
-  assert.match(t.seen.at(-1)!.text, /still not done after 5 tries/);
-  await pass(s, t, now + 365 * 86400_000);
-  assert.equal(t.seen.length, MAX_ATTEMPTS + 1); // waiting: never woken again by the loop
-  // They answer and it is open again: the backoff starts over.
-  const r = await s.update(A, task.id, { status: "open" }, now);
-  assert.equal(r?.attempts, 0);
-  assert.equal(r?.next_at, now + backoff(0));
+  await r.kick(A); // still waiting: it stays suspended, nobody is woken
+  await new Promise((x) => setTimeout(x, 150));
+  assert.equal(r.seen.length, MAX_ATTEMPTS + 1);
+  // They answer and it is open again: the run goes on, with the backoff from the start.
+  const again = await s.update(A, task.id, { status: "open" });
+  assert.equal(again?.attempts, 0);
+  assert.equal(again?.next_at, again!.updated_at + backoff(0));
+  await r.kick(A);
+  await until("woken again", () => r.seen.length === MAX_ATTEMPTS + 2);
+  assert.match(r.seen.at(-1)!.text, /is still open/);
+  await s.update(A, task.id, { status: "dropped" }); // the run ends at its next round
 });
 
-test("never two turns for the same person: one task per pass, none while their turn runs", async () => {
-  const s = store();
-  const now = 10 * MIN;
-  await s.add(A, { what: "First" }, 0);
-  await s.add(A, { what: "Second" }, 0);
-  await s.add(B, { what: "Theirs" }, 0);
-  const t = turns();
-  await pass(s, t, now, (o) => o === B); // B is in a turn
-  assert.deepEqual(t.seen.map((x) => x.owner), [A]);
-  // A task turn still running: a later pass does not start another one for that person, even for another task.
-  const s2 = store();
-  await s2.add(A, { what: "Slow one" }, 0);
-  let finish!: () => void;
-  const started = await runDue(s2, { turn: () => new Promise<void>((r) => (finish = r)), busy: () => false }, now);
-  assert.equal(started.length, 1);
-  await s2.add(A, { what: "Another" }, 0);
-  const again = turns();
-  await pass(s2, again, now + 1);
-  assert.equal(again.seen.length, 0);
-  finish();
-  await Promise.all(started);
-  await pass(s2, again, now + 2);
-  assert.deepEqual(again.seen.map((x) => x.text.includes("Another")), [true]);
+test("waiting for the other side suspends the run; their answer resumes it, and it goes on until done", async () => {
+  const d = dir();
+  const s = store(d);
+  const task = await s.add(A, { what: "Get the new price from the provider", trust: "untrusted" }, past());
+  const r = runs(d, s, async (_t, n) => void (await s.update(A, task.id, { status: n === 1 ? "waiting_other_side" : "done" })));
+  await r.kick(A);
+  await until("suspended", async () => (await r.status()).includes("suspended"));
+  assert.equal(r.seen.length, 1);
+  assert.equal(r.seen[0].trust, "untrusted"); // a task from outside content keeps that turn's limits
+  await s.answered(B); // someone else's answer changes nothing
+  await r.kick(A);
+  await new Promise((x) => setTimeout(x, 150));
+  assert.equal(r.seen.length, 1);
+  await s.answered(A);
+  assert.equal((await s.get(A, task.id))!.status, "open");
+  await r.kick(A);
+  await until("the run ends", async () => (await r.status()).includes("success"));
+  assert.equal(r.seen.length, 2);
+  assert.equal((await s.list(A, true)).length, 1);
 });
 
-test("a task opened by outside content keeps that turn's limits", async () => {
+test("a suspended run is resumed after a restart, from storage", async () => {
+  const d = dir();
+  const s = store(d);
+  const task = await s.add(A, { what: "Cancel the gym" }, past());
+  const before = runs(d, s, async () => void (await s.update(A, task.id, { status: "waiting_customer" })));
+  await before.kick(A);
+  await until("suspended", async () => (await before.status()).includes("suspended"));
+  // A new process: a new Mastra and store on the same file.
+  const s2 = store(d);
+  const after = runs(d, s2, async () => void (await s2.update(A, task.id, { status: "done" })));
+  await s2.update(A, task.id, { status: "open" }); // they answered
+  await after.kick(A);
+  await until("the run ends", async () => (await after.status()).includes("success"));
+  assert.equal(before.seen.length, 1);
+  assert.equal(after.seen.length, 1);
+});
+
+test("a run sleeping when its process stopped is taken over and goes on at the next round", async () => {
+  const d = dir();
+  const s = store(d);
+  const task = await s.add(A, { what: "Find a cheaper phone plan" }, past());
+  // The first process acts once, starts the sleep, and dies.
+  const child = `
+    const { taskStore, taskFlow, kick } = await import(${JSON.stringify(new URL("../tasks.ts", import.meta.url).pathname)});
+    const { Mastra } = await import("@mastra/core");
+    const { LibSQLStore } = await import("@mastra/libsql");
+    const s = taskStore(${JSON.stringify(d)});
+    const flow = taskFlow(s, { turn: async () => { setTimeout(() => process.exit(0), 300); }, backoff: () => 2000, leaseTtlMs: 600 });
+    const m = new Mastra({ storage: new LibSQLStore({ id: "t", url: "file:${d}/pariti.db" }), workflows: { taskRuns: flow }, logger: false });
+    await kick(s, () => m.getWorkflow("taskRuns"), "${A}");
+    setTimeout(() => process.exit(1), 10000);`;
+  const { execFileSync } = await import("node:child_process");
+  execFileSync(process.execPath, ["--input-type=module", "-e", child], { cwd: new URL("..", import.meta.url).pathname, stdio: "inherit" });
+  assert.equal((await s.get(A, task.id))!.attempts, 1);
+  const after = runs(d, s, async () => void (await s.update(A, task.id, { status: "done" })), { leaseTtlMs: 600 });
+  await after.mastra.startWorkers();
+  void after.mastra.restartAllActiveWorkflowRuns();
+  await until("the run ends", async () => (await after.status()).includes("success"), 20_000);
+  assert.equal(after.seen.length, 1);
+  assert.equal((await s.get(A, task.id))!.attempts, 2);
+  await after.mastra.stopWorkers();
+});
+
+test("a task made before runs existed gets one; a task never gets two", async () => {
+  const d = dir();
+  const s = store(d);
+  const t = await s.add(A, { what: "Old task" }, past());
+  const r = runs(d, s, async () => void (await s.update(A, t.id, { status: "done" })));
+  await Promise.all([r.kick(A), r.kick(A), r.kick(`+${A}`)]);
+  await until("the run ends", async () => (await r.status()).includes("success"));
+  assert.equal((await r.status()).length, 1);
+  assert.equal(r.seen.length, 1);
+});
+
+test("erasing their account stops their task runs", async () => {
+  const d = dir();
+  const s = store(d);
+  const t = await s.add(A, { what: "Cancel the gym" }, past());
+  const r = runs(d, s, async () => void (await s.update(A, t.id, { status: "waiting_customer" })));
+  await r.kick(A);
+  await until("suspended", async () => (await r.status()).includes("suspended"));
+  await s.removeOwner(A);
+  await r.stop(A);
+  assert.deepEqual(await r.status(), ["canceled"]);
+});
+
+// --- The completion check after a turn the person started. ---
+const seenTurn = (o: Partial<Parameters<typeof checkTurn>[2]> = {}) => ({ owner: A, person: true, trust: "user", said: "Take over DK Hosting, why are you waiting?", did: ['track_deal({"id":3}) -> "Saved."'], replies: ["Updated your DK Hosting deal."], ...o });
+function asker(answer: { missed: string[]; reopen: number[] }) {
+  const prompts: string[] = [];
+  return { prompts, ask: async (p: string) => (prompts.push(p), answer) };
+}
+
+test("the check opens a task for a request the turn left behind, in their words", async () => {
   const s = store();
-  await s.add(A, { what: "Reply to the provider", trust: "untrusted" }, 0);
-  const t = turns();
-  await pass(s, t, 10 * MIN);
-  assert.equal(t.seen[0].trust, "untrusted");
+  const a = asker({ missed: ["Take over DK Hosting"], reopen: [] });
+  const r = await checkTurn(s, a.ask, seenTurn());
+  assert.equal(r.opened.length, 1);
+  const [t] = await s.list(A);
+  assert.equal(t.what, "Take over DK Hosting");
+  assert.equal(t.status, "open");
+  assert.match(a.prompts[0], /Take over DK Hosting, why are you waiting\?/);
+  assert.match(a.prompts[0], /track_deal/);
+  assert.match(a.prompts[0], /Updated your DK Hosting deal/);
+});
+
+test("the check opens nothing when the model finds nothing left, and sees the open tasks", async () => {
+  const s = store();
+  await s.add(A, { what: "Cancel the gym" });
+  const a = asker({ missed: [], reopen: [] });
+  const r = await checkTurn(s, a.ask, seenTurn());
+  assert.equal(r.opened.length, 0);
+  assert.equal((await s.list(A)).length, 1);
+  assert.match(a.prompts[0], /Cancel the gym/);
+});
+
+test("the check opens again a waiting task their message lets go on, and only theirs", async () => {
+  const s = store();
+  const w = await s.add(A, { what: "Take the DK Hosting offer", status: "waiting_customer" });
+  const other = await s.add(B, { what: "Not theirs", status: "waiting_customer" });
+  await checkTurn(s, asker({ missed: [], reopen: [w.id, other.id, 999] }).ask, seenTurn());
+  assert.equal((await s.get(A, w.id))!.status, "open");
+  assert.equal((await s.get(B, other.id))!.status, "waiting_customer");
+});
+
+test("the check never runs for turns of outside content, Pariti's own wakes, or with TASK_CHECK=0", async () => {
+  const s = store();
+  const a = asker({ missed: ["Something"], reopen: [] });
+  await checkTurn(s, a.ask, seenTurn({ trust: "untrusted" })); // an email, a Drive file, the other side's call
+  await checkTurn(s, a.ask, seenTurn({ trust: "memory" }));
+  await checkTurn(s, a.ask, seenTurn({ person: false })); // a follow-up or a task wake
+  process.env.TASK_CHECK = "0";
+  try {
+    await checkTurn(s, a.ask, seenTurn());
+  } finally {
+    delete process.env.TASK_CHECK;
+  }
+  assert.equal(a.prompts.length, 0);
+  assert.equal((await s.list(A)).length, 0);
 });

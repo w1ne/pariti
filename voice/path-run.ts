@@ -310,7 +310,7 @@ const batchDeps = (send: A.Send): BatchDeps => ({
     if (text) await A.told(owner, text, true);
   },
   turn: (owner, caption) =>
-    A.turn(owner, `[They wrote this together with the file(s) they sent. Code already read the file(s) and sent them the result with buttons: do not call check_document or find_better_price for them.]\n${caption}`, send),
+    A.turn(owner, `[They wrote this together with the file(s) they sent. Code already read the file(s) and sent them the result with buttons: do not call check_document or find_better_price for them.]\n${caption}`, send, undefined, "user", true),
 });
 export const sentDocuments = (owner: string, docs: SentDoc[], send: A.Send) => handleDocuments(owner, docs, batchDeps(send));
 export const sayReading = async (owner: string, by: A.Send) => say(owner, pathText(await lang(owner)).reading, by);

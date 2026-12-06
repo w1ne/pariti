@@ -1,8 +1,12 @@
 // Durable tasks: a request of the person that the agent could not finish in one turn. A task stays until its outcome
-// is reached or the person drops it. Open tasks are woken by a loop in the server (runDue, every minute) with backoff,
-// so a request never silently stops when a turn of the model ends without acting. waiting_* says who must act next.
+// is reached or the person drops it. The tasks table is the visible list and says where each one stands; a Mastra
+// workflow run per task (taskFlow) wakes the agent about it with backoff while it is open, and is suspended while it
+// waits for someone, so a request never silently stops when a turn of the model ends without acting.
 
 import { createClient } from "@libsql/client";
+import { Agent } from "@mastra/core/agent";
+import { createStep, createWorkflow } from "@mastra/core/workflows";
+import { z } from "zod";
 
 export const TASK_STATUSES = ["open", "waiting_customer", "waiting_other_side", "done", "dropped"] as const;
 export type TaskStatus = (typeof TASK_STATUSES)[number];
@@ -14,8 +18,8 @@ export type Task = {
   status: TaskStatus;
   deal_id: number | null;
   note: string;
-  attempts: number; // wakes by the loop since it was last (re)opened
-  next_at: number; // ms; when the loop wakes it next, while open
+  attempts: number; // wakes since it was last (re)opened
+  next_at: number; // ms; when it is woken next, while open (the run's own time is in its workflow)
   trust: TaskTrust; // of the turn that opened it: a task from outside content keeps that turn's tool limits
   created_at: number;
   updated_at: number;
@@ -70,7 +74,7 @@ export function taskStore(dir: string) {
       await db.execute({ sql: "UPDATE tasks SET status = ?, note = ?, deal_id = ?, attempts = ?, next_at = ?, updated_at = ? WHERE id = ? AND owner = ?", args: [next.status, next.note, next.deal_id, next.attempts, next.next_at, now, id, digits(owner)] });
       return next;
     },
-    // The loop woke it: one more attempt, and the next wake later.
+    // It was woken: one more attempt, and the next wake later.
     async attempted(id: number, now = Date.now()) {
       await ready;
       const { rows } = await db.execute({ sql: "SELECT attempts FROM tasks WHERE id = ?", args: [id] });
@@ -83,11 +87,16 @@ export function taskStore(dir: string) {
       const { rows } = await db.execute({ sql: `SELECT * FROM tasks WHERE owner = ?${all ? "" : " AND status IN ('open', 'waiting_customer', 'waiting_other_side')"} ORDER BY id`, args: [digits(owner)] });
       return rows.map(row);
     },
-    // Open tasks whose time came, oldest first.
-    async due(now = Date.now()) {
+    // Whose tasks are not finished: at a start, each gets its runs checked (kick).
+    async owners() {
       await ready;
-      const { rows } = await db.execute({ sql: "SELECT * FROM tasks WHERE status = 'open' AND next_at <= ? ORDER BY next_at, id", args: [now] });
-      return rows.map(row);
+      const { rows } = await db.execute("SELECT DISTINCT owner FROM tasks WHERE status IN ('open', 'waiting_customer', 'waiting_other_side')");
+      return rows.map((r) => String(r.owner));
+    },
+    // The other side answered (a call with them ended, they wrote back): what waited for them is open again, and the
+    // turn that handles the answer decides anew where each one stands.
+    async answered(owner: string, now = Date.now()) {
+      for (const t of await s.list(owner)) if (t.status === "waiting_other_side") await s.update(owner, t.id, { status: "open" }, now);
     },
     async dropDeal(owner: string, dealId: number, now = Date.now()) {
       await ready;
@@ -115,25 +124,131 @@ export function wakeText(t: Task) {
   return `[Task #${t.id} is still open: ${t.what}.${note} Nobody wrote; this is their own earlier request. Do the next step now with your tools, then tell them briefly what you did. If it is finished, set it done with the task tool; if someone else must act first, set waiting_customer or waiting_other_side with a note.]`;
 }
 
-// One pass of the loop: wake every open task that is due, at most one per person, never while a turn of that person
-// runs (their turn sees the task anyway). After MAX_ATTEMPTS wakes the task waits for the person, who is told why.
-type Deps = { turn: (owner: string, text: string, trust: TaskTrust) => Promise<unknown>; busy: (owner: string) => boolean };
-const running = new Set<string>();
-export async function runDue(store: TaskStore, d: Deps, now = Date.now()) {
-  const started: Promise<unknown>[] = [];
-  for (const t of await store.due(now)) {
-    if (running.has(t.owner) || d.busy(t.owner)) continue;
-    running.add(t.owner);
-    if (t.attempts >= MAX_ATTEMPTS) await store.update(t.owner, t.id, { status: "waiting_customer" }, now);
-    else await store.attempted(t.id, now);
-    const text = wakeText(t);
-    console.log(`task #${t.id} for …${t.owner.slice(-4)} ${t.attempts >= MAX_ATTEMPTS ? "goes to them after" : "woken, attempt"} ${Math.min(t.attempts + 1, MAX_ATTEMPTS)}`);
-    started.push(
-      Promise.resolve()
-        .then(() => d.turn(t.owner, text, t.trust))
-        .catch((e) => console.error(`task #${t.id}:`, e instanceof Error ? e.message : e))
-        .finally(() => running.delete(t.owner)),
-    );
-  }
-  return started;
+// --- The run of one task: wait, act, and again while it is open. ---
+// Each round sleeps until `at`, then acts: one turn of the agent about the task. Then the task's status in the table
+// decides: done or dropped ends the run; waiting_* suspends it until kick resumes it after something happened; open
+// sleeps the backoff and acts again. After MAX_ATTEMPTS wakes the task waits for the person, who is told why.
+// The runs are in Mastra's storage (LibSQL): sleeping and suspended runs survive a restart (Mastra restarts the active
+// ones; kick resumes suspended ones and starts a run for a live task that has none).
+const Round = z.object({ owner: z.string(), id: z.number(), at: z.number(), end: z.boolean() });
+type Round = z.infer<typeof Round>;
+export type TaskTurn = (owner: string, text: string, trust: TaskTrust) => Promise<unknown>;
+export const TASK_FLOW = "taskFlow";
+
+// backoff and leaseTtlMs (how soon a run of a stopped process is taken over) are for tests.
+export function taskFlow(store: TaskStore, d: { turn: TaskTurn; backoff?: (attempts: number) => number; leaseTtlMs?: number }) {
+  const wait = d.backoff ?? backoff;
+  const act = createStep({
+    id: "act",
+    inputSchema: Round,
+    outputSchema: Round,
+    resumeSchema: z.object({}).passthrough(),
+    execute: async ({ inputData, resumeData, suspend }) => {
+      const { owner, id } = inputData;
+      // Where the task stands now: the run follows the table.
+      const settle = async (): Promise<Round> => {
+        const t = await store.get(owner, id);
+        if (!t || !LIVE.includes(t.status)) return { owner, id, at: 0, end: true };
+        if (t.status !== "open") return (await suspend({ status: t.status })) as never;
+        return { owner, id, at: Date.now() + wait(t.attempts), end: false };
+      };
+      const t = await store.get(owner, id);
+      // Resumed after an event (its own turn already ran): no turn now; open goes on after the backoff.
+      if (!t || t.status !== "open" || resumeData) return settle();
+      if (t.attempts >= MAX_ATTEMPTS) await store.update(owner, id, { status: "waiting_customer" });
+      else await store.attempted(id);
+      console.log(`task #${id} for …${owner.slice(-4)} ${t.attempts >= MAX_ATTEMPTS ? "goes to them after" : "woken, attempt"} ${Math.min(t.attempts + 1, MAX_ATTEMPTS)}`);
+      await d.turn(owner, wakeText(t), t.trust).catch((e) => console.error(`task #${id}:`, e instanceof Error ? e.message : e));
+      return settle();
+    },
+  });
+  const round = createWorkflow({ id: "task-round", inputSchema: Round, outputSchema: Round })
+    .sleepUntil(async ({ inputData }) => new Date(inputData.at))
+    .then(act)
+    .commit();
+  return createWorkflow({ id: "task", inputSchema: Round, outputSchema: Round, ...(d.leaseTtlMs && { options: { leaseTtlMs: d.leaseTtlMs } }) })
+    .dountil(round, async ({ inputData }) => inputData.end)
+    .commit();
+}
+export type TaskFlow = ReturnType<typeof taskFlow>;
+
+// Every live task of this person has a run, and a suspended run whose task no longer waits goes on. Called after every
+// turn and at a start; cheap (no model call). One at a time per person, so a task never gets two runs.
+const ACTIVE = ["running", "waiting", "pending", "suspended"];
+const kicking = new Map<string, Promise<unknown>>();
+export function kick(store: TaskStore, flow: () => TaskFlow, owner: string, now = Date.now()) {
+  const k = owner.replace(/\D/g, "");
+  const p = (kicking.get(k) ?? Promise.resolve())
+    .catch(() => {})
+    .then(async () => {
+      const live = await store.list(k);
+      if (!live.length) return;
+      const { runs } = await flow().listWorkflowRuns({ resourceId: k });
+      for (const t of live) {
+        const mine = (runs as { runId: string; snapshot: any }[])
+          .map((r) => ({ runId: r.runId, snap: typeof r.snapshot === "string" ? JSON.parse(r.snapshot) : r.snapshot }))
+          .filter((r) => r.snap?.context?.input?.id === t.id && ACTIVE.includes(r.snap?.status));
+        if (!mine.length) {
+          const run = await flow().createRun({ resourceId: k });
+          await run.startAsync({ inputData: { owner: k, id: t.id, at: Math.max(t.next_at, now), end: false } });
+          continue;
+        }
+        if (t.status !== "open") continue; // still waiting: the suspended run stays suspended
+        for (const r of mine.filter((x) => x.snap.status === "suspended")) {
+          const run = await flow().createRun({ runId: r.runId, resourceId: k });
+          // Not awaited: a resumed run goes on to its next sleep (hours) before it settles.
+          void run.resume({ resumeData: {} }).catch((e: unknown) => console.error(`task #${t.id} resume:`, e instanceof Error ? e.message : e));
+        }
+      }
+    });
+  kicking.set(k, p);
+  return p.finally(() => kicking.get(k) === p && kicking.delete(k));
+}
+
+// Their account is erased: their task runs stop.
+export async function stopRuns(flow: () => TaskFlow, owner: string) {
+  const { runs } = await flow().listWorkflowRuns({ resourceId: owner.replace(/\D/g, "") });
+  for (const r of runs as { runId: string }[]) await (await flow().createRun({ runId: r.runId })).cancel().catch(() => {});
+}
+
+// --- After a turn the person started: did they ask for something that is neither done nor a task? ---
+// One cheap model call, after the reply was sent. It sees what they said, what the agent did (tool calls and replies)
+// and their unfinished tasks, and names the requests left behind (opened as tasks, in their words) and the waiting
+// tasks their message lets go on (opened again). Not for turns of outside content or of Pariti's own wakes.
+export const Check = z.object({
+  missed: z.array(z.string()).describe("Each request of theirs that this turn did not finish and that is not among their unfinished tasks, in their words. Empty when none."),
+  reopen: z.array(z.number()).describe("Numbers of their waiting tasks that their message lets go on now (they answered, or asked to go on). Empty when none."),
+});
+export type CheckAnswer = z.infer<typeof Check>;
+export type CheckAsk = (prompt: string) => Promise<CheckAnswer>;
+export type TurnSeen = { owner: string; person: boolean; trust: string; said: string; did: string[]; replies: string[] };
+
+export function checkPrompt(t: TurnSeen, open: Task[]) {
+  return [
+    "You check the work of a personal agent that negotiates bills and contracts for a person. A turn just ended.",
+    `What the person said (a message, or the transcript of a call with them):\n${t.said.slice(-8000)}`,
+    `What the agent did in the turn (tool calls with their results):\n${t.did.join("\n").slice(-6000) || "nothing"}`,
+    `What the agent answered:\n${t.replies.join("\n").slice(-3000) || "nothing"}`,
+    `Their unfinished tasks:\n${taskLines(open) || "none"}`,
+    "A request is finished only when the outcome they asked for is reached; sending a link, saving a deal or saying it will be done is not the outcome. A greeting, a question that was answered, or a piece of information is not a request.",
+    "missed: each request of theirs in what they said that is neither finished in this turn nor already among their unfinished tasks. reopen: their waiting tasks (waiting_customer or waiting_other_side) that what they said lets go on now.",
+  ].join("\n\n");
+}
+
+export async function checkTurn(store: TaskStore, ask: CheckAsk, t: TurnSeen) {
+  if (!t.person || t.trust !== "user" || process.env.TASK_CHECK === "0" || !t.said.trim()) return { opened: [] as Task[], reopened: [] as number[] };
+  const open = await store.list(t.owner);
+  const a = await ask(checkPrompt(t, open));
+  const opened: Task[] = [];
+  for (const what of a.missed.filter((w) => w.trim()).slice(0, 3)) opened.push(await store.add(t.owner, { what, note: "Opened by the check after their turn." }));
+  const reopened: number[] = [];
+  for (const id of a.reopen) if (open.some((x) => x.id === id && x.status !== "open") && (await store.update(t.owner, id, { status: "open" }))) reopened.push(id);
+  if (opened.length || reopened.length) console.log(`task check for …${t.owner.replace(/\D/g, "").slice(-4)}: opened ${opened.map((x) => `#${x.id}`).join(", ") || "none"}, reopened ${reopened.map((x) => `#${x}`).join(", ") || "none"}`);
+  return { opened, reopened };
+}
+
+// The check's model call, through a Mastra agent with structured output.
+export function checkAsk(model: ConstructorParameters<typeof Agent>[0]["model"], providerOptions?: object): CheckAsk {
+  const checker = new Agent({ id: "task-check", name: "Task check", instructions: "Answer only with the structured result.", model });
+  return async (prompt) => (await checker.generate(prompt, { structuredOutput: { schema: Check }, providerOptions: providerOptions as any })).object as CheckAnswer;
 }

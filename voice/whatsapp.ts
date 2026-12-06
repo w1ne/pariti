@@ -335,7 +335,7 @@ export async function whatsapp(p: Record<string, string>, send: Send, phone?: Ph
       await A.clearChat(from);
       return await send(from, "Cleared. Send me the next document.");
     }
-    await A.turn(from, text || "(empty message)", send, phone);
+    await A.turn(from, text || "(empty message)", send, phone, "user", true);
   } catch (e) {
     console.error("whatsapp turn:", e);
     // The AI service failing (busy, over quota) is not shown to the person as raw JSON.
