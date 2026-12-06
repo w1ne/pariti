@@ -13,9 +13,9 @@ test("track_deal asks for no goal for a bill with a price each month: the calls 
   assert.match(r, /^Saved as deal #1\.$/);
 });
 
-test("track_deal still asks for a goal for income and for a deal with no price", async () => {
+test("track_deal only saves: no goal question for income or a deal with no price either (the call asks, rich.ts)", async () => {
   const income = String(await A.voiceAct("000000000000022", "track_deal", { status: "found", other_side: "Client", what: "retainer", amount: 400000, currency: "HUF", period: "month", income: true }, send));
-  assert.match(income, /no goal yet/);
+  assert.match(income, /^Saved as deal #1\.$/);
   const bare = String(await A.voiceAct("000000000000023", "track_deal", { status: "found", other_side: "Gym", what: "membership" }, send));
-  assert.match(bare, /no goal yet/);
+  assert.match(bare, /^Saved as deal #1\.$/);
 });

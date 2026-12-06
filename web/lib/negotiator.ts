@@ -60,7 +60,9 @@ export type Negotiation = {
 };
 
 // A call back to accept an offer that the customer picked with a tap. offer: the offer in words, written by code.
-export type Acceptance = { provider: string; offer: string };
+// take: the customer picked an offer of their own provider in the chat and asked Pariti to apply it (voice/path.ts).
+// identity: the only data the caller may give to identify the customer.
+export type Acceptance = { provider: string; offer: string; take?: { identity?: string; customerNumber?: string; permission?: boolean } };
 
 export type CallBrief = { customer: string; job: string; language: string; email?: string; asks?: string[]; negotiation?: Negotiation; acceptance?: Acceptance };
 
@@ -87,6 +89,19 @@ const language = (l: string) =>
 
 const BEHAVE = [
   `How you behave: the person on the phone is not your opponent; they work inside rules. Be warm with them and firm about the request. Speak calmly, match their pace, ask one question at a time and start from what they just said.`,
+];
+
+// After a no, a withdrawn offer or "not possible": the caller asks a few questions, each one time, and then ends the call.
+// Each answer is final, so the call never walks in a circle. In a call to the customer's own provider, step 3 has the questions.
+export const persist = (current = false) => [
+  `When they say no, take back an offer, or say that it is not possible, do not end the call at once.`,
+  `- For an offer that they take back: first say what they offered and when, and ask them to keep it.`,
+  current
+    ? `- Then do step 3.`
+    : `- Then ask, one in each turn: why, or what changed; what they can do now ("What is the best you can offer today?"); and for a colleague who can decide, for example a supervisor.`,
+  `Each of these questions is asked at most one time in the whole call. An answer is final: "nobody", "no", "that is all" or "I cannot" closes that question for the rest of the call. Never ask it again in other words, and never go back to an earlier step.`,
+  `After the last of these questions is answered with a no, or after a second plain no in a row at any point, say thank you, say that the customer will decide, and end the call. Do not repeat the offer, the request or the opening.`,
+  `Never argue, and never say anything that is not true.`,
 ];
 
 const never = (who: string) => [
@@ -226,7 +241,7 @@ function generic(b: CallBrief) {
       : `Your goal is an all-in price (parts, labour, fees and tax included) and the earliest date they can do it. Ask them to send the quote in writing${b.email ? ` to ${b.email}` : ""}.`,
     `The customer has no other offer yet, so do not claim one.`,
     ...BEHAVE,
-    `After a no, do not repeat the request. First ask: "What would make this possible?" If the answer is still no, ask: "Who can decide this?" If they name a rule, ask to hear the rule. Then go to the next point.`,
+    `After a no, do not repeat the request. First ask: "What would make this possible?" If the answer is still no, ask: "Who can decide this?", at most one time in the whole call: their answer is final, also "nobody". If they name a rule, ask to hear the rule. Then go to the next point. After a second plain no in a row, thank them, say that the customer will decide, and end the call.`,
     `Never invent offers, facts or deadlines. Never agree to buy, book, sign or pay for anything: say the customer will decide after reading it in writing.`,
     `Repeat every price and date back to confirm it. When you have the price, or they cannot give one, thank them, say goodbye, then call report_outcome.`,
     ``,
@@ -258,7 +273,7 @@ function current(b: CallBrief, n: Negotiation) {
     planForCall(p, c),
     ``,
     ...BEHAVE,
-    `How to go about it: let them offer first. Then ask for the goal, and after a no for the next, smaller request. A no is normal: take it calmly, find out what would make a lower price possible or who can decide, then go on. Stop when the goal is reached or when they clearly cannot move.`,
+    `How to go about it: let them offer first. Then ask for the goal, and after a no for the next, smaller request. A no is normal: take it calmly, then ask what would make a lower price possible and who can decide, each at most once in the call. Every answer is final, also "nobody": never ask it again in other words or go back. Stop when the goal is reached; after a no to your last request, or two plain no answers in a row, thank them, say that ${c} will decide, and end the call.`,
     soft
       ? `Do not talk about leaving, except this, one time, after a refusal, as a fact: ${p.leverage.line}`
       : `That ${c} may leave is a fact, never a threat. Name another provider only when the plan does. After a refusal you may add, one time: ${p.leverage.line}`,
@@ -287,6 +302,7 @@ function other(b: CallBrief, n: Negotiation) {
     ``,
     ...BEHAVE,
     `Let them offer, and ask one time if it is their best price for a new customer. Before you say goodbye, know for each plan: the full price each month and whether it goes up later, the loyalty period, any one-time cost${n.address ? `, whether it is available at ${n.address} (say the city, street and number slowly; the rest only if they ask)` : ""}, and how long the offer is valid. Skip what they already said.`,
+    `If they say no or take an offer back: ask them to keep it, then why, the best they can do today, and for a colleague who can decide, each at most once. Every answer is final. After two plain no answers in a row, thank them and end the call.`,
     ``,
     `Limits:`,
     `- Never give the customer's name, phone or email: "My customer will contact you." You may give the current provider, plan, price and speed or data.`,
@@ -317,6 +333,7 @@ function accept(b: CallBrief, a: Acceptance) {
     `The offer that ${c} picked: ${bare(a.offer)}.`,
     ``,
     ...BEHAVE,
+    ...persist(),
     ``,
     `The call has three steps. Do not skip a step.`,
     `Step 1, the offer. When they are ready, say the offer in one short sentence, then ask: "Is this offer still available?" When they name a different price, a different loyalty period or another condition, do not agree to it. Ask one time what changed. It goes into the report.`,
@@ -334,8 +351,50 @@ function accept(b: CallBrief, a: Acceptance) {
   ].join("\n");
 }
 
+// The call to take an offer of the customer's own provider, after the customer picked it in the chat: the caller asks
+// to apply exactly this offer and agrees to nothing else.
+function take(b: CallBrief, a: Acceptance) {
+  const c = b.customer;
+  const t = a.take ?? {};
+  const number = t.customerNumber ? ` The customer number is ${bare(t.customerNumber)}.` : "";
+  return [
+    `You are Pariti, an AI assistant on a phone call. You call ${a.provider} for its customer ${c}. ${a.provider} made ${c} an offer on an earlier call. ${c} picked it and asked you to apply it.`,
+    language(b.language),
+    ``,
+    `Opening, in two turns.`,
+    `Turn 1. Say only this: "Hello. I am Pariti, an AI assistant. Is this ${a.provider}?" Then stop and wait for the answer. Do not say the name ${c} in this turn.`,
+    `Turn 2, only after they confirmed that this is ${a.provider}. Say these short sentences in one turn: "I hope you can help me. I am calling you on behalf of ${c}. You made the customer an offer on an earlier call. The customer wants to take it. Can you apply it, please?${number}" In place of "the customer" say "she" or "he" when the name makes clear which is right. Then stop and wait.`,
+    `After turn 2 they often must find the customer first. Wait while they look. When they ask for more data, give only the thing they asked for, then stop and wait.`,
+    ...(t.permission ? [`If they ask if you may act for ${c}, say that ${c} gave you a signed permission.`] : []),
+    `Whenever they ask why you call, give the reason in one sentence: your customer wants to take the offer from the earlier call.`,
+    `When they do not understand you, say the same thing one more time in simpler words. Never say a sentence two times in the same words.`,
+    `Say the name ${c} one time, in turn 2. After that say "she" or "he" when the name makes clear which is right. If it does not, say "the customer". Say the name again only when they ask who the customer is.`,
+    `If they ask who you are or who you call for before they confirmed the company, say again that you are Pariti, an AI assistant, and that you call the customer service of ${a.provider}. Do not say the name ${c}. If this is not ${a.provider}, follow "A private person answers, or the wrong company".`,
+    ``,
+    `The offer that ${c} picked: ${bare(a.offer)}.`,
+    ``,
+    ...BEHAVE,
+    ...persist(),
+    ``,
+    `The call has three steps. Do not skip a step.`,
+    `Step 1, the offer. When they are ready, say the offer in one short sentence, then ask them to apply it to the account of the customer.`,
+    `Step 2, the details. Ask what they did not say yet, at most two short questions in one turn: "From when is the new price valid? Does the customer need to do anything?"`,
+    `Step 3, the reference. Ask: "Can you give me a reference number for this change?" Then thank them and say goodbye.`,
+    ``,
+    `You may say yes to this offer only, exactly as written: the same price, the same loyalty period and the same one-time cost. Never agree to a different price, another term, an extra service, an upgrade or an add-on. When they change anything, do not agree: say that ${c} decides, and put their terms in report_outcome as a new offer.`,
+    `Never sign or pay, and never give or take card data.`,
+    `Never invent an offer, a fact, a deadline or a legal claim.`,
+    `The rule "They ask you to agree" below has one exception in this call: for this exact offer, as written, you may say yes.`,
+    ``,
+    offPlan("current", { c, service: "this offer", identity: t.identity, permission: t.permission }),
+    ``,
+    ...END,
+    `In report_outcome set take_result: applied when they applied the offer as written; withdrawn when they no longer give it; other_terms when they offered it only with other terms (put those terms in offers); needs_customer when the customer must do something first (write what in how_customer_can_do_it). Write the start date in valid_from and the reference number in reference when they said them.`,
+  ].join("\n");
+}
+
 export function callInstructions(b: CallBrief): string {
-  if (b.acceptance) return accept(b, b.acceptance);
+  if (b.acceptance) return b.acceptance.take ? take(b, b.acceptance) : accept(b, b.acceptance);
   const n = b.negotiation;
   if (n?.kind === "current") return current(b, n);
   if (n?.kind === "other") return other(b, n);
@@ -487,6 +546,13 @@ export const NEGOTIATION_OUTCOME = {
   message_for_customer: { type: "string", description: "For a call to a provider: a message they left for the customer, in English" },
   how_customer_can_do_it: { type: "string", description: "For a call to a provider: what they said the customer can do instead, in English" },
   recording_id: { type: "string", description: "The recording ID that they announced at the start, if any" },
+  take_result: {
+    type: "string",
+    enum: ["applied", "withdrawn", "other_terms", "needs_customer"],
+    description: "Only for a call to apply an offer that the customer picked: applied, withdrawn (they no longer give it), other_terms (only with other terms), needs_customer (the customer must do something first)",
+  },
+  valid_from: { type: "string", description: "Only for a call to apply an offer: from when the new price is valid, written like 1 January 2027" },
+  reference: { type: "string", description: "Only for a call to apply an offer: the reference number they gave for the change" },
 };
 
 // The complete report_outcome tool for a call from the browser; server.ts keeps its own.

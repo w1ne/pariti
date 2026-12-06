@@ -27,6 +27,16 @@ import * as A from "./agent.ts"; // used inside functions only: agent.ts imports
 import type { Deal, Phone, Send } from "./agent.ts";
 import { cardUrl, type Card, type Offer as CardOffer } from "../web/lib/cards.ts";
 import { chatLanguage } from "./language.ts";
+import { startsCalls } from "./path.ts";
+import type { Offer } from "../web/lib/offer.ts";
+
+// Typed questions about the calls that code answers with the status of a running run (path.ts statusText).
+// Exact phrases, case and punctuation ignored; anything else goes to the model.
+export const STATUS_QUESTIONS = ["status", "how is it going", "hows it going", "how's it going", "any news", "update", "hogy áll", "mi a helyzet", "állapot"];
+export const isStatusQuestion = (text: string) => STATUS_QUESTIONS.includes(text.toLowerCase().replace(/[’`]/g, "'").replace(/[?!.,]/g, "").replace(/\s+/g, " ").trim());
+
+// The answer of a tool that was asked for a button to start calls.
+export const CODE_STARTS_CALLS = "FAILED: only code starts calls. Call find_better_price.";
 
 export type Lang = "Hungarian" | "English";
 export type Button = { id: string; title: string };
@@ -42,13 +52,13 @@ type Pending =
   | { kind: "call"; deal: number; to: string; customer: string; at: number }
   | { kind: "path"; deal: number; at: number } // a document the person sent: [Start the calls] [Not now] (path.ts)
   | { kind: "found"; deals: number[]; at: number } // contracts Pariti found: [Yes] [Choose] [Not now], or one row of the list
-  | { kind: "accept"; deal: number; offer: string; to: string; provider?: string; customer?: string; at: number }
+  | { kind: "pick"; deal: number; offers: Offer[]; at: number } // the offers of a price run (path.ts offersView): a row picks one, or "keep"
+  | { kind: "accept"; deal: number; offer: string; to: string; at: number }
   | { kind: "email"; deal?: number; mail: EmailIn; at: number }; // an email from their Gmail: sent only when they tap Send on this exact text
 // An email waiting for their tap: the recipient, subject and text they saw, a saved document to attach as PDF, and the thread when it is a reply.
 export type EmailIn = { to: string; subject: string; text: string; doc?: string; threadId?: string; inReplyTo?: string };
 // An offer as the agent or a call reports it. Amounts come from the other side, never from the model's sums.
-// An offer of a price run (path.ts cardOffer) also carries the company that made it, its number and the words for the call back.
-export type OfferIn = { label: string; detail?: string; amount?: number; lockInMonths?: number | null; permanent?: boolean; company?: string; phone?: string; say?: string };
+export type OfferIn = { label: string; detail?: string; amount?: number; lockInMonths?: number | null; permanent?: boolean };
 export type RichState = {
   pending?: Record<string, Pending>;
   menu?: { ids: string[]; at: number }; // the choices last shown, for a numbered reply
@@ -694,14 +704,14 @@ async function keepOffers(from: string, dealId: number, offers: OfferIn[]) {
 
 // The offers card, then the choice: buttons for two offers, a list for three.
 // keep: the title of the button that declines, for example "Keep what you have".
-export async function showOffers(c: { from: string; lang: Lang; state: RichState; send: Send }, d: Deal | undefined, question: string, offers: OfferIn[], keep?: string) {
+export async function showOffers(c: { from: string; lang: Lang; state: RichState; send: Send }, d: Deal | undefined, question: string, offers: OfferIn[]) {
   const t = T[c.lang];
   if (d) await keepOffers(c.from, d.id, offers);
   const priced = offers.every((o) => o.amount != null);
   // The card picture has room for three offers.
   const pictured =
     !!d && priced && offers.length <= 3 && (await sendCard(c.from, { kind: "offers", ...base(d, c.lang), amount: d.amount, offers: offers.map((o): CardOffer => ({ label: cut(o.label, 24), amount: o.amount!, detail: o.detail, lockInMonths: o.lockInMonths ?? null, permanent: o.permanent })) }, c.send));
-  const m = offerChoice(c.state, c.lang, { deal: d, question, offers, keep });
+  const m = offerChoice(c.state, c.lang, { deal: d, question, offers });
   if (pictured) m.body = `${question}\n${t.offersMore}`;
   await sendRich(c.from, offers.length > 2 ? asList(m, t.offersMore) : m, c.send, c.state, c.lang);
 }
@@ -766,12 +776,11 @@ export async function answer(body: string, c: TapCtx): Promise<boolean> {
 }
 
 // Offers side by side, A, B, C... or neither. Differences against what they pay now come from code.
-// Up to three offers from one call; up to nine from a price run (shown as a list).
-const LETTERS = "ABCDEFGHI";
-export function offerChoice(s: RichState, l: Lang, a: { deal?: Deal; question: string; offers: OfferIn[]; keep?: string }): Extract<Rich, { kind: "buttons" }> {
+const LETTERS = "ABC";
+export function offerChoice(s: RichState, l: Lang, a: { deal?: Deal; question: string; offers: OfferIn[] }): Extract<Rich, { kind: "buttons" }> {
   prune(s);
   const t = T[l];
-  const offers = a.offers.slice(0, a.offers.some((o) => o.company) ? LETTERS.length : 3);
+  const offers = a.offers.slice(0, 3);
   const n = nonce();
   (s.pending ??= {})[n] = { kind: "offer", deal: a.deal?.id, offers, at: Date.now() };
   const lines = offers.map((o, i) => {
@@ -787,13 +796,13 @@ export function offerChoice(s: RichState, l: Lang, a: { deal?: Deal; question: s
     header: a.deal?.demo ? `${t.offerHeader} · ${t.demo}` : t.offerHeader,
     body: [a.question, ...lines].join("\n\n"),
     footer: t.offerFooter,
-    buttons: [...offers.map((o, i) => ({ id: `a:${n}:${LETTERS[i]}`, title: `${LETTERS[i]}: ${o.amount != null ? price(o.amount, a.deal?.currency, l) : o.label}` })), { id: `a:${n}:no`, title: a.keep ?? t.decline }],
+    buttons: [...offers.map((o, i) => ({ id: `a:${n}:${LETTERS[i]}`, title: `${LETTERS[i]}: ${o.amount != null ? price(o.amount, a.deal?.currency, l) : o.label}` })), { id: `a:${n}:no`, title: t.decline }],
   };
 }
 
 // A message whose buttons (or list rows) are bound to one approval of a price run (path.ts): single use, 24 hours.
 // With `state`, inside a tap: the tap saves the state. Without it, the state is read and saved here.
-export async function bindChoice(from: string, send: Send, m: Rich, p: { kind: "path"; deal: number } | { kind: "found"; deals: number[] }, choices: { choice: string; title: string; description?: string }[], state?: RichState) {
+export async function bindChoice(from: string, send: Send, m: Rich, p: { kind: "path"; deal: number } | { kind: "found"; deals: number[] } | { kind: "pick"; deal: number; offers: Offer[] }, choices: { choice: string; title: string; description?: string }[], state?: RichState) {
   const meta = state ? undefined : await A.meta(from);
   const s: RichState = state ?? meta?.rich ?? {};
   const l = langOf(from, meta?.settings?.language, meta?.lastLang);
@@ -806,15 +815,6 @@ export async function bindChoice(from: string, send: Send, m: Rich, p: { kind: "
   if (!state) await A.setMeta(from, { rich: s });
 }
 
-// The offers message at the end of a price run (path.ts): every offer, and "Keep what you have".
-export async function showPathOffers(from: string, send: Send, dealId: number, question: string, offers: OfferIn[], keep: string) {
-  const m = await A.meta(from);
-  const state: RichState = m.rich ?? {};
-  const lang = langOf(from, m.settings?.language, m.lastLang);
-  const d = (await A.dealsOf(from)).find((x) => x.id === dealId);
-  await showOffers({ from, lang, state, send }, d, question, offers, keep);
-  await A.setMeta(from, { rich: state });
-}
 
 // --- Taps ---
 
@@ -830,7 +830,7 @@ export type TapCtx = {
   mail?(m: EmailIn, deal?: number): Promise<{ id: string; threadId: string }>; // sends from their Gmail (agent.ts) after their tap on that exact email, and tells them
   agent(note: string): Promise<unknown>; // wake the agent with a note, if it is free
   // Places a call to the other side (Phone.callOtherSide in server.ts); absent where calls are not possible.
-  call?: (brief: { to: string; customer: string; job: string; asks: string[]; deal?: number; anyNumber?: boolean }, report: (text: string, outcome?: any) => void) => Promise<string>;
+  call?: (brief: { to: string; customer: string; job: string; asks: string[]; for?: string; deal?: number; anyNumber?: boolean }, report: (text: string, outcome?: any) => void) => Promise<string>;
   phone?: Phone;
   // Saves the tap's state now and leaves the rest to other code (a price run), which may write the state itself.
   // After it, the tap must not change c.state.
@@ -857,11 +857,16 @@ export async function tap(id: string, c: TapCtx): Promise<boolean | string> {
   }
   if (kind === "o") {
     const d = deal(a);
-    // The offers of a price run carry the company and the number of each provider; Deal.offers does not.
-    const run = d && !["agreed", "no_deal", "dropped"].includes(d.status) ? await (await import("./path-run.ts")).runOffers(c.from, d.id) : null;
-    const offers = run ?? (d ? openOffers(d).slice(0, 3) : []);
+    // A deal with a price run shows the run's offers message (path.ts): Deal.offers has no company and no number.
+    const run = d ? await (await import("./path-run.ts")).runOffersView(c.from, d.id) : null;
+    if (d && run) {
+      if (!run.offers.length) return void (await c.send(c.from, t.noOffers)), true;
+      await bindChoice(c.from, c.send, { kind: "list", body: run.body, button: run.button, sections: [] }, { kind: "pick", deal: d.id, offers: run.offers }, run.rows, c.state);
+      return true;
+    }
+    const offers = d ? openOffers(d).slice(0, 3) : [];
     if (!d || !offers.length) return void (await c.send(c.from, t.noOffers)), true;
-    await showOffers(c, d, t.offersAsk(d.other ?? d.what), offers, run ? (await import("./path.ts")).pathText(c.lang).keep : undefined);
+    await showOffers(c, d, t.offersAsk(d.other ?? d.what), offers);
     return true;
   }
   if (kind === "d") {
@@ -935,17 +940,16 @@ export async function tap(id: string, c: TapCtx): Promise<boolean | string> {
   if (p.kind === "accept") {
     if (b !== "call") return void (await c.send(c.from, t.cancelled)), true;
     const d = c.deals.find((x) => x.id === p.deal);
-    // Only the number shown on the button, and only while the deal still has that number. An offer of a price run
-    // names its provider: the number came with the offer, bound by code.
+    // Only the number shown on the button, and only while the deal still has that number.
     const to = callableNumber(p.to);
-    if (!d || !to || !inCallCountry(to) || (!p.provider && (!d.otherPhone || callableNumber(d.otherPhone) !== to))) return void (await c.send(c.from, t.expired)), true;
+    if (!d || !to || !inCallCountry(to) || !d.otherPhone || callableNumber(d.otherPhone) !== to) return void (await c.send(c.from, t.expired)), true;
     if (!c.phone) return void (await c.send(c.from, t.noPhoneLine)), true;
     if (!callAllowed(c.from)) return void (await c.send(c.from, t.tooManyCalls)), true;
-    const who = p.provider ?? d.other ?? d.what;
+    const who = d.other ?? d.what;
     await c.send(c.from, t.calling(who));
     try {
       await c.phone.callOtherSide(
-        { to, customer: p.customer ?? c.name ?? "the customer", job: `the offer for ${d.what}`, asks: [], for: c.from.replace(/\D/g, ""), acceptance: { provider: who, offer: p.offer }, anyNumber: true, deal: d.id },
+        { to, customer: c.name ?? "the customer", job: `the offer for ${d.what}`, asks: [], for: c.from.replace(/\D/g, ""), acceptance: { provider: who, offer: p.offer }, anyNumber: true, deal: d.id },
         (text, outcome) => void A.acceptCallEnded(c.from, who, p.offer, text, outcome).catch((e) => console.error("call result:", e)),
       );
     } catch (e) {
@@ -956,7 +960,7 @@ export async function tap(id: string, c: TapCtx): Promise<boolean | string> {
   if (p.kind === "path" || p.kind === "found") {
     const P = await import("./path-run.ts");
     const no = b === "no";
-    if (!no && b !== "pick" && !c.phone) return void (await c.send(c.from, t.noPhoneLine)), true;
+    if (!no && b !== "pick" && !c.phone) return void (await P.say(c.from, t.noPhoneLine, c.send)), true;
     if (p.kind === "found" && b === "pick") {
       const rows = await P.foundRows(c.from, p.deals);
       await bindChoice(c.from, c.send, { kind: "list", body: (await import("./path.ts")).pathText(c.lang).which, button: cut(T[c.lang].dealsButton, LIMITS.listButton), sections: [] }, p, rows.map((r) => ({ choice: String(r.deal), title: r.title, description: r.description })), c.state);
@@ -964,16 +968,24 @@ export async function tap(id: string, c: TapCtx): Promise<boolean | string> {
     }
     await c.handOff?.();
     if (p.kind === "path") {
-      if (no) return void (await P.stopPath(c.from, p.deal), await c.send(c.from, t.ok)), true;
+      if (no) return void (await P.stopPath(c.from, p.deal), await P.say(c.from, t.ok, c.send)), true;
       // The whole run (every other provider, then the own provider) counts as one call against the limit.
       const r = await P.startPath(c.from, p.deal, () => callAllowed(c.from));
-      if (r === "limit") await c.send(c.from, t.tooManyCalls);
+      if (r === "limit") await P.say(c.from, t.tooManyCalls, c.send);
       return true;
     }
-    if (no) return void (await P.declineFound(c.from), await c.send(c.from, t.ok)), true;
+    if (no) return void (await P.declineFound(c.from), await P.say(c.from, t.ok, c.send)), true;
     const deals = b === "all" ? p.deals : p.deals.filter((x) => String(x) === b);
     // Each approved contract is a run of calls; the yes counts as one approval against the limit.
-    if ((await P.approveFound(c.from, deals, () => callAllowed(c.from))) === "limit") await c.send(c.from, t.tooManyCalls);
+    if ((await P.approveFound(c.from, deals, () => callAllowed(c.from))) === "limit") await P.say(c.from, t.tooManyCalls, c.send);
+    return true;
+  }
+  if (p.kind === "pick") {
+    // A row of a price run's offers message: all in code (path.ts pick), no turn of the model.
+    const offer = b === "keep" ? "keep" : p.offers[Number(b)];
+    if (!offer) return void (await c.send(c.from, t.expired)), true;
+    await c.handOff?.();
+    await (await import("./path-run.ts")).pickOffer(c.from, p.deal, offer);
     return true;
   }
   if (p.kind === "call") {
@@ -990,7 +1002,7 @@ export async function tap(id: string, c: TapCtx): Promise<boolean | string> {
     try {
       // Its result comes back later: with several offers, as the offers card and a choice.
       // The result comes much later: it works on fresh state from storage, not on this tap's.
-      result = await c.call({ to, customer: p.customer, job: brief.job, asks: brief.asks, deal: d.id, anyNumber: true }, (text, outcome) =>
+      result = await c.call({ to, customer: p.customer, job: brief.job, asks: brief.asks, for: c.from.replace(/\D/g, ""), deal: d.id, anyNumber: true }, (text, outcome) =>
         void reportedCall(c.from, d.id, text, outcome, c.send, c.phone).catch((e) => console.error("call result:", e)),
       );
     } catch (e) {
@@ -1005,12 +1017,10 @@ export async function tap(id: string, c: TapCtx): Promise<boolean | string> {
     return true;
   }
   // An offer choice
-  const fromRun = p.offers.some((o) => o.company);
   if (b === "no") {
     await c.send(c.from, t.declined);
     if (p.deal) await c.setDeal(p.deal, { status: "negotiating" });
     await c.agent(`[They declined the offers${p.deal ? ` for deal #${p.deal}` : ""}. Ask briefly what they want instead.]`);
-    if (fromRun && p.deal) await (await import("./path-run.ts")).offersAnswered(c.from, p.deal);
     return true;
   }
   const o = p.offers[LETTERS.indexOf(b)];
@@ -1024,25 +1034,17 @@ export async function tap(id: string, c: TapCtx): Promise<boolean | string> {
     c.state.accepting = { deal: p.deal, amount: o.amount, label: name, at: Date.now() };
   }
   // With a number to call: ask how to tell them, a call back or a message. The call back says only the offer, in code's words.
-  // An offer of a price run is taken from the provider that made it, at the number that came with the offer.
-  const callable = o.company ? (o.phone ? callableNumber(o.phone) : null) : d?.otherPhone ? callableNumber(d.otherPhone) : null;
-  const maker = o.company ?? d?.other ?? d?.what ?? "";
+  const callable = d?.otherPhone ? callableNumber(d.otherPhone) : null;
   if (d && callable && inCallCountry(callable) && c.phone) {
-    const offer = o.say ?? [o.amount != null ? `${price(o.amount, d.currency, c.lang)} ${t.perMonth}` : cut(o.label, 40), (o.lockInMonths ?? 0) > 0 ? t.lockShort(o.lockInMonths!) : t.noLock, o.permanent === false ? t.tempShort : ""].filter(Boolean).join(", ");
-    const customer = o.company ? await (await import("./path-run.ts")).runCustomer(c.from, d.id) : undefined;
+    const offer = [o.amount != null ? `${price(o.amount, d.currency, c.lang)} ${t.perMonth}` : cut(o.label, 40), (o.lockInMonths ?? 0) > 0 ? t.lockShort(o.lockInMonths!) : t.noLock, o.permanent === false ? t.tempShort : ""].filter(Boolean).join(", ");
     const n = nonce();
-    (c.state.pending ??= {})[n] = { kind: "accept", deal: d.id, offer, to: callable, ...(o.company ? { provider: o.company } : {}), ...(customer ? { customer } : {}), at: Date.now() };
+    (c.state.pending ??= {})[n] = { kind: "accept", deal: d.id, offer, to: callable, at: Date.now() };
     // The number is on the button: the tap approves exactly this number.
-    await sendRich(c.from, { kind: "buttons", body: `${t.acceptHow(name, maker)}
+    await sendRich(c.from, { kind: "buttons", body: `${t.acceptHow(name, d.other ?? d.what)}
 📞 ${callable}`, buttons: [{ id: `a:${n}:call`, title: cut(`📞 ${callable}`, LIMITS.buttonTitle) }, { id: `w:${d.id}`, title: t.writeThem }, { id: "x", title: t.notNow }] }, c.send, c.state, c.lang);
-    if (fromRun) {
-      await c.handOff?.();
-      await (await import("./path-run.ts")).offersAnswered(c.from, d.id);
-    }
     return true;
   }
-  await c.agent(`[They picked offer ${name}${o.detail ? ` (${o.detail})` : ""}${p.deal ? ` for deal #${p.deal}` : ""}. Write the short message to ${maker || "the other side"} accepting exactly this offer, in the language of ${maker || "the other side"}, and show it with approve_draft. Nothing is accepted until they approve.]`);
-  if (fromRun && p.deal) await (await import("./path-run.ts")).offersAnswered(c.from, p.deal);
+  await c.agent(`[They picked offer ${name}${o.detail ? ` (${o.detail})` : ""}${p.deal ? ` for deal #${p.deal}` : ""}. Write the short message to ${d?.other ?? "the other side"} accepting exactly this offer, in the language of ${d?.other ?? "the other side"}, and show it with approve_draft. Nothing is accepted until they approve.]`);
   return true;
 }
 
@@ -1165,6 +1167,7 @@ export async function richAct(name: string, a: any, c: { from: string; lang: Lan
       }))
       .filter((o: OfferIn) => o.label);
     if (!offers.length) return "FAILED: give at least one offer.";
+    if (offers.some((o) => startsCalls(o.label))) return CODE_STARTS_CALLS;
     const deal = c.deals.find((d) => d.id === Number(a.deal_id));
     await showOffers(c, deal, String(a.question ?? ""), offers);
     return "Shown with buttons. Wait for their tap. Their tap is a choice, not an acceptance.";
@@ -1256,6 +1259,23 @@ export async function first(p: Record<string, string>, send: Send, phone?: Phone
   const peek: RichState = (await A.meta(from)).rich ?? {};
   const reply = p.Reply ?? (media ? undefined : numbered(peek, body));
   const demo = process.env.DEMO_COMMAND !== "0" && DEMO_COMMAND.test(body);
+  if (!reply && !media && !demo && isStatusQuestion(body)) {
+    // A clear status question while calls run: the status from code at once, also while a turn is busy.
+    if (await (await import("./path-run.ts")).sayStatus(from, send)) return true;
+  }
+  if (!reply && !media && !demo && body) {
+    // Old buttons that the model made ("Start the calls") are still in people's chats, bound to nothing: a tap on one
+    // arrives as typed text with its title. Text that is exactly that title, while exactly one run waits for its tap,
+    // counts as the tap on the real button: the same start, with the same checks and limit.
+    const P = await import("./path-run.ts");
+    const deal = await P.typedStart(from, body);
+    if (deal != null) {
+      const t = T[await langFor(from)];
+      if (!phone) return void (await P.say(from, t.noPhoneLine, send)), true;
+      if ((await P.startPath(from, deal, () => callAllowed(from))) === "limit") await P.say(from, t.tooManyCalls, send);
+      return true;
+    }
+  }
   if (!reply && !demo && !DEALS_COMMAND.test(body) && !peek.editing && !peek.awaiting) return undefined; // nothing for us
   await A.setMeta(from, { lastHeard: Date.now() });
   const { ctx, lang, save, ran } = await context(from, send, phone, p.ProfileName);

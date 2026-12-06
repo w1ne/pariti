@@ -390,3 +390,22 @@ test("other never names the customer, their email or identity, and asks for a co
 test("no call to a provider sums up the offers aloud at the end", () => {
   for (const p of [callInstructions({ ...base, negotiation: current }), other(), callInstructions(accepting)]) assert.ok(p.includes("without summing up"));
 });
+
+test("after a no each question comes one time, an answer is final, and the call ends after the last no: every price call", () => {
+  const take = callInstructions({ customer: "Anna", job: "", language: "English", acceptance: { provider: "Yettel", offer: "7 490 HUF each month", take: { identity: "name Anna", permission: true } } });
+  const calls = { take, accept: callInstructions({ customer: "Anna", job: "", language: "English", acceptance: { provider: "Yettel", offer: "7 490 HUF each month" } }) };
+  for (const [kind, p] of Object.entries(calls)) {
+    for (const s of [
+      "When they say no, take back an offer, or say that it is not possible, do not end the call at once.",
+      "- For an offer that they take back: first say what they offered and when, and ask them to keep it.",
+      'Each of these questions is asked at most one time in the whole call. An answer is final: "nobody", "no", "that is all" or "I cannot" closes that question for the rest of the call. Never ask it again in other words, and never go back to an earlier step.',
+      "After the last of these questions is answered with a no, or after a second plain no in a row at any point, say thank you, say that the customer will decide, and end the call. Do not repeat the offer, the request or the opening.",
+      "Never argue, and never say anything that is not true.",
+    ])
+      assert.ok(p.includes(s), `${kind}: ${s}`);
+  }
+  assert.ok(other().includes("each at most once. Every answer is final. After two plain no answers in a row, thank them and end the call."));
+  assert.ok(callInstructions({ ...base, negotiation: current }).includes("each at most once in the call. Every answer is final"));
+  assert.ok(take.includes("Can you apply it, please?") && take.includes("You may say yes to this offer only, exactly as written"));
+  assert.ok(take.includes("take_result: applied"));
+});

@@ -10,14 +10,15 @@ import { ContractFacts } from "../web/lib/schema.ts";
 import * as A from "./agent.ts";
 import { chatLanguage } from "./language.ts";
 import { testLockOn } from "./numbers.ts";
+import { mockTarget } from "./mock.ts";
 import { handleDocuments, type BatchDeps, type SentDoc } from "./batch.ts";
-import { cardOffer, emptyState, engine, finalOffers, introText, pathText, prepare, spokenName, target, type Deps, type PathState, type Run, type Search } from "./path.ts";
+import { emptyState, engine, isStartTitle, iso, offersView, type Mode, finalOffers, introText, pathText, prepare, spokenName, target, type Deps, type PathState, type Run, type Search } from "./path.ts";
 import * as R from "./rich.ts";
 
 const env = (k: string, d = "") => process.env[k] || d;
 const WEB = env("WEB_URL", "https://pariti.co");
-// One switch for the line after each call. Off ("0"): the person sees only the offers at the end.
-const PROGRESS = env("PATH_PROGRESS") !== "0";
+// One switch for the line after each call. Off unless PATH_PROGRESS=1: the person sees only the offers at the end.
+const PROGRESS = env("PATH_PROGRESS") === "1";
 
 // --- The website (web/app/api/path), server to server with the shared secret. Every answer is checked.
 const Contact = z.object({ phone: z.string().max(30).optional(), hours: OpeningHours.optional() });
@@ -83,21 +84,62 @@ async function saveDeal(owner: string, facts: ContractFacts, providerPhone?: str
   return d.id;
 }
 
+// The offers message of a run, with the dashboard link where its recordings and transcripts are.
+async function viewOf(owner: string, run: Run, offers: Offer[], head?: string) {
+  const link = await A.dashboardLink(owner).catch((e) => (console.error("dashboard link:", e instanceof Error ? e.message : e), ""));
+  return offersView(run, offers, await lang(owner), link, head);
+}
+// The offers also stay on the deal (Deal.offers, stored data of its own shape), for the deal list and the dashboard.
+async function keepOnDeal(owner: string, deal: number, offers: Offer[]) {
+  const all = await A.dealsOf(owner);
+  const d = all.find((x) => x.id === deal);
+  if (!d) return;
+  d.offers = offers.map((o) => ({
+    label: o.plan ? `${o.company}: ${o.plan}` : o.company,
+    amount: o.monthly,
+    lockInMonths: o.loyaltyMonths ? o.loyaltyMonths : null,
+    permanent: !(o.discountMonths && o.afterDiscount !== undefined && o.afterDiscount !== o.monthly),
+    at: Date.now(),
+  }));
+  await A.saveDeals(owner, all);
+}
+
 // --- The dependencies of the engine.
+// MOCK_PROVIDERS=1 sends every call to a pretend provider (mock.ts: then any number is a mock target).
+const runMode = (): Mode => (process.env.MOCK_PROVIDERS === "1" && mockTarget("") ? "mock" : testLockOn() ? "test" : "real");
 const lang = async (owner: string) => {
   const m = await A.meta(owner);
   return chatLanguage(owner, m.settings?.language, m.lastLang);
 };
+// Every message of the path goes to the person and into their thread (agent.ts told), so the model knows the true
+// state of the calls and does not invent one.
 const send = async (owner: string, text: string) => {
   const io = A.channel();
   if (!io) throw new Error("The chat is not started.");
   await io.send(owner, text);
+  await A.told(owner, text);
 };
+// The same for a send that is not the channel's (a turn's send, a tap's send).
+export async function say(owner: string, text: string, by: A.Send) {
+  await by(owner, text);
+  await A.told(owner, text);
+}
+const STARTED = Date.now();
+const AGENT = env("AGENT_URL", "http://127.0.0.1:8788");
+// The calls of the voice agent now (calls and ringing), as update.sh reads them. A voice agent that does not answer
+// counts as idle: then it runs no call.
+async function callsLive() {
+  const res = await fetch(`${AGENT}/busy`, { headers: { "x-voice-secret": env("VOICE_SECRET") }, signal: AbortSignal.timeout(5000) }).catch(() => null);
+  const body = z.object({ busy: z.number() }).safeParse(await res?.json().catch(() => null));
+  return res?.ok && body.success ? body.data.busy : 0;
+}
 const deps: Deps = {
   now: () => Date.now(),
+  startedAt: () => STARTED,
+  callsLive,
   tz: env("GOOGLE_TZ", "Europe/Budapest"),
   progress: PROGRESS,
-  testLock: () => testLockOn(),
+  mode: () => runMode(),
   async load(owner) {
     const s = (await A.meta(owner)).path;
     return s ? { ...emptyState(), ...s } : emptyState();
@@ -109,12 +151,15 @@ const deps: Deps = {
     const io = A.channel();
     if (!io) return;
     await R.bindChoice(owner, io.send, { kind: "buttons", body: text, buttons: [] }, { kind: "found", deals }, buttons);
+    await A.told(owner, text, true);
   },
-  async showOffers(owner, run, question, offers) {
+  async showOffers(owner, run, offers, head) {
     const io = A.channel();
     if (!io) return;
-    const l = await lang(owner);
-    await R.showPathOffers(owner, io.send, run.deal, question, offers.map((o) => cardOffer(o, l)), pathText(l).keep);
+    const view = await viewOf(owner, run, offers, head);
+    await R.bindChoice(owner, io.send, { kind: "list", body: view.body, button: view.button, sections: [] }, { kind: "pick", deal: run.deal, offers }, view.rows);
+    await keepOnDeal(owner, run.deal, offers);
+    await A.told(owner, view.body, true);
   },
   async search(facts) {
     const form = new FormData();
@@ -135,12 +180,19 @@ const deps: Deps = {
     const phone = A.channel()?.phone;
     if (!phone) throw new Error("No phone line.");
     return phone.callOtherSide(
-      { to: d.to, customer: d.customer, job: "", asks: [], for: owner, deal: d.deal, negotiation: d.negotiation, anyNumber: d.anyNumber, tag: d.tag },
+      { to: d.to, customer: d.customer, job: "", asks: [], for: owner, deal: d.deal, negotiation: d.negotiation, acceptance: d.acceptance, anyNumber: d.anyNumber, tag: d.tag },
       (_text, outcome) => void pathEnded(owner, d.tag, outcome).catch((e) => console.error("path result:", e)),
     );
   },
   schedule: (owner, deal, at) => A.schedulePath(owner, deal, at),
   pause: (ms) => new Promise((done) => setTimeout(done, ms)),
+  async agreed(owner, deal, offer, evidence) {
+    const all = await A.dealsOf(owner);
+    const d = all.find((x) => x.id === deal);
+    if (!d) return;
+    Object.assign(d, { status: "agreed" as const, agreedAt: Date.now(), newAmount: offer.monthly, evidence });
+    await A.saveDeals(owner, all);
+  },
   async setDeal(owner, deal, status) {
     const all = await A.dealsOf(owner);
     const d = all.find((x) => x.id === deal);
@@ -157,21 +209,56 @@ const E = engine(deps);
 // web: calls are in test mode and the person has no phone. busy: the calls for this contract go on.
 type Offered = { status: "intro" | "no-price" | "web" | "busy"; text: string; deal?: number };
 async function offerDocument(owner: string, doc: Doc, send: A.Send): Promise<Offered> {
-  const test = testLockOn();
+  const mode = runMode();
   const l = await lang(owner);
   const t = pathText(l);
-  if (test && A.isWeb(owner)) return { status: "web", text: t.needPhone };
+  if (mode === "test" && A.isWeb(owner)) return { status: "web", text: t.needPhone };
   const found = await read(doc, true);
   const facts = found.facts;
   if (!facts) return { status: "no-price", text: "" };
   const search: Search = { rivals: found.rivals ?? [], own: found.own ?? {}, searchFailed: found.searchFailed ?? true };
-  const deal = await saveDeal(owner, facts, test ? undefined : target(false, owner, search.own.phone));
-  const run = prepare(owner, deal, facts, search, test, Date.now(), spokenName(facts));
+  const deal = await saveDeal(owner, facts, mode === "real" ? target("real", owner, search.own.phone) : undefined);
+  const run = prepare(owner, deal, facts, search, mode, Date.now(), spokenName(facts));
   if (!(await E.offer(owner, run))) return { status: "busy", text: t.busy(run.provider), deal };
+  return { status: "intro", text: await sendIntro(owner, run, send), deal };
+}
+
+// The intro of a run with its bound buttons [Start the calls] [Not now]. A new one makes the older buttons expire.
+async function sendIntro(owner: string, run: Run, send: A.Send) {
+  const l = await lang(owner);
+  const t = pathText(l);
   const intro = introText(run, l);
-  if (intro.canStart) await R.bindChoice(owner, send, { kind: "buttons", body: intro.text, buttons: [] }, { kind: "path", deal }, [{ choice: "go", title: t.start }, { choice: "no", title: t.notNow }]);
+  if (intro.canStart) await R.bindChoice(owner, send, { kind: "buttons", body: intro.text, buttons: [] }, { kind: "path", deal: run.deal }, [{ choice: "go", title: t.start }, { choice: "no", title: t.notNow }]);
   else await send(owner, intro.text);
-  return { status: "intro", text: intro.canStart ? `${intro.text}\n[${t.start} | ${t.notNow}]` : intro.text, deal };
+  return intro.text;
+}
+
+// find_better_price with no document: the newest open question again, with fresh buttons. Returns the text for the agent.
+// Also the way to learn how the calls are going: a running run comes back as its true state, in words, with no buttons;
+// the offers of a finished run that wait for an answer are sent again.
+// sent: code sent the person a message in this call (the turn then adds nothing).
+export async function startAgain(owner: string, send: A.Send): Promise<{ text: string; sent: boolean }> {
+  const t = pathText(await lang(owner));
+  const now = await E.state(owner);
+  if (now?.kind === "running") {
+    await say(owner, now.text, send);
+    return { text: "The status was sent by code. Say nothing more.", sent: true };
+  }
+  if (now) return { text: now.text, sent: true };
+  const r = await E.again(owner);
+  if (r === "proposal") return { text: "The open proposal of contracts was sent to them again, with fresh buttons, written by code. Do not repeat it.", sent: true };
+  if (!r) return { text: `${t.sNone} No calls were started and none wait for their yes. Say so plainly, and ask them to send the contract or a bill again here.`, sent: false };
+  await say(owner, t.sNotStarted, send);
+  await sendIntro(owner, r, send);
+  return { text: `Not started: the message about deal #${r.deal} was sent to them again, with fresh buttons Start the calls and Not now, written by code. Say nothing more. Nothing is dialed until they tap.`, sent: true };
+}
+
+// A typed status question (rich.ts first): the status message of the running run, sent by code. false: no run goes on.
+export async function sayStatus(owner: string, by: A.Send) {
+  const text = await E.status(owner);
+  if (!text) return false;
+  await say(owner, text, by);
+  return true;
 }
 
 // find_better_price: pasted text, or a document that waits from before. Returns the text for the agent.
@@ -193,11 +280,11 @@ const batchDeps = (send: A.Send): BatchDeps => ({
       const r = await offerDocument(owner, { files: doc.files }, send);
       if (r.status === "no-price") return "no-price";
       if (r.status !== "intro") await send(owner, r.text);
-      await A.told(owner, r.text);
+      await A.told(owner, r.text, r.status === "intro");
       return "intro";
     } catch (e) {
       console.error(`sent document for …${owner.slice(-4)}:`, e instanceof Error ? e.message.slice(0, 200) : e);
-      await send(owner, pathText(await lang(owner)).readFailed);
+      await say(owner, pathText(await lang(owner)).readFailed, send);
       return "failed";
     }
   },
@@ -220,14 +307,20 @@ const batchDeps = (send: A.Send): BatchDeps => ({
   },
   async propose(owner, total, deals, noPrice, failed) {
     const text = await E.proposeSent(owner, total, deals, noPrice, failed);
-    if (text) await A.told(owner, text);
+    if (text) await A.told(owner, text, true);
   },
   turn: (owner, caption) =>
     A.turn(owner, `[They wrote this together with the file(s) they sent. Code already read the file(s) and sent them the result with buttons: do not call check_document or find_better_price for them.]\n${caption}`, send),
 });
 export const sentDocuments = (owner: string, docs: SentDoc[], send: A.Send) => handleDocuments(owner, docs, batchDeps(send));
-export const readingLine = async (owner: string) => pathText(await lang(owner)).reading;
-export const readFailedLine = async (owner: string) => pathText(await lang(owner)).readFailed;
+export const sayReading = async (owner: string, by: A.Send) => say(owner, pathText(await lang(owner)).reading, by);
+export const sayReadFailed = async (owner: string, by: A.Send) => say(owner, pathText(await lang(owner)).readFailed, by);
+
+// A typed text that is exactly the title of the start button (an old button of the model, bound to nothing): the tap on
+// the real button, when exactly one run waits for it. null: not such a text, or no single run waits.
+export async function typedStart(owner: string, text: string) {
+  return isStartTitle(text) ? E.oneAsked(owner) : null;
+}
 
 // A document that Pariti found itself (Drive, Gmail, the bills address): its facts and its deal, for the next proposal.
 // No search and no call. Nothing is sent to the person here.
@@ -245,23 +338,28 @@ export const approveFound = (owner: string, deals: number[], allowed: () => bool
 export const declineFound = (owner: string) => E.decline(owner);
 export const pathWake = (owner: string, deal: number) => E.wake(owner, deal);
 export const pathEnded = (owner: string, tag: string, outcome: unknown) => E.ended(owner, tag, outcome);
-export const offersAnswered = (owner: string, deal: number) => E.answered(owner, deal).catch((e) => console.error("path answered:", e instanceof Error ? e.message : e));
+// A row of a run's offers message (rich.ts pick).
+export const pickOffer = (owner: string, deal: number, choice: Offer | "keep") => E.pick(owner, deal, choice);
 
 // The contracts of a proposal as rows of a list, for "Choose".
 export async function foundRows(owner: string, deals: number[]) {
   const s: PathState = await deps.load(owner);
-  return s.found.filter((f) => deals.includes(f.deal)).map((f) => ({ deal: f.deal, title: f.facts.provider, description: `${f.facts.service}: ${num(f.facts.monthly)} ${f.facts.currency}` }));
+  return s.found.filter((f) => deals.includes(f.deal)).map((f) => ({ deal: f.deal, title: f.facts.provider, description: `${f.facts.service}: ${num(f.facts.monthly)} ${iso(f.facts.currency)}` }));
 }
 
-// The offers of a run, for "See offers" on its deal card; null when the deal never had a run. A deal with a run shows
-// only the run's offers: Deal.offers has no company and no number, and a pick must call the provider that made the offer.
-export async function runOffers(owner: string, deal: number) {
+// "See offers" on the deal card of a deal with a run: its offers message (no offers while it is answered or no run
+// gave any). null: the deal had no run.
+export async function runOffersView(owner: string, deal: number) {
   const r: Run | undefined = (await deps.load(owner)).runs[String(deal)];
   if (!r) return null;
-  if (!r.offered) return [];
-  const l = await lang(owner);
-  return finalOffers(r).map((o: Offer) => cardOffer(o, l));
+  const offers = r.offered && !r.answered && !r.take ? finalOffers(r) : [];
+  return { ...(await viewOf(owner, r, offers)), offers };
 }
 
-// The name on the contract of a run: the call back gives it, as the /talk test page does.
-export const runCustomer = async (owner: string, deal: number) => (await deps.load(owner)).runs[String(deal)]?.facts.customer;
+// A call of a price run, or the call to take one of its offers: its recording and transcript stay on the dashboard,
+// with no message in the chat. A call of the deal made after its run started counts (the call record has no tag).
+export async function isRunCall(owner: string, deal: number | null | undefined, startedAt: number) {
+  if (deal == null) return false;
+  const r = (await deps.load(owner)).runs[String(deal)];
+  return !!r && r.stage !== "asked" && startedAt >= r.at;
+}

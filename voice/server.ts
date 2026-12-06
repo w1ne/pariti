@@ -11,7 +11,7 @@ import { PLAIN } from "./plain.ts";
 import { dailySigned, dialinSecret } from "./daily.ts";
 import { NEGOTIATION_OUTCOME, callInstructions, hungUpOutcome, readOutcome, saidLines, type Acceptance, type Negotiation } from "../web/lib/negotiator.ts";
 import { testLockOn, testPhones } from "./numbers.ts";
-import { pathEnded } from "./path-run.ts";
+import { isRunCall, pathEnded } from "./path-run.ts";
 import { dealOf, ownerOf, safeId, type Call } from "./calls.ts";
 import { docId, renderPdf } from "./documents.ts";
 import { cachedPulse, recordErrors } from "./pulse.ts";
@@ -20,9 +20,9 @@ import { runBilling, stripeEvent, stripeOn, verifyStripe } from "./stripe.ts";
 import { mockPersona, mockTarget } from "./mock.ts";
 import { callableNumber, callMeLimit, inCallCountry } from "./numbers.ts";
 import { checkTalkCall, talkCalls } from "./talk-calls.ts";
-import { VOICES, billing, prices, calls, documents, dashboardOwner, openLink, profile, otherSideEnded, account, isWeb, keyOf, openWebChat, callEnded, webCallEnded, changeAccount, digits, disconnectGoogle, googleOn, googleToken, pickerToken, reviewPicked, meta, memoryOf, phoneOf, start, voiceAct, voiceContext, voiceTools, type Phone } from "./agent.ts";
+import { VOICES, billing, prices, calls, documents, dashboardLink, dashboardOwner, openLink, profile, otherSideEnded, account, isWeb, keyOf, openWebChat, callEnded, webCallEnded, turns, changeAccount, digits, disconnectGoogle, googleOn, googleToken, pickerToken, reviewPicked, meta, memoryOf, phoneOf, start, voiceAct, voiceContext, voiceTools, type Phone } from "./agent.ts";
 import { deployStatus, version } from "./deploy.ts";
-import { emailIn, googleConnectUrl, googleFinish, googleStartUrl, graph, linkOwner, metaCallReplies, metaFailures, metaMessages, metaSend, metaSigned, sendFile, token, transcribe, whatsapp } from "./whatsapp.ts";
+import { emailIn, googleConnectUrl, googleFinish, googleStartUrl, graph, linkOwner, metaCallReplies, metaFailures, metaMessages, metaSend, metaSigned, token, transcribe, whatsapp } from "./whatsapp.ts";
 
 recordErrors(); // keeps the last error lines for /admin/pulse
 const env = (k: string, d = "") => process.env[k] || d;
@@ -266,6 +266,18 @@ async function change(who: string, body: any) {
 }
 
 const app = new Hono();
+// Deploys wait while work runs here (update.sh asks GET /busy): open requests and turns of the agent.
+let requests = 0;
+app.use("*", async (c, next) => {
+  if (c.req.path === "/busy" || c.req.path === "/health") return next();
+  requests++;
+  try {
+    await next();
+  } finally {
+    requests--;
+  }
+});
+app.get("/busy", (c) => (SECRET && c.req.header("x-voice-secret") === SECRET ? c.json({ busy: requests + turns(), requests, turns: turns() }) : c.json({}, 401)));
 const body = (c: { req: { json(): Promise<any> } }) => c.req.json().catch(() => ({}) as any);
 const secret: MiddlewareHandler = async (c, next) => (SECRET && c.req.header("x-voice-secret") === SECRET ? next() : c.json({ error: "Wrong or missing secret." }, 401));
 for (const path of ["/settings", "/account", "/account/*", "/link/*", "/web/*", "/voice/*", "/call-me", "/talk/*", "/email", "/admin/*"]) app.use(path, secret);
@@ -296,9 +308,10 @@ app.post("/meta", async (c) => {
   const b = JSON.parse(raw || "{}");
   if (toDev(b)) {
     // Testers (DEV_NUMBERS) use the shared number with the dev server: their events go there unchanged.
-    fetch(`${env("DEV_URL")}/meta`, { method: "POST", body: raw, headers: { "content-type": "application/json", "x-hub-signature-256": c.req.header("x-hub-signature-256") ?? "" }, signal: AbortSignal.timeout(5000) })
-      .then((r) => r.ok || console.error(`dev forward: ${r.status}`), (e) => console.error(`dev forward: ${e.message}`));
-    return c.body(null, 200);
+    // Meta hears "delivered" only when dev took it: while dev restarts, Meta gets a 503 and sends it again later.
+    const ok = await fetch(`${env("DEV_URL")}/meta`, { method: "POST", body: raw, headers: { "content-type": "application/json", "x-hub-signature-256": c.req.header("x-hub-signature-256") ?? "" }, signal: AbortSignal.timeout(8000) })
+      .then((r) => r.ok || (console.error(`dev forward: ${r.status}; Meta will send it again`), false), (e) => (console.error(`dev forward: ${e.message}; Meta will send it again`), false));
+    return c.body(null, ok ? 200 : 503);
   }
   // The other side answered "may Pariti call you?".
   for (const r of metaCallReplies(b)) {
@@ -592,20 +605,14 @@ async function fillTranscript(c: Call) {
   await calls.setTranscript(c.id, text);
   return { ...c, transcript: text };
 }
-// A negotiation call's recording and transcript go to the customer in WhatsApp, each as its own message.
+// A negotiation call's recording and transcript stay on the dashboard (inside its deal): the customer gets one short
+// message with the link, not the files in the chat.
 async function sendCallFiles(c: Call) {
   if (c.kind !== "negotiation" || isWeb(c.owner) || c.duration_s < 3) return;
+  // A call of a price run sends nothing by itself: its offers message names where the recordings are (voice/path.ts).
+  if (await isRunCall(c.owner, c.deal_id, c.started_at)) return;
   const who = ((await profile(c.owner)).deals ?? []).find((d) => d.otherPhone && digits(d.otherPhone) === c.counterpart)?.other ?? `+${c.counterpart}`;
-  const audio = await calls.audio(c.id, c.owner);
-  if (audio) {
-    const ogg = audio.type === "audio/ogg";
-    await sendFile(c.owner, { data: audio.data, mime: audio.type, name: `call.${c.audio_path.split(".").pop()}`, kind: ogg ? "audio" : "document", caption: `Recording of the call with ${who}` });
-  }
-  if (!c.transcript.trim()) return;
-  const when = new Date(c.started_at).toISOString().slice(0, 16).replace("T", " ");
-  const text = `Call with ${who}, ${when} UTC, ${Math.round(c.duration_s / 60) || 1} min\n${c.summary ? `Summary: ${c.summary}\n` : ""}\n${c.transcript.trim()}\n`;
-  const name = `call-${who.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "pariti"}-${when.slice(0, 10)}.txt`;
-  await sendFile(c.owner, { data: Buffer.from(text), mime: "text/plain", name, kind: "document", caption: `Transcript of the call with ${who}` });
+  await metaSend(c.owner, `Recording and transcript of the call with ${who}: ${await dashboardLink(c.owner)}`);
 }
 // A call's audio, for its owner only (the website's route has checked the Clerk sign-in).
 app.get("/account/calls/:id/audio", async (c) => {
@@ -723,4 +730,11 @@ app.notFound((c) => c.json({}, 404));
 app.onError((e, c) => c.json({ error: e instanceof Error ? e.message : "Failed." }, 500));
 
 const PORT = Number(env("PORT", "8787"));
-serve({ fetch: app.fetch, port: PORT }, () => console.log(`agent server on :${PORT}, phone line ${SIP ? "SIP" : ""}${SIP && DAILY ? " + " : ""}${DAILY ? "Daily" : ""}${PHONE ? "" : "off"}, WhatsApp ${env("META_PHONE_ID") ? "on" : "off"}`));
+const server = serve({ fetch: app.fetch, port: PORT }, () => console.log(`agent server on :${PORT}, phone line ${SIP ? "SIP" : ""}${SIP && DAILY ? " + " : ""}${DAILY ? "Daily" : ""}${PHONE ? "" : "off"}, WhatsApp ${env("META_PHONE_ID") ? "on" : "off"}`));
+// Stopped for a deploy (compose.yml stop_grace_period): take no new requests, let the open ones finish, then exit.
+for (const sig of ["SIGTERM", "SIGINT"] as const)
+  process.on(sig, () => {
+    console.log(`${sig}: finishing open requests`);
+    server.close(() => process.exit(0));
+    setTimeout(() => process.exit(0), 25_000).unref();
+  });

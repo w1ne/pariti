@@ -20,7 +20,7 @@ Running Pariti in production: what runs where, how changes ship, how data is bac
 3. Test on dev: the checks in [development.md](development.md), then the real flow in the browser or on WhatsApp from a number in `DEV_NUMBERS`.
 4. Merge into `main` and push. pariti.co and the `:latest` images deploy the same way.
 
-Deploys need no access to the server. A push to `main` deploys the website and builds the agent images (`.github/workflows/agent.yml`). On the server a timer runs `voice/update.sh` every two minutes, which pulls new images and restarts what changed. The server also pulls `main` itself (`git pull --ff-only` in `update.sh`), so changes to `voice/compose.yml`, `litestream.yml` and the scripts reach it without anyone logging in.
+Deploys need no access to the server. A push to `main` deploys the website and builds the agent images (`.github/workflows/agent.yml`). On the server a timer runs `voice/update.sh` every two minutes, which pulls new images and restarts what changed. A restart waits while work runs: a call in the voice agent, or an open request or turn of the agent in the server (`GET /busy` of both, with the `VOICE_SECRET`); after 20 minutes of waiting it restarts anyway and logs it (`journalctl -u pariti-update`). The server stops by finishing its open requests (SIGTERM, `stop_grace_period`). The server also pulls `main` itself (`git pull --ff-only` in `update.sh`), so changes to `voice/compose.yml`, `litestream.yml` and the scripts reach it without anyone logging in.
 
 Rolling back: revert the merge on `main` and push; the website and images redeploy from it. The database is not rolled back by a deploy; see restore below.
 
