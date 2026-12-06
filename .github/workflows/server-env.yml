@@ -2,6 +2,8 @@ name: Server keys
 # Writes the server's .env (keys, passwords, personal numbers: never in this public repo) from the GitHub secret
 # SERVER_ENV of the environment `prod` (main) or `dev` (dev). Run it after changing that secret:
 #   gh secret set SERVER_ENV --env prod < file && gh workflow run server-env.yml --ref main
+# One key can also be its own secret of that environment and is added after SERVER_ENV (it wins over a line there):
+#   gh secret set META_APP_SECRET --env prod && gh workflow run server-env.yml --ref main
 # Settings that are not secret are in voice/settings/ and deploy with a push.
 on:
   workflow_dispatch:
@@ -17,6 +19,7 @@ jobs:
       - name: Write .env on the server
         env:
           SERVER_ENV: ${{ secrets.SERVER_ENV }}
+          META_APP_SECRET: ${{ secrets.META_APP_SECRET }}
           KEY: ${{ secrets.SERVER_DEPLOY_KEY }}
           KNOWN_HOSTS: ${{ secrets.SERVER_KNOWN_HOSTS }}
           TARGET: ${{ github.ref_name == 'main' && 'prod' || 'dev' }}
@@ -25,4 +28,4 @@ jobs:
           install -m 700 -d ~/.ssh
           printf '%s\n' "$KEY" > ~/.ssh/key && chmod 600 ~/.ssh/key
           printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
-          printf '%s\n' "$SERVER_ENV" | ssh -i ~/.ssh/key ubuntu@162.19.181.210 "$TARGET"
+          { printf '%s\n' "$SERVER_ENV" | grep -v '^META_APP_SECRET=' || true; [ -z "$META_APP_SECRET" ] || printf 'META_APP_SECRET=%s\n' "$META_APP_SECRET"; } | ssh -i ~/.ssh/key ubuntu@162.19.181.210 "$TARGET"
