@@ -18,6 +18,7 @@ export const header = {
   menu: [
     { label: "How it works", href: "/#how-it-works" },
     { label: "Why Pariti", href: "/#why-pariti" },
+    { label: "For business", href: "/#business" },
     { label: "For providers", href: "/#partners" },
   ],
   cta: { label: "Let’s talk", href: WA },
@@ -203,6 +204,22 @@ export const whyPariti = {
   ] as { icon: IconName; title: string; text: string }[],
 };
 
+/** Pariti for business: a company's own bills, negotiated the same way. Same layout as `partners`. */
+export const business = {
+  type: "business" as const,
+  id: "business",
+  eyebrow: "Pariti for business",
+  title: "Your company’s bills, negotiated too.",
+  text: "Small businesses pay for mobile lines and office internet on contracts nobody has time to revisit. Pariti reads them, tracks the renewal dates and negotiates with the provider and its rivals, just as it does for people.",
+  cards: [
+    { icon: "smartphone", title: "Every line at once", text: "Send the bills for all your mobile lines and your office internet. We negotiate them together, which gives you more leverage." },
+    { icon: "calendar-days", title: "No missed renewals", text: "We track each contract’s end date and notice period, and start before it renews on worse terms." },
+    { icon: "users", title: "Stronger as a group", text: "We pool businesses renewing with the same provider into one bigger ask." },
+  ] as { icon: IconName; title: string; text: string }[],
+  button: { label: "Start for my business", href: "/wa?l=en&b=1" },
+  note: "Same terms: free unless we save you money. Then 25% of what you save, for 12 months.",
+};
+
 /** For companies: providers with a better deal, group offers, referral partners. */
 export const partners = {
   type: "partners" as const,
@@ -233,12 +250,12 @@ export const footerCta = {
 // The home page: blocks from top to bottom. Reorder, delete or repeat entries freely.
 // ---------------------------------------------------------------------------------------------
 
-export type Block = typeof hero | typeof trust | typeof chatDemo | typeof howItWorks | typeof collective | typeof whyPariti | typeof partners | typeof footerCta;
+export type Block = typeof hero | typeof trust | typeof chatDemo | typeof howItWorks | typeof collective | typeof whyPariti | typeof business | typeof partners | typeof footerCta;
 
-export const page: Block[] = [hero, trust, chatDemo, howItWorks, collective, whyPariti, partners, footerCta];
+export const page: Block[] = [hero, trust, chatDemo, howItWorks, collective, whyPariti, business, partners, footerCta];
 
 /** The same page from any language's content (content/locales/<code>.ts). */
-export const pageOf = (s: Site): Block[] => [s.hero, s.trust, s.chatDemo, s.howItWorks, s.collective, s.whyPariti, s.partners, s.footerCta];
+export const pageOf = (s: Site): Block[] => [s.hero, s.trust, s.chatDemo, s.howItWorks, s.collective, s.whyPariti, s.business, s.partners, s.footerCta];
 
 /** Page title, description and social tags of the home page. */
 export const meta = {
@@ -258,6 +275,8 @@ export const site = {
   langName: "English",
   /** The first message of the WhatsApp chat, ready to send, so Pariti answers in this language. */
   greeting: "Hi Pariti, my contract is ending.",
+  /** The same for the business button (/wa?l=<code>&b=1). */
+  businessGreeting: "Hi Pariti, I’d like to lower my company’s bills.",
   /** The language menu's label. */
   langLabel: "Language",
   header,
@@ -268,6 +287,7 @@ export const site = {
   howItWorks,
   collective,
   whyPariti,
+  business,
   partners,
   footerCta,
   meta,

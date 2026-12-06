@@ -7,12 +7,14 @@ const it: Site = {
   lang: "it",
   langName: "Italiano",
   greeting: "Ciao Pariti, il mio contratto sta per scadere.",
+  businessGreeting: "Ciao Pariti, vorrei ridurre le bollette della mia azienda.",
   langLabel: "Lingua",
   header: {
     logo: { label: "pariti", href: "/it", ariaLabel: "Pariti, home" },
     menu: [
       { label: "Come funziona", href: "/it#how-it-works" },
       { label: "Perché Pariti", href: "/it#why-pariti" },
+      { label: "Per le aziende", href: "/it#business" },
       { label: "Per i fornitori", href: "/it#partners" },
     ],
     cta: { label: "Parliamone", href: WA },
@@ -174,6 +176,20 @@ const it: Site = {
       { icon: "audio-lines", title: "Ogni chiamata è registrata", text: "Pariti dice di essere un’IA in ogni chiamata. Viene fatta una registrazione scritta e ricevi la trascrizione. Nessuna trattativa misteriosa." },
       { icon: "handshake", title: "Prezzi onesti e chiari", text: "Gratis, a meno che non ti facciamo risparmiare. In quel caso il 25% di quello che risparmi, per 12 mesi. Nessuna sorpresa nelle clausole in piccolo." },
     ] as { icon: IconName; title: string; text: string }[],
+  },
+  business: {
+    type: "business" as const,
+    id: "business",
+    eyebrow: "Pariti per le aziende",
+    title: "Anche le bollette della tua azienda, negoziate.",
+    text: "Le piccole aziende pagano linee mobili e internet dell’ufficio con contratti che nessuno ha tempo di rivedere. Pariti li legge, tiene d’occhio le date di rinnovo e negozia con il fornitore e i suoi concorrenti, come fa per le persone.",
+    cards: [
+      { icon: "smartphone", title: "Tutte le linee insieme", text: "Mandaci le bollette di tutte le tue linee mobili e dell’internet in ufficio. Le negoziamo insieme, così hai più forza." },
+      { icon: "calendar-days", title: "Nessun rinnovo dimenticato", text: "Teniamo traccia della scadenza e del preavviso di ogni contratto, e partiamo prima che si rinnovi a condizioni peggiori." },
+      { icon: "users", title: "Più forti in gruppo", text: "Mettiamo insieme le aziende che rinnovano con lo stesso fornitore in un’unica richiesta, più forte." },
+    ] as { icon: IconName; title: string; text: string }[],
+    button: { label: "Inizia per la mia azienda", href: "/wa?l=it&b=1" },
+    note: "Stesse condizioni: gratis, a meno che non ti facciamo risparmiare. In quel caso il 25% di quello che risparmi, per 12 mesi.",
   },
   partners: {
     type: "partners" as const,

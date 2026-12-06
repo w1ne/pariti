@@ -9,12 +9,14 @@ const es: Site = {
   lang: "es",
   langName: "Español",
   greeting: "Hola Pariti, mi contrato está a punto de acabar.",
+  businessGreeting: "Hola Pariti, quiero bajar las facturas de mi empresa.",
   langLabel: "Idioma",
   header: {
     logo,
     menu: [
       { label: "Cómo funciona", href: "/es#how-it-works" },
       { label: "Por qué Pariti", href: "/es#why-pariti" },
+      { label: "Para empresas", href: "/es#business" },
       { label: "Para operadoras", href: "/es#partners" },
     ],
     cta: { label: "Hablemos", href: WA },
@@ -176,6 +178,20 @@ const es: Site = {
       { icon: "audio-lines", title: "Cada llamada queda grabada", text: "Pariti dice que es una IA en cada llamada. Se deja constancia por escrito y tú recibes la transcripción. Sin negociaciones misteriosas." },
       { icon: "handshake", title: "Precio claro y por adelantado", text: "Gratis si no te ahorramos dinero. Si lo hacemos, el 25 % de lo que ahorres, durante 12 meses. Sin sorpresas en la letra pequeña." },
     ] as { icon: IconName; title: string; text: string }[],
+  },
+  business: {
+    type: "business" as const,
+    id: "business",
+    eyebrow: "Pariti para empresas",
+    title: "Las facturas de tu empresa, negociadas también.",
+    text: "Las pequeñas empresas pagan sus líneas móviles y el internet de la oficina con contratos que nadie tiene tiempo de revisar. Pariti los lee, controla las fechas de renovación y negocia con la operadora y sus rivales, igual que para las personas.",
+    cards: [
+      { icon: "smartphone", title: "Todas las líneas a la vez", text: "Envía las facturas de todas tus líneas móviles y del internet de la oficina. Las negociamos juntas, así tienes más fuerza." },
+      { icon: "calendar-days", title: "Ninguna renovación se escapa", text: "Seguimos la fecha de fin y el plazo de aviso de cada contrato, y empezamos antes de que se renueve en peores condiciones." },
+      { icon: "users", title: "Más fuertes en grupo", text: "Juntamos a las empresas que renuevan con la misma operadora en una sola petición, más grande." },
+    ] as { icon: IconName; title: string; text: string }[],
+    button: { label: "Empezar para mi empresa", href: "/wa?l=es&b=1" },
+    note: "Mismas condiciones: gratis si no te ahorramos dinero. Si lo hacemos, el 25 % de lo que ahorres, durante 12 meses.",
   },
   partners: {
     type: "partners" as const,

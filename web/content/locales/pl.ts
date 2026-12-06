@@ -7,12 +7,14 @@ const pl: Site = {
   lang: "pl",
   langName: "Polski",
   greeting: "Cześć Pariti, kończy mi się umowa.",
+  businessGreeting: "Cześć Pariti, chcę obniżyć rachunki mojej firmy.",
   langLabel: "Język",
   header: {
     logo: { label: "pariti", href: "/pl", ariaLabel: "Pariti, strona główna" },
     menu: [
       { label: "Jak to działa", href: "/pl#how-it-works" },
       { label: "Dlaczego Pariti", href: "/pl#why-pariti" },
+      { label: "Dla firm", href: "/pl#business" },
       { label: "Dla operatorów", href: "/pl#partners" },
     ],
     cta: { label: "Pogadajmy", href: WA },
@@ -180,6 +182,20 @@ const pl: Site = {
       { icon: "audio-lines", title: "Każda rozmowa nagrana", text: "Pariti w każdej rozmowie mówi, że jest AI. Rozmowa jest zapisywana, a Ty dostajesz transkrypcję. Żadnych tajemniczych negocjacji." },
       { icon: "handshake", title: "Uczciwa cena, jasno z góry", text: "Za darmo, dopóki nie zaoszczędzisz. Potem 25% tego, co zaoszczędzisz, przez 12 miesięcy. Bez niespodzianek w drobnym druku." },
     ] as { icon: IconName; title: string; text: string }[],
+  },
+  business: {
+    type: "business" as const,
+    id: "business",
+    eyebrow: "Pariti dla firm",
+    title: "Rachunki Twojej firmy też wynegocjujemy.",
+    text: "Małe firmy płacą za numery komórkowe i internet w biurze według umów, do których nikt nie ma czasu wracać. Pariti je czyta, pilnuje terminów odnowienia i negocjuje z operatorem i jego konkurencją, tak samo jak dla osób prywatnych.",
+    cards: [
+      { icon: "smartphone", title: "Wszystkie numery naraz", text: "Wyślij rachunki za wszystkie numery komórkowe i internet w biurze. Negocjujemy je razem, więc masz mocniejszą pozycję." },
+      { icon: "calendar-days", title: "Żadne odnowienie nie umknie", text: "Pilnujemy daty końca i okresu wypowiedzenia każdej umowy i ruszamy, zanim odnowi się na gorszych warunkach." },
+      { icon: "users", title: "Razem mocniejsi", text: "Łączymy firmy, które odnawiają umowy u tego samego operatora, w jedną większą prośbę." },
+    ] as { icon: IconName; title: string; text: string }[],
+    button: { label: "Zacznij dla mojej firmy", href: "/wa?l=pl&b=1" },
+    note: "Te same zasady: za darmo, dopóki nie zaoszczędzisz. Potem 25% tego, co zaoszczędzisz, przez 12 miesięcy.",
   },
   partners: {
     type: "partners" as const,

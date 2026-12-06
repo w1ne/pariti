@@ -7,12 +7,14 @@ const de: Site = {
   lang: "de",
   langName: "Deutsch",
   greeting: "Hallo Pariti, mein Vertrag läuft bald aus.",
+  businessGreeting: "Hallo Pariti, ich möchte die Rechnungen meiner Firma senken.",
   langLabel: "Sprache",
   header: {
     logo: { label: "pariti", href: "/de", ariaLabel: "Pariti Startseite" },
     menu: [
       { label: "So funktioniert’s", href: "/de#how-it-works" },
       { label: "Warum Pariti", href: "/de#why-pariti" },
+      { label: "Für Unternehmen", href: "/de#business" },
       { label: "Für Anbieter", href: "/de#partners" },
     ],
     cta: { label: "Lass uns reden", href: WA },
@@ -180,6 +182,20 @@ const de: Site = {
       { icon: "audio-lines", title: "Jeder Anruf wird protokolliert", text: "Pariti sagt bei jedem Anruf, dass es eine KI ist. Es wird ein schriftliches Protokoll erstellt, und du bekommst das Transkript. Keine geheimen Verhandlungen." },
       { icon: "handshake", title: "Ehrliche Preise, von Anfang an", text: "Kostenlos, solange wir dir nichts sparen. Danach 25 % von dem, was du sparst, 12 Monate lang. Keine Überraschungen im Kleingedruckten." },
     ] as { icon: IconName; title: string; text: string }[],
+  },
+  business: {
+    type: "business" as const,
+    id: "business",
+    eyebrow: "Pariti für Unternehmen",
+    title: "Auch die Rechnungen deiner Firma verhandeln wir.",
+    text: "Kleine Firmen zahlen für Handytarife und Büro-Internet in Verträgen, die niemand mehr prüft. Pariti liest sie, behält die Verlängerungstermine im Blick und verhandelt mit dem Anbieter und seinen Konkurrenten, genau wie für Privatpersonen.",
+    cards: [
+      { icon: "smartphone", title: "Alle Anschlüsse auf einmal", text: "Schick die Rechnungen für alle deine Handyanschlüsse und das Büro-Internet. Wir verhandeln sie zusammen, das gibt dir mehr Verhandlungsmacht." },
+      { icon: "calendar-days", title: "Keine verpassten Verlängerungen", text: "Wir merken uns Vertragsende und Kündigungsfrist jedes Vertrags und legen los, bevor er zu schlechteren Bedingungen weiterläuft." },
+      { icon: "users", title: "Gemeinsam stärker", text: "Wir bündeln Firmen, die beim selben Anbieter verlängern, zu einer größeren Anfrage." },
+    ] as { icon: IconName; title: string; text: string }[],
+    button: { label: "Für meine Firma starten", href: "/wa?l=de&b=1" },
+    note: "Gleiche Konditionen: kostenlos, solange wir dir nichts sparen. Danach 25 % von dem, was du sparst, 12 Monate lang.",
   },
   partners: {
     type: "partners" as const,
