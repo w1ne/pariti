@@ -23,10 +23,18 @@ const pl: Site = {
     logo: { label: "pariti", href: "/pl", ariaLabel: "Pariti, strona główna" },
     copyright: "© {year} Pariti. Lepsza oferta zaczyna się od rozmowy.",
     link: { label: "Oparte na zaufaniu", href: "/pl#why-pariti" },
+    /** Published research, with its source. */
+    research: {
+      title: "Co mówią badania",
+      items: [
+        { figure: "ok. 4 mld £", text: "rocznie przepłacają lojalni klienci w Wielkiej Brytanii, na 5 rynkach.", source: "UK Competition and Markets Authority, 2018", href: "https://assets.publishing.service.gov.uk/government/uploads/system/uploads/attachment_data/file/766795/Loyalty_Penalty.pdf" },
+        { figure: "325 £", text: "rocznie oszczędzają na komórce i internecie ci, którzy dzwonią i negocjują.", source: "Citizens Advice, 2025", href: "https://www.citizensadvice.org.uk/about-us/media-centre/press-releases/mobile-and-broadband-companies-not-being-upfront-about-better-renewal-deals/" },
+        { figure: "9 na 10", text: "Amerykanów, którzy się targowali, zaoszczędziło.", source: "Consumer Reports, 2013", href: "https://prnewswire.com/news-releases/consumer-reports-survey-nine-of-10-americans-who-haggled-saved-money-214873101.html" },
+      ],
+    },
   },
   hero: {
     type: "hero" as const,
-    eyebrow: "Twoje rachunki mają zapas",
     title: ["Twoje rachunki.", "Lepsza oferta."],
     lead: ["Negocjujemy z Twoim operatorem i jego konkurencją.", "Firmy mają siłę przetargową. Teraz Ty też."],
     pricing: "Za darmo, dopóki nie zaoszczędzisz. Potem bierzemy 25% tego, co zaoszczędzisz, przez 12 miesięcy.",

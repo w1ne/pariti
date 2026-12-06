@@ -23,10 +23,18 @@ const it: Site = {
     logo: { label: "pariti", href: "/it", ariaLabel: "Pariti, home" },
     copyright: "© {year} Pariti. Un’offerta migliore parte da una conversazione.",
     link: { label: "Costruito sulla fiducia", href: "/it#why-pariti" },
+    /** Published research, with its source. */
+    research: {
+      title: "Cosa dice la ricerca",
+      items: [
+        { figure: "circa 4 mld £", text: "pagati in più ogni anno dai clienti fedeli nel Regno Unito, in 5 mercati.", source: "UK Competition and Markets Authority, 2018", href: "https://assets.publishing.service.gov.uk/government/uploads/system/uploads/attachment_data/file/766795/Loyalty_Penalty.pdf" },
+        { figure: "325 £", text: "risparmiate all'anno su mobile e internet da chi chiama e negozia.", source: "Citizens Advice, 2025", href: "https://www.citizensadvice.org.uk/about-us/media-centre/press-releases/mobile-and-broadband-companies-not-being-upfront-about-better-renewal-deals/" },
+        { figure: "9 su 10", text: "americani che hanno trattato hanno risparmiato.", source: "Consumer Reports, 2013", href: "https://prnewswire.com/news-releases/consumer-reports-survey-nine-of-10-americans-who-haggled-saved-money-214873101.html" },
+      ],
+    },
   },
   hero: {
     type: "hero" as const,
-    eyebrow: "Le tue bollette hanno margine",
     title: ["Le tue bollette.", "Un’offerta migliore."],
     lead: ["Trattiamo con il tuo operatore e con i suoi concorrenti.", "Le aziende hanno potere negoziale. Ora ce l’hai anche tu."],
     pricing: "Gratis, a meno che non ti facciamo risparmiare. In quel caso prendiamo il 25% di quello che risparmi, per 12 mesi.",

@@ -23,10 +23,18 @@ const fr: Site = {
     logo: { label: "pariti", href: "/fr", ariaLabel: "Accueil Pariti" },
     copyright: "© {year} Pariti. Une meilleure offre commence par une conversation.",
     link: { label: "Fondé sur la confiance", href: "/fr#why-pariti" },
+    /** Published research, with its source. */
+    research: {
+      title: "Ce que dit la recherche",
+      items: [
+        { figure: "environ 4 Md£", text: "payés en trop chaque année par les clients fidèles au Royaume-Uni, sur 5 marchés.", source: "UK Competition and Markets Authority, 2018", href: "https://assets.publishing.service.gov.uk/government/uploads/system/uploads/attachment_data/file/766795/Loyalty_Penalty.pdf" },
+        { figure: "325 £", text: "économisées par an sur le mobile et Internet par ceux qui appellent et négocient.", source: "Citizens Advice, 2025", href: "https://www.citizensadvice.org.uk/about-us/media-centre/press-releases/mobile-and-broadband-companies-not-being-upfront-about-better-renewal-deals/" },
+        { figure: "9 sur 10", text: "Américains qui ont négocié ont économisé de l'argent.", source: "Consumer Reports, 2013", href: "https://prnewswire.com/news-releases/consumer-reports-survey-nine-of-10-americans-who-haggled-saved-money-214873101.html" },
+      ],
+    },
   },
   hero: {
     type: "hero" as const,
-    eyebrow: "Tes factures ont de la marge",
     title: ["Tes factures.", "Une meilleure offre."],
     lead: ["On négocie avec ton opérateur et ses concurrents.", "Les entreprises ont du poids dans la négociation. Toi aussi, maintenant."],
     pricing: "Gratuit si on ne te fait pas économiser. Sinon, on prend 25 % de ce que tu économises, pendant 12 mois.",
