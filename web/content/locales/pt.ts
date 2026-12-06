@@ -197,9 +197,9 @@ const pt: Site = {
     id: "business",
     eyebrow: "Pariti para empresas",
     title: "As faturas da tua empresa, negociadas também.",
-    text: "As pequenas empresas pagam as linhas móveis e a internet do escritório com contratos que ninguém tem tempo de rever. A Pariti lê-os, acompanha as datas de renovação e negoceia com a operadora e as suas concorrentes, como faz para as pessoas.",
+    text: "As pequenas empresas pagam a energia, os pagamentos com cartão, as subscrições de software, as linhas móveis e a internet do escritório com contratos que ninguém tem tempo de rever. A Pariti lê-os, acompanha as datas de renovação e negoceia com o fornecedor e os seus concorrentes, como faz para as pessoas. Seguros e contratos de aluguer ficam acompanhados, para não perderes nenhuma renovação.",
     cards: [
-      { icon: "smartphone", title: "Todas as linhas de uma vez", text: "Envia as faturas de todas as tuas linhas móveis e da internet do escritório. Negociamos tudo em conjunto, e tu ganhas mais força." },
+      { icon: "handshake", title: "Todos os contratos de uma vez", text: "Envia as faturas de energia, pagamentos com cartão, software, telemóveis e internet. Negociamos tudo em conjunto, e tu ganhas mais força." },
       { icon: "calendar-days", title: "Nenhuma renovação esquecida", text: "Acompanhamos a data de fim e o pré-aviso de cada contrato, e começamos antes de ele renovar em piores condições." },
       { icon: "users", title: "Mais fortes em grupo", text: "Juntamos as empresas que renovam com a mesma operadora num só pedido, maior." },
     ] as { icon: IconName; title: string; text: string }[],

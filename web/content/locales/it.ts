@@ -191,9 +191,9 @@ const it: Site = {
     id: "business",
     eyebrow: "Pariti per le aziende",
     title: "Anche le bollette della tua azienda, negoziate.",
-    text: "Le piccole aziende pagano linee mobili e internet dell’ufficio con contratti che nessuno ha tempo di rivedere. Pariti li legge, tiene d’occhio le date di rinnovo e negozia con il fornitore e i suoi concorrenti, come fa per le persone.",
+    text: "Le piccole aziende pagano luce e gas, pagamenti con carta, abbonamenti software, linee mobili e internet dell’ufficio con contratti che nessuno ha tempo di rivedere. Pariti li legge, tiene d’occhio le date di rinnovo e negozia con il fornitore e i suoi concorrenti, come fa per le persone. Assicurazioni e contratti di noleggio restano sotto controllo, così non ti sfugge nessun rinnovo.",
     cards: [
-      { icon: "smartphone", title: "Tutte le linee insieme", text: "Mandaci le bollette di tutte le tue linee mobili e dell’internet in ufficio. Le negoziamo insieme, così hai più forza." },
+      { icon: "handshake", title: "Tutti i contratti insieme", text: "Mandaci le bollette di energia, pagamenti con carta, software, telefoni e internet. Le negoziamo insieme, così hai più forza." },
       { icon: "calendar-days", title: "Nessun rinnovo dimenticato", text: "Teniamo traccia della scadenza e del preavviso di ogni contratto, e partiamo prima che si rinnovi a condizioni peggiori." },
       { icon: "users", title: "Più forti in gruppo", text: "Mettiamo insieme le aziende che rinnovano con lo stesso fornitore in un’unica richiesta, più forte." },
     ] as { icon: IconName; title: string; text: string }[],
