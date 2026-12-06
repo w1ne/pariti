@@ -817,6 +817,17 @@ export async function bindChoice(from: string, send: Send, m: Rich, p: { kind: "
   if (!state) await A.setMeta(from, { rich: s });
 }
 
+// A clear yes typed in words to the newest message with Start the calls (a run, or the proposal of found contracts),
+// under a day old: the tap on its yes, through the same code as the tap. false: no such message waits.
+export async function typedYes(from: string, send: Send, phone?: Phone) {
+  const pend = Object.entries((await A.meta(from)).rich?.pending ?? {})
+    .filter(([, p]) => (p.kind === "path" || p.kind === "found") && Date.now() - p.at < DAY)
+    .sort(([, a], [, b]) => b.at - a.at)[0];
+  if (!pend) return false;
+  const [n, p] = pend;
+  const choice = p.kind === "path" ? "go" : p.kind === "found" ? (p.deals.length > 1 ? "all" : String(p.deals[0])) : "";
+  return (await first({ From: from, Body: "yes", Reply: `a:${n}:${choice}`, Tapped: "1", NumMedia: "0" }, send, phone)) === true;
+}
 
 // --- Taps ---
 

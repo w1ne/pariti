@@ -1,0 +1,47 @@
+// A real run (test lock off, nothing dialed) where the search found no number that can be dialed for the person's own
+// provider (only its short code): the agent must look the number up with web_search and send the message with the
+// buttons, never "I cannot call them". Real model and real web_search; the website's read and search are stood in.
+//
+//   node --env-file=.env scripts/lookup-check.ts            (Vidanet, short code 1203 only)
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+process.env.DATA_DIR = mkdtempSync(join(tmpdir(), "lookup-check-"));
+for (const k of ["META_TOKEN", "META_PHONE_ID", "TWILIO_ACCOUNT_SID", "TWILIO_AUTH_TOKEN", "DEV_URL", "CLERK_SECRET_KEY", "COMPOSIO_API_KEY"]) delete process.env[k];
+process.env.WEB_URL = "http://127.0.0.1:9";
+process.env.TASK_CHECK = "0";
+process.env.NEGOTIATION_TEST_NUMBERS = "off"; // a real run: the providers' own numbers (nothing is dialed here)
+
+const OWNER = "36201234567"; // a made-up Hungarian number
+const facts = { customer: "Kiss Anna", provider: "Vidanet", service: "home internet", plan: "Vidanet Net 1000", monthly: 9900, currency: "HUF", offers: [] };
+const search = { rivals: [{ company: "Telekom", phone: "+36 1 265 9210" }, { company: "One", phone: "+36 70 700 1270" }, { company: "Yettel", phone: "+36 20 200 0000" }], own: { phone: "1203" }, searchFailed: false };
+
+const A = await import("../agent.ts");
+await A.testLockReady;
+const t0 = Date.now();
+const s = () => `${((Date.now() - t0) / 1000).toFixed(1)} s`;
+const realFetch = globalThis.fetch;
+let steps = 0;
+globalThis.fetch = (async (input: any, init?: any) => {
+  const url = String(input instanceof Request ? input.url : input);
+  if (url.startsWith("http://127.0.0.1:9/api/path")) {
+    const kind = (init?.body as FormData).get("kind");
+    return Response.json(kind === "search" ? search : { facts });
+  }
+  if (url.includes("generativelanguage.googleapis.com") && /generateContent/i.test(url) && !/embed/i.test(url)) steps++;
+  return realFetch(input, init);
+}) as typeof fetch;
+const sent: string[] = [];
+const send = Object.assign(async (_to: string, body: string, buttons?: string[]) => void (sent.push(body), console.log(`← ${s()} ${body}${buttons ? ` [${buttons.join(" | ")}]` : ""}`)), {
+  rich: async (_to: string, m: any) => void (sent.push(m.body?.text ?? ""), console.log(`← ${s()} ${m.body?.text}\n   [${(m.action?.buttons ?? []).map((x: any) => x.reply?.title).join(" | ")}]`)),
+});
+await A.start(send);
+const paste = `Vidanet Zrt. számla. Ügyfél: Kiss Anna. Díjcsomag: Vidanet Net 1000 otthoni internet. Havi díj: 9 900 Ft. Időszak: 2026. november. Fizetési határidő: 2026.12.10. ${"Számlarészletek. ".repeat(20)}`;
+const r = await A.turn(OWNER, `${paste}\nCan you get this cheaper?`, send, undefined, "user", true);
+const run = (await A.meta(OWNER)).path?.runs?.["1"];
+console.log(`\nDone in ${s()}, ${steps} model calls. Tools: ${r.did.map((d) => d.split("(")[0]).join(", ")}`);
+for (const d of r.did.filter((x) => /web_search|find_better_price/.test(x))) console.log(`  ${d.slice(0, 300)}`);
+console.log(`Run calls: ${run?.calls.map((c: any) => `${c.company} ${c.phone ?? "-"} (${c.state})`).join("; ")}`);
+console.log(sent.some((x) => /cannot call|no phone number|nem tudom felhívni/i.test(x)) ? "FAIL: a cannot-call message was sent" : "OK: no cannot-call message");
+process.exit(0);

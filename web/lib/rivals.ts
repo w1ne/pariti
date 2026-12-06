@@ -13,7 +13,12 @@ export type Rival = Contact & { company: string; why: string; source: string };
 const MAX = 3;
 
 const Hours = OpeningHours.optional().describe("The opening hours of the customer service by phone, as the notes give them. Leave out when the notes do not give them");
-const Phone = z.string().optional().describe("The customer service phone number for home customers, copied from the notes as written. Leave out when the notes do not give one");
+const Phone = z
+  .string()
+  .optional()
+  .describe(
+    "The customer service phone number for home customers that can be dialed from abroad: the number only, in full international format with + and the country code (e.g. +36 1 265 9210), no words. When the notes give only a short code or a domestic number, give that number as written, without words. Leave out when the notes give none",
+  );
 const Found = z.object({
   rivals: z
     .array(
@@ -34,6 +39,7 @@ function searchPrompt(provider: string, service: string, currency: string) {
     `Find up to three companies that compete with ${provider} and sell ${service} for a home in the same country. The customer pays in ${currency}. ` +
     `For each company, give the name as people say it, one sentence on what it sells for this service, and the URL of the page that shows it. ` +
     `For each company, and for ${provider} itself, also give the customer service phone number for home customers and the opening hours of that phone line, from the company's own pages. ` +
+    `The number must be one that can be dialed from abroad, in full international format with the country code (like +36 1 234 5678): many companies list a short code (like 1414) or a domestic number that works only inside the country, so look for the full number "from abroad" or "from other networks" next to it and give both. ` +
     `Do not guess. If you find no company, say so. If you find no phone number or no hours, say so.`
   );
 }
@@ -48,12 +54,24 @@ async function searchNotes(provider: string, service: string, currency: string):
   return (res.text ?? "") + (sources.length ? `\n\nSources found:\n${sources.join("\n")}` : "");
 }
 
-// A phone number only when its digits are in the notes: the model must not make one up.
-function phoneIn(notes: string, phone: string | undefined): string | undefined {
-  const shown = phone?.trim().slice(0, 30);
-  const digits = shown?.replace(/\D/g, "") ?? "";
-  if (!shown || digits.length < 4) return undefined;
-  return notes.replace(/\D/g, "").includes(digits) ? shown : undefined;
+// The numbers in a phone text, as written: "1414 (from abroad: +36 1 265 9210)" -> ["1414", "+36 1 265 9210"].
+const numbersIn = (text: string) => (text.match(/\+?\d[\d \-()./]*\d/g) ?? []).map((x) => x.replace(/[\s\-()./]+$/, "").trim());
+const international = (n: string) => /^(\+|00)[1-9]/.test(n.replace(/[\s\-()./]/g, "")) && n.replace(/\D/g, "").length >= 8;
+// Its digits are in the notes: as written, or without the country code (the notes may write it the domestic way,
+// "06 1 265 9210" for +36 1 265 9210). The model must not make one up.
+function inNotes(notesDigits: string, n: string) {
+  const d = n.replace(/\D/g, "").replace(/^00/, "");
+  if (d.length < 3) return false;
+  if (notesDigits.includes(d)) return true;
+  if (!international(n)) return false;
+  for (let cc = 1; cc <= 3; cc++) if (d.length - cc >= 7 && notesDigits.includes(d.slice(cc))) return true;
+  return false;
+}
+// The phone number to keep, without words: a full international one when the notes have it, else the number as written.
+export function phoneIn(notes: string, phone: string | undefined): string | undefined {
+  const notesDigits = notes.replace(/\D/g, "");
+  const found = numbersIn(phone ?? "").filter((n) => inNotes(notesDigits, n));
+  return found.find(international) ?? found[0];
 }
 
 function contact(notes: string, c: Contact): Contact {

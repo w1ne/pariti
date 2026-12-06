@@ -4,7 +4,7 @@ import { offerLine, offersOf, offerToTake, type Offer } from "../../web/lib/offe
 import type { ContractFacts } from "../../web/lib/schema.ts";
 import { callInstructions } from "../../web/lib/negotiator.ts";
 import { openingLanguage } from "../numbers.ts";
-import { recentRun, higherOffers, shownNumber, LOST_AFTER_MS, MAX_TRIES, MOCK_NUMBER, RETRY_MS, STUCK_MS, TEST_RETRY_MS, isStartTitle, offersView, otherPickText, modeOf, startsCalls, statusText, emptyState, engine, introText, mayFindPrice, nextProposal, prepare, target, when, type Deps, type Dial, type PathState, type Search } from "../path.ts";
+import { missingNumbers, recentRun, higherOffers, shownNumber, LOST_AFTER_MS, MAX_TRIES, MOCK_NUMBER, RETRY_MS, STUCK_MS, TEST_RETRY_MS, isStartTitle, offersView, otherPickText, modeOf, startsCalls, statusText, emptyState, engine, introText, mayFindPrice, nextProposal, prepare, target, when, type Deps, type Dial, type PathState, type Search } from "../path.ts";
 
 const OWNER = "12025550100"; // +1 202 555 0100: a number reserved for fiction, so the starter of a test run has a phone
 const TZ = "Europe/Budapest";
@@ -110,7 +110,8 @@ test("a provider with no phone number is named as not callable, never given a nu
   assert.ok(canStart);
   assert.ok(text.startsWith("*Yettel* · Home Internet 500 · 9 990 HUF each month\nLoyalty period: ended on 1 March 2026\n"));
   assert.ok(text.includes("I found 3 other providers: Telekom, One, Flip."));
-  assert.ok(text.includes("I found no phone number for Flip, so I cannot call it."));
+  assert.ok(text.includes("I have no number yet for Flip."));
+  assert.ok(!/cannot call/.test(text), "never a dead end: the agent looks the number up");
   assert.ok(text.includes("then call Yettel with the best offer. Nothing is accepted for you: you choose at the end."));
   const alone = introText(prepare(OWNER, 1, facts(), { rivals: [], own: {}, searchFailed: false }, false, MON_10, "Yettel"), "English");
   assert.equal(alone.canStart, false);
@@ -358,7 +359,8 @@ test("with the lock off, the same search gives no call to providers with no numb
   assert.deepEqual(r.calls.map((c) => c.state), ["none", "none", "none"]);
   const intro = introText(r, "English");
   assert.equal(intro.canStart, false);
-  assert.ok(intro.text.includes("I found no phone number for Telekom, One and Yettel"), intro.text);
+  assert.ok(intro.text.includes("I have no number yet for Telekom, One and Yettel."), intro.text);
+  assert.deepEqual(missingNumbers(r), ["Telekom", "One", "Yettel"]);
 });
 
 test("three modes: mock, test and real, in target and in the first line", async () => {
@@ -690,6 +692,10 @@ test("a phone text of the search shows only its number, and one month is singula
   assert.equal(shownNumber("1220 (toll-free within the Yettel network)"), "1220");
   assert.equal(shownNumber("+36 1 265 9210 (24/7)"), "+36 1 265 9210");
   assert.equal(shownNumber("Call us"), "");
+  // A short code first and the number from abroad after it: the number that can be dialed.
+  assert.equal(shownNumber("1414 (from abroad: +36 1 265 9210)"), "+36 1 265 9210");
+  assert.equal(target("real", OWNER, "1203"), undefined, "a short code only: no call (the agent looks the full number up)");
+  assert.equal(target("real", OWNER, "1414, from abroad +36 1 265 9210 (24/7)"), "+3612659210");
   assert.equal(target(false, OWNER, "06 1 265 9210 (customer service)"), "+3612659210");
   const search: Search = { rivals: [{ company: "Telekom", phone: "1414 (free from Telekom phones)" }], own: { phone: "1220 (toll-free within the Yettel network)" }, searchFailed: false };
   const x = harness({ search });

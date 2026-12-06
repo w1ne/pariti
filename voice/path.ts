@@ -151,7 +151,7 @@ const T = {
     found: (n: number, names: string) => `I found ${n === 1 ? "1 other provider" : `${n} other providers`}: ${names}.`,
     foundNone: "I found no other provider.",
     searchFailed: "The web search for other providers failed this time.",
-    noPhone: (names: string) => `I found no phone number for ${names}, so I cannot call ${names.includes(",") ? "them" : "it"}.`,
+    noPhone: (names: string) => `I have no number yet for ${names}.`,
     plan: (p: string) => `I will call them for their prices, then call ${p} with the best offer. Nothing is accepted for you: you choose at the end.`,
     planOwn: (p: string) => `I will call ${p} and ask for a lower price. Nothing is accepted for you: you choose at the end.`,
     planOthers: "I will call the others for their prices. Nothing is accepted for you: you choose at the end.",
@@ -240,7 +240,7 @@ const T = {
     found: (n: number, names: string) => `${n} másik szolgáltatót találtam: ${names}.`,
     foundNone: "Nem találtam másik szolgáltatót.",
     searchFailed: "A másik szolgáltatók keresése most nem sikerült.",
-    noPhone: (names: string) => `Nem találtam telefonszámot ehhez: ${names}, ezért nem tudom felhívni.`,
+    noPhone: (names: string) => `Ehhez még nincs telefonszámom: ${names}.`,
     plan: (p: string) => `Felhívom őket az áraikért, aztán felhívom ezt: ${p}, a legjobb ajánlattal. Semmit nem fogadok el helyetted: a végén te választasz.`,
     planOwn: (p: string) => `Felhívom ezt: ${p}, és alacsonyabb árat kérek. Semmit nem fogadok el helyetted: a végén te választasz.`,
     planOthers: "Felhívom a többieket az áraikért. Semmit nem fogadok el helyetted: a végén te választasz.",
@@ -321,11 +321,14 @@ export function when(at: number, tz: string, l: Lang) {
 // - real: the provider's own number; no number found: no call.
 export const MOCK_NUMBER = "+36000000000";
 // The number in a phone text of the search: "1220 (toll-free within the Yettel network)" -> "1220",
-// "+36 1 265 9210 (24/7)" -> "+36 1 265 9210". Only digits, +, and spaces between digits.
+// "+36 1 265 9210 (24/7)" -> "+36 1 265 9210", "1414 (from abroad +36 1 265 9210)" -> "+36 1 265 9210": a number
+// that can be dialed comes first, else the first one. Only digits, +, and spaces between digits.
 export function shownNumber(text: string | undefined) {
-  const m = (text ?? "").match(/\+?\d[\d ]*\d|\d/);
-  return m ? m[0].trim() : "";
+  const all = (text ?? "").match(/\+?\d[\d ]*\d|\d/g)?.map((x) => x.trim()) ?? [];
+  return all.find((x) => callableNumber(x)) ?? all[0] ?? "";
 }
+// The companies of a run that code has no number to dial for (a real run): the agent looks them up (find_better_price).
+export const missingNumbers = (r: Run) => (modeOf(r) === "real" ? r.calls.filter((c) => c.state === "none").map((c) => c.company) : []);
 export function target(mode: Mode | boolean, owner: string, providerPhone: string | undefined) {
   const m: Mode = typeof mode === "boolean" ? (mode ? "test" : "real") : mode;
   const number = shownNumber(providerPhone);
@@ -987,11 +990,30 @@ export function engine(deps: Deps) {
     // A contract that the person sent again, while its run is recent: the one answer for it, and true. false: not recent.
     // Its calls go on: "still in progress". Its run waits for the tap: the intro again (the caller sends it, so it
     // returns the run). Its offers wait for an answer: the offers again. Else: when the calls were made, and the link.
-    resent: (owner: string, facts: ContractFacts) =>
+    // Numbers that the agent found (web_search) for companies of a run waiting for its tap that had none.
+    // Returns the companies that got a number that may be called, and the ones still without.
+    numbers: (owner: string, deal: number, found: { company: string; phone: string }[]) =>
+      serial(owner, async () => {
+        const s = await deps.load(owner);
+        const r = s.runs[String(deal)];
+        const set: string[] = [];
+        if (r?.stage === "asked")
+          for (const c of r.calls) {
+            if (c.state !== "none") continue;
+            const f = found.find((x) => providerKey(x.company) && (providerKey(x.company) === providerKey(c.company) || providerKey(x.company).includes(providerKey(c.company)) || providerKey(c.company).includes(providerKey(x.company))));
+            const phone = f && target(modeOf(r), owner, f.phone);
+            if (!phone) continue;
+            Object.assign(c, { phone, found: f!.phone, state: "waiting" as const });
+            set.push(c.company);
+          }
+        await deps.save(owner, s);
+        return { set, missing: r ? missingNumbers(r) : [] };
+      }),
+    resent: (owner: string, facts: ContractFacts, deal?: number) =>
       serial(owner, async (): Promise<false | true | Run> => {
         const s = await deps.load(owner);
         const now = deps.now();
-        const r = recentRun(s, { facts }, now);
+        const r = recentRun(s, { facts, deal }, now);
         if (!r) return false;
         const l = await deps.lang(owner);
         const run = s.runs[String(r.deal)];
