@@ -222,12 +222,11 @@ const pl: Site = {
   },
   footerCta: {
     type: "footerCta" as const,
-    eyebrow: "Niech Twój następny rachunek będzie lepszy",
-    title: "Mniej rachunku.",
-    titleMuted: "Więcej życia.",
-    text: "Zapytaj Pariti, zanim odnowisz umowę. Resztą zajmiemy się my.",
+    eyebrow: "Pomożemy Ci zaoszczędzić",
+    title: "Wydawaj mniej.",
+    titleMuted: "Różnica zostaje u Ciebie.",
+    text: "Wyślij Pariti swój rachunek na WhatsAppie. Pariti znajdzie lepszą cenę i wynegocjuje ją za Ciebie.",
     button: { label: "Zacznij na WhatsAppie", href: WA },
-    note: "Na początek telefon komórkowy i internet domowy.",
   },
   meta: {
     title: "Pariti — Twoje rachunki. Lepsza oferta.",

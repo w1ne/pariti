@@ -218,12 +218,11 @@ const nl: Site = {
   },
   footerCta: {
     type: "footerCta" as const,
-    eyebrow: "Laten we je volgende rekening beter maken",
-    title: "Minder rekening.",
-    titleMuted: "Meer leven.",
-    text: "Vraag het Pariti voordat je verlengt. Wij regelen de rest.",
+    eyebrow: "Wij besparen je geld",
+    title: "Geef minder uit.",
+    titleMuted: "Houd het verschil.",
+    text: "Stuur Pariti je rekening via WhatsApp. Pariti vindt een betere prijs en onderhandelt die voor je.",
     button: { label: "Begin op WhatsApp", href: WA },
-    note: "Eerst mobiel en internet thuis.",
   },
   meta: {
     title: "Pariti — Jouw rekeningen. Een betere deal.",

@@ -16,7 +16,6 @@ export function FooterCta(p: typeof footerCta) {
         <Icon name="message-circle" />
         {p.button.label} <Icon name="arrow-up-right" />
       </a>
-      <p className="mt-4 text-xs text-muted-foreground">{p.note}</p>
     </section>
   );
 }
