@@ -17,14 +17,14 @@ export default function ChatPanel({ close, callMe, web }: { close: () => void; c
       .catch(() => setHistory([]));
   }, []);
   return (
-    <div role="dialog" aria-label="Talk to Pariti" className="fixed inset-x-0 bottom-0 z-20 flex h-[85dvh] flex-col rounded-t-2xl border border-(--border) bg-(--card) shadow-2xl sm:inset-x-auto sm:bottom-5 sm:right-5 sm:h-[70vh] sm:w-[26rem] sm:rounded-2xl">
-      <div className="flex items-center justify-between border-b border-(--border) px-4 py-3">
-        <span className="font-display font-bold">Pariti</span>
-        <button onClick={close} className="px-2 text-xl leading-none text-(--muted-foreground)" aria-label="Close">
+    <div role="dialog" aria-label="Talk to Pariti" className="dashboard-panel fixed inset-x-0 bottom-0 z-20 flex h-[85dvh] flex-col rounded-t-lg sm:inset-x-auto sm:bottom-5 sm:right-5 sm:h-[70vh] sm:w-[26rem] sm:rounded-lg">
+      <div className="dashboard-panel-head">
+        <span className="font-display text-sm font-bold">Pariti</span>
+        <button onClick={close} className="inline-flex h-11 w-11 items-center justify-center rounded-md text-xl leading-none text-(--muted-foreground) hover:bg-(--accent)" aria-label="Close">
           ×
         </button>
       </div>
-      {history ? <Chat history={history} web={web} callMe={callMe} /> : <p className="p-4 text-sm text-(--muted-foreground)">Loading…</p>}
+      {history ? <Chat history={history} web={web} callMe={callMe} /> : <p className="p-5 text-xs text-(--muted-foreground)">Loading…</p>}
     </div>
   );
 }

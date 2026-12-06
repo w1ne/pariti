@@ -52,8 +52,135 @@ body {
   --background: oklch(98.7% .004 155); --foreground: oklch(22% .035 163); --card: oklch(100% 0 0); --border: oklch(90% .017 155);
   --muted: oklch(96.2% .009 155); --muted-foreground: oklch(49% .025 160); --primary: oklch(25% .048 164); --primary-foreground: oklch(98% .01 150);
   --secondary: oklch(95.1% .024 153); --accent: oklch(92% .12 126); --lime: oklch(90% .195 124);
+  --shadow-soft: 0 20px 60px oklch(24% .04 163 / .08);
+  --flow-warn-bg: oklch(97% .038 82); --flow-warn-ink: oklch(44% .11 65); --flow-block-ink: oklch(48% .16 25);
   background: var(--background); color: var(--foreground); font-family: var(--font-sans);
 }
 .site-look .font-display { font-family: var(--font-display); }
 .site-look .text-lime { color: var(--lime); }
 .site-look .brand-mark { display: inline-flex; width: 30px; height: 30px; align-items: center; justify-content: center; border-radius: 50%; background: var(--primary); color: var(--lime); font-size: 26px; font-weight: 700; line-height: 1; }
+
+/* The dashboard and the settings (settings/account.tsx, app/dashboard.tsx, the chat panel): the design prototype's
+   .dashboard-* pieces, same sizes, colours and type. Only inside .site-look, so no other page changes. Buttons,
+   selects and folds are at least 44px high (the prototype's are 32-36px). */
+.site-look :focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.site-look .dashboard-page { min-height: 100svh; background: var(--background); padding-bottom: 70px; }
+.site-look .dashboard-page :is(h1, h2, h3) { font-family: var(--font-display); letter-spacing: 0; }
+.site-look .dashboard-header { height: 76px; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding-inline: 40px; border-bottom: 1px solid var(--border); background: var(--card); }
+.site-look .dashboard-avatar-link { display: grid; place-items: center; width: 44px; height: 44px; margin-right: -6px; border-radius: 50%; }
+.site-look .dashboard-avatar { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; background: var(--secondary); color: var(--primary); }
+.site-look .dashboard-avatar-link:hover .dashboard-avatar { background: var(--accent); }
+.site-look .dashboard-avatar svg { width: 16px; height: 16px; }
+.site-look .dashboard-main { width: min(660px, calc(100% - 40px)); margin: 44px auto 0; }
+.site-look .dashboard-main > :first-child { margin-top: 0; }
+.site-look .dashboard-state { font-size: 14px; line-height: 1.65; }
+.site-look .dashboard-title { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 24px; }
+.site-look .dashboard-title h1 { font-size: 30px; line-height: 36px; font-weight: 700; }
+.site-look .dashboard-money { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px 24px; margin-bottom: 24px; }
+.site-look .dashboard-money-figure { font-family: var(--font-display); font-size: 30px; line-height: 36px; font-weight: 700; }
+.site-look .dashboard-money-best { margin-bottom: 24px; }
+.site-look .dashboard-money-offer { font-family: var(--font-display); font-size: 24px; line-height: 32px; font-weight: 700; }
+.site-look .dashboard-money-label { font-size: 12px; color: var(--muted-foreground); margin-top: 4px; }
+.site-look .dashboard-notice { font-size: 12px; margin-top: 12px; color: var(--muted-foreground); }
+.site-look .dashboard-error { font-size: 12px; margin-top: 12px; color: var(--flow-block-ink); }
+.site-look .dashboard-section { margin-top: 22px; padding: 22px; border: 1px solid var(--border); border-radius: 8px; background: var(--card); }
+.site-look .dashboard-section-decision { border-color: var(--primary); }
+.site-look .dashboard-section-title { text-transform: uppercase; font-size: 11px; font-weight: 700; color: var(--muted-foreground); margin-bottom: 18px; }
+.site-look .dashboard-subsection { margin-top: 18px; padding-top: 18px; border-top: 1px solid var(--border); }
+.site-look .dashboard-subsection .dashboard-section-title { margin-bottom: 10px; }
+.site-look .dashboard-settings { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+.site-look .dashboard-settings label { font-size: 12px; display: grid; gap: 8px; }
+.site-look .dashboard-settings select { width: 100%; min-width: 0; min-height: 44px; padding: 9px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--background); color: var(--foreground); font: inherit; }
+.site-look .dashboard-footnote { font-size: 11px; line-height: 1.6; color: var(--muted-foreground); margin-top: 14px; }
+.site-look .dashboard-footnote-rule { border-top: 1px solid var(--border); padding-top: 16px; }
+.site-look .dashboard-text { font-size: 14px; line-height: 1.625; color: var(--muted-foreground); }
+.site-look .dashboard-row { display: flex; align-items: center; justify-content: space-between; gap: 24px; padding-block: 15px; border-bottom: 1px solid var(--border); }
+.site-look .dashboard-row:first-of-type { padding-top: 0; }
+.site-look .dashboard-row:last-of-type { border-bottom: 0; padding-bottom: 0; }
+.site-look .dashboard-row-name, .site-look .dashboard-deal-name { font-size: 14px; font-weight: 500; }
+.site-look .dashboard-row-detail { font-size: 12px; color: var(--muted-foreground); line-height: 1.65; margin-top: 3px; max-width: 380px; }
+.site-look .dashboard-meta { font-size: 12px; line-height: 1.65; color: var(--muted-foreground); }
+.site-look .dashboard-meta strong { color: var(--foreground); font-weight: 600; }
+.site-look .dashboard-status { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; padding: 3px 8px; border-radius: 4px; font-size: 10px; font-weight: 600; color: var(--primary); background: var(--secondary); }
+.site-look .dashboard-status svg { width: 12px; height: 12px; }
+.site-look .dashboard-status-pending { background: var(--flow-warn-bg); color: var(--flow-warn-ink); }
+.site-look .dashboard-status-quiet { background: var(--muted); color: var(--muted-foreground); }
+.site-look .dashboard-deal { padding-block: 18px; border-bottom: 1px solid var(--border); }
+.site-look .dashboard-deal:first-of-type { padding-top: 0; }
+.site-look .dashboard-deal:last-of-type { border-bottom: 0; padding-bottom: 0; }
+.site-look .dashboard-deal-summary { cursor: pointer; list-style: none; display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; min-height: 44px; }
+.site-look .dashboard-deal-summary::-webkit-details-marker { display: none; }
+.site-look .dashboard-deal-state { display: inline-flex; align-items: center; gap: 8px; flex-shrink: 0; color: var(--muted-foreground); }
+.site-look .dashboard-deal-detail { border-left: 2px solid var(--border); padding-left: 13px; margin-top: 12px; }
+.site-look .dashboard-deal-detail > * + * { margin-top: 8px; }
+.site-look .dashboard-quote { font-size: 14px; line-height: 1.625; }
+.site-look .dashboard-list { font-size: 12px; line-height: 1.65; color: var(--muted-foreground); }
+.site-look .dashboard-list li + li { margin-top: 4px; }
+.site-look .dashboard-list-item { color: var(--foreground); }
+.site-look .dashboard-list a { color: var(--foreground); text-decoration: underline; text-underline-offset: 3px; }
+.site-look .dashboard-chevron { flex-shrink: 0; width: 12px; height: 12px; transition: transform .15s; }
+.site-look details[open] > summary .dashboard-chevron { transform: rotate(90deg); }
+.site-look .dashboard-call { font-size: 12px; color: var(--muted-foreground); line-height: 1.65; }
+.site-look .dashboard-call > p + p { margin-top: 9px; }
+.site-look .dashboard-call-record { padding-block: 12px; border-bottom: 1px solid var(--border); }
+.site-look .dashboard-call-record:first-of-type { padding-top: 0; }
+.site-look .dashboard-call-record:last-of-type { border-bottom: 0; padding-bottom: 0; }
+.site-look .dashboard-calls { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); }
+.site-look .dashboard-audio { display: block; width: 100%; height: 40px; margin-top: 9px; }
+.site-look .dashboard-call-detail { font-size: 12px; color: var(--muted-foreground); line-height: 1.65; }
+.site-look .dashboard-call-detail summary { cursor: pointer; list-style: none; display: flex; align-items: center; gap: 5px; min-height: 44px; width: fit-content; }
+.site-look .dashboard-call-detail summary::-webkit-details-marker { display: none; }
+.site-look .dashboard-call-detail > p { margin-top: 0; }
+.site-look .dashboard-fold > summary { cursor: pointer; list-style: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 44px; margin-block: -14px; }
+.site-look .dashboard-fold > summary::-webkit-details-marker { display: none; }
+.site-look .dashboard-fold[open] > summary { margin-bottom: 4px; }
+.site-look .dashboard-memory { display: flex; align-items: center; justify-content: space-between; gap: 20px; font-size: 13px; }
+.site-look .dashboard-tasks { font-size: 13px; line-height: 1.65; }
+.site-look .dashboard-tasks li + li { margin-top: 6px; }
+.site-look .dashboard-button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 0 16px; border-radius: 6px; background: var(--primary); color: var(--primary-foreground); font-size: 14px; font-weight: 500; line-height: 1.25; white-space: nowrap; cursor: pointer; box-shadow: 0 1px 3px 0 #0000001a, 0 1px 2px -1px #0000001a; transition: background-color .15s, color .15s; }
+.site-look .dashboard-button:hover { background: color-mix(in oklab, var(--primary) 90%, transparent); }
+.site-look .dashboard-button-sm { padding-inline: 12px; font-size: 12px; }
+.site-look .dashboard-button-outline { border: 1px solid var(--border); background: var(--background); color: var(--foreground); box-shadow: 0 1px 2px 0 #0000000d; }
+.site-look .dashboard-button-outline:hover { background: var(--accent); }
+.site-look .dashboard-button:disabled { opacity: .5; cursor: not-allowed; }
+.site-look .dashboard-button-wrap { white-space: normal; text-align: left; padding-block: 8px; }
+.site-look .dashboard-link { display: inline-flex; align-items: center; min-height: 44px; padding: 0; font-size: 12px; color: var(--muted-foreground); text-underline-offset: 4px; cursor: pointer; }
+.site-look .dashboard-link:hover { text-decoration: underline; color: var(--foreground); }
+.site-look .dashboard-account-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-top: 8px; }
+.site-look .dashboard-talk { position: fixed; right: 26px; bottom: 22px; z-index: 10; box-shadow: var(--shadow-soft); }
+/* The chat panel ("Talk to Pariti"): the prototype's conversation pieces. */
+.site-look .dashboard-panel { border: 1px solid var(--border); background: var(--card); box-shadow: var(--shadow-soft); overflow: hidden; }
+.site-look .dashboard-panel-head { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 0 6px 0 18px; min-height: 52px; border-bottom: 1px solid var(--border); }
+.site-look .dashboard-notification { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 13px 18px; border-bottom: 1px solid var(--border); font-size: 11px; color: var(--muted-foreground); }
+.site-look .dashboard-chat { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; padding: 20px; scrollbar-width: thin; }
+.site-look .dashboard-message { background: var(--muted); border: 1px solid var(--border); border-radius: 8px 8px 8px 0; padding: 13px 15px; max-width: 88%; align-self: flex-start; font-size: 13px; line-height: 1.65; }
+.site-look .dashboard-message-user { background: var(--secondary); border-color: var(--secondary); align-self: flex-end; border-radius: 8px 8px 0 8px; }
+.site-look .dashboard-message-image { align-self: flex-start; width: 100%; max-width: 24rem; border: 1px solid var(--border); border-radius: 8px; }
+.site-look .dashboard-chat-replies { align-self: flex-start; display: flex; flex-wrap: wrap; gap: 8px; max-width: 88%; }
+.site-look .dashboard-composer { display: flex; align-items: center; gap: 9px; border-top: 1px solid var(--border); padding: 12px; }
+.site-look .dashboard-input { min-width: 0; flex: 1; min-height: 44px; border: 1px solid var(--border); border-radius: 6px; padding: 11px 12px; background: var(--background); font-size: 13px; line-height: 1.6; resize: none; }
+.site-look .dashboard-input:focus { outline: 2px solid var(--primary); outline-offset: 2px; }
+.site-look .dashboard-voice { display: inline-flex; align-items: center; justify-content: center; height: 44px; min-width: 44px; padding-inline: 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--background); color: var(--foreground); }
+.site-look .dashboard-voice-live { background: var(--primary); border-color: var(--primary); color: var(--primary-foreground); }
+.site-look .dashboard-voice-error { position: absolute; bottom: 100%; right: 0; margin-bottom: 8px; width: 13rem; padding: 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--card); font-size: 12px; color: var(--flow-block-ink); }
+/* The account bar (account-bar.tsx) on the settings page: the prototype header's "Your Pariti". */
+.site-look .account-bar { background: var(--card); padding: 0 40px; font-size: 12px; gap: 12px; }
+.site-look .account-bar a { display: inline-flex; align-items: center; min-height: 44px; color: var(--muted-foreground); }
+.site-look .account-bar a:hover { color: var(--foreground); }
+@media (max-width: 600px) {
+  .site-look .dashboard-header { padding-inline: 20px; height: 64px; }
+  .site-look .dashboard-main { margin-top: 28px; }
+  .site-look .dashboard-title h1 { font-size: 28px; }
+  .site-look .dashboard-money { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .site-look .dashboard-money-figure { font-size: 28px; }
+  .site-look .dashboard-section { padding: 18px; }
+  .site-look .dashboard-settings { grid-template-columns: 1fr; gap: 14px; }
+  .site-look .dashboard-chat { padding: 14px; }
+  .site-look .dashboard-notification { padding: 12px; }
+  .site-look .dashboard-row { gap: 12px; flex-wrap: wrap; }
+  .site-look .dashboard-row > div { flex: 1; min-width: 180px; }
+  .site-look .dashboard-message { max-width: 94%; }
+  .site-look .dashboard-talk { right: 16px; bottom: 16px; }
+  .site-look .account-bar { padding-inline: 20px; }
+}
+@media (prefers-reduced-motion: reduce) { .site-look .dashboard-chevron { transition: none; } }

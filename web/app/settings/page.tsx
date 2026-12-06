@@ -26,7 +26,7 @@ export default function Settings() {
   const change = (body: object) =>
     load(fetch("/api/settings", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ t, ...body }) }));
 
-  if (error) return <main className="page py-16">{error}</main>;
-  if (!a) return <main className="page py-16 text-muted">Loading…</main>;
+  if (error) return <main className="dashboard-main dashboard-state">{error}</main>;
+  if (!a) return <main className="dashboard-main dashboard-state text-(--muted-foreground)">Loading…</main>;
   return <AccountView accountView a={a} change={change} justConnected={justConnected} />;
 }
