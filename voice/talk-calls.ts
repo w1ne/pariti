@@ -15,9 +15,9 @@ type Entry = { status: TalkCallStatus; to: string; at: number; text?: string; ou
 
 const digits = (s: string) => s.replace(/\D/g, "");
 
-// With a list of test phones, only those numbers ring. An empty list means the lock is off.
-export function mayRing(to: string, testPhones: string[]) {
-  return testPhones.length === 0 || testPhones.includes(digits(to));
+// The page is public, so it rings only the team's own phones, also when Pariti calls real businesses. No phones, no calls.
+export function mayRing(to: string, teamPhones: string[]) {
+  return teamPhones.includes(digits(to));
 }
 
 export type TalkCallBody = { to?: unknown; customer?: unknown; language?: unknown; negotiation?: unknown; acceptance?: unknown };
@@ -26,10 +26,10 @@ type Checked = { to: string; customer: string; language: "English" | "Hungarian"
 const isObject = (v: unknown) => typeof v === "object" && v !== null && !Array.isArray(v);
 
 // The body of POST /talk/call: the number to ring, or why not.
-export function checkTalkCall(b: TalkCallBody, testPhones: string[], env: Record<string, string | undefined> = process.env): Checked {
+export function checkTalkCall(b: TalkCallBody, teamPhones: string[], env: Record<string, string | undefined> = process.env): Checked {
   const to = typeof b.to === "string" ? callableNumber(b.to) : null;
   if (!to || !inCallCountry(to, env)) return { error: "This number cannot be called from here.", status: 400 };
-  if (!mayRing(to, testPhones)) return { error: "Calls from this page ring only the team's test phones.", status: 403 };
+  if (!mayRing(to, teamPhones)) return { error: "Calls from this page ring only the team's test phones.", status: 403 };
   if (isObject(b.negotiation) === isObject(b.acceptance)) return { error: "Send a negotiation or an acceptance, not both and not none.", status: 400 };
   const customer = typeof b.customer === "string" ? b.customer.trim() : "";
   if (!customer || customer.length > 80) return { error: "The customer name must have 1 to 80 characters.", status: 400 };

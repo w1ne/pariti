@@ -62,10 +62,10 @@ test("a failed call keeps its message", () => {
   assert.deepEqual(t.get(s.id, 1), { status: "failed", text: "The call could not start." });
 });
 
-test("mayRing: only test phones while the lock is on", () => {
+test("mayRing: only the team's phones, none when there are none", () => {
   assert.ok(mayRing("+36 20 123 4567", ["36201234567"]));
   assert.ok(!mayRing("+36 30 123 4567", ["36201234567"]));
-  assert.ok(mayRing("+36 30 123 4567", []));
+  assert.ok(!mayRing("+36 30 123 4567", []));
 });
 
 test("checkTalkCall refuses what it may not ring", () => {

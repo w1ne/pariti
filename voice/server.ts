@@ -691,7 +691,7 @@ app.post("/call-me", async (c) => {
 const talk = talkCalls();
 app.post("/talk/call", async (c) => {
   const b = await body(c);
-  const ok = checkTalkCall(b, testPhones());
+  const ok = checkTalkCall(b, teamPhones()); // the team's phones only, whatever the test lock says
   if ("error" in ok) return c.json({ error: ok.error }, ok.status);
   const started = talk.start(ok.to, Date.now());
   if ("error" in started) return c.json({ error: started.error }, 429);
