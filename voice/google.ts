@@ -5,6 +5,7 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:
 import { mkdirSync } from "node:fs";
 import { createClient } from "@libsql/client";
 import { OAuth2Client } from "google-auth-library";
+import { htmlText, links } from "./open.ts";
 
 const env = (k: string, d = "") => process.env[k] || d;
 export const SCOPES = ["openid", "email", "https://www.googleapis.com/auth/drive.file"];
@@ -143,8 +144,9 @@ export async function inBatches<T, R>(items: T[], n: number, f: (x: T) => Promis
   for (let i = 0; i < items.length; i += n) out.push(...(await Promise.all(items.slice(i, i + n).map(f))));
   return out;
 }
+export const auth = { token: (owner: string) => accessToken(owner) }; // tests replace it
 async function api(owner: string, url: string, init?: RequestInit) {
-  const token = await accessToken(owner);
+  const token = await auth.token(owner);
   if (!token) throw new Error("Google is not connected.");
   let res!: Response;
   // Gmail allows only a few requests at a time per person: on 429 wait and try again (1 s, 2 s, 4 s).
@@ -177,7 +179,7 @@ export async function downloadFile(owner: string, id: string) {
 const GMAIL = "https://gmail.googleapis.com/gmail/v1/users/me";
 export const unseen = (owner: string, ids: string[]) => store.unseen(owner, ids);
 export const markSeen = (owner: string, id: string) => store.markSeen(owner, id);
-type Part = { mimeType?: string; filename?: string; body?: { attachmentId?: string; size?: number; data?: string }; parts?: Part[] };
+type Part = { partId?: string; mimeType?: string; filename?: string; body?: { attachmentId?: string; size?: number; data?: string }; parts?: Part[] };
 type Msg = { id: string; threadId?: string; payload?: Part & { headers?: { name: string; value: string }[] } };
 const header = (m: Msg, n: string) => m.payload?.headers?.find((h) => h.name.toLowerCase() === n)?.value ?? "";
 const b64 = (d: string) => Buffer.from(d, "base64url");
@@ -202,15 +204,42 @@ export function bodyText(p: Part) {
   const all = flat(p).filter((x) => x.body?.data);
   const plain = all.find((x) => x.mimeType === "text/plain");
   const html = all.find((x) => x.mimeType === "text/html");
-  const raw = plain ? b64(plain.body!.data!).toString("utf8") : html ? b64(html.body!.data!).toString("utf8").replace(/<(style|script)[\s\S]*?<\/\1>/gi, " ").replace(/<[^>]+>/g, " ").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&") : "";
-  return raw.replace(/\s+/g, " ").trim().slice(0, 20_000);
+  return (plain ? b64(plain.body!.data!).toString("utf8").replace(/\s+/g, " ").trim() : html ? htmlText(b64(html.body!.data!).toString("utf8")) : "").slice(0, 20_000);
 }
-// The PDF and image attachments (each up to 20 MB); when there are none, the body as text.
+// The links of an email: from the HTML part (with their text), else from the plain part.
+export function bodyLinks(p: Part) {
+  const all = flat(p).filter((x) => x.body?.data);
+  const html = all.find((x) => x.mimeType === "text/html");
+  const plain = all.find((x) => x.mimeType === "text/plain");
+  return html ? links(b64(html.body!.data!).toString("utf8"), true) : plain ? links(b64(plain.body!.data!).toString("utf8"), false) : [];
+}
+// Gmail often sends a PDF as application/octet-stream: its name tells.
+const typeOf = (p: Part) => (/\.pdf$/i.test(p.filename ?? "") ? "application/pdf" : (p.mimeType ?? "application/octet-stream"));
+const files = (m: Msg) => flat(m.payload ?? {}).filter((p) => p.filename && p.body?.attachmentId);
+// One email as it is: sender, date, subject, text, links and the list of its attachments (id = Gmail's part id).
+export async function message(owner: string, id: string) {
+  const m = (await (await api(owner, `${GMAIL}/messages/${encodeURIComponent(id)}?format=full`)).json()) as Msg;
+  return {
+    id, thread_id: m.threadId ?? "", message_id: header(m, "message-id"), from: header(m, "from"), date: header(m, "date"), subject: header(m, "subject"),
+    text: bodyText(m.payload ?? {}), links: bodyLinks(m.payload ?? {}),
+    attachments: files(m).slice(0, 20).map((p) => ({ id: p.partId ?? "", name: p.filename!, type: typeOf(p), size: p.body?.size ?? 0 })),
+  };
+}
+// One attachment of an email, by the id that message() gave it.
+export async function attachment(owner: string, id: string, part: string) {
+  const m = (await (await api(owner, `${GMAIL}/messages/${encodeURIComponent(id)}?format=full`)).json()) as Msg;
+  const p = files(m).find((x) => x.partId === part);
+  if (!p) throw new Error("That email has no such attachment.");
+  if ((p.body?.size ?? 0) > MAX_BYTES) throw new Error(`"${p.filename}" is too large (over 20 MB).`);
+  const { data } = (await (await api(owner, `${GMAIL}/messages/${encodeURIComponent(id)}/attachments/${encodeURIComponent(p.body!.attachmentId!)}`)).json()) as { data: string };
+  return { data: b64(data), type: typeOf(p), name: p.filename! };
+}
+// The PDF and image attachments (each up to 20 MB); when there are none, the body as text. For a full check of an email.
 export async function attachments(owner: string, id: string) {
   const m = (await (await api(owner, `${GMAIL}/messages/${encodeURIComponent(id)}?format=full`)).json()) as Msg;
   const files: { data: Buffer; type: string; name: string }[] = [];
   for (const p of flat(m.payload ?? {})) {
-    const type = p.mimeType ?? "";
+    const type = typeOf(p);
     if (!p.filename || !p.body?.attachmentId || (type !== "application/pdf" && !type.startsWith("image/")) || (p.body.size ?? 0) > MAX_BYTES) continue;
     const { data } = (await (await api(owner, `${GMAIL}/messages/${encodeURIComponent(id)}/attachments/${encodeURIComponent(p.body.attachmentId)}`)).json()) as { data: string };
     files.push({ data: b64(data), type, name: p.filename });

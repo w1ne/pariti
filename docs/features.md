@@ -121,7 +121,7 @@ Pariti sees only the files the customer picks.
 
 An opt-in on top of Drive ("Let Pariti find bills in Gmail", `/google/start?gmail=1`). The agent searches by itself with generic tools; there is no fixed list of providers.
 - Scopes added: `gmail.readonly` and `gmail.send` (`voice/google.ts`, `hasGmail`, `canSendGmail`). `gmail.readonly` is a restricted scope: Google's verification is needed before more than 100 test users (docs/system.md).
-- Tools: `gmail_search` (Gmail search syntax, or one thread by `thread_id`), `gmail_read` (loads the PDF or image attachment, else the email text, as the document). Nothing is labelled, changed or deleted.
+- Tools: `gmail_search` (Gmail search syntax, or one thread by `thread_id`), `gmail_read` (fast: sender, date, subject, text, links and the list of attachments; `check: true` loads it as the document for the full check), `gmail_attachment` (reads one PDF or image attachment with Gemini: key facts and text), and the generic `open_link` (opens a link from an email or bill: public http(s) only, no cookies, redirects checked, 10 MB / 15 s; a turn started by outside content may open only links it read). A bill behind a login comes back as the login page: the agent asks for a forward or screenshot. Nothing is labelled, changed or deleted.
 - Scan: once right after Gmail is granted (last 6 months), then every `SCAN_HOURS` (default 24) over the last 2 days (`scanGmail`, scheduled as a follow-up run with `daily: true`). It reads at most 10 promising emails, saves a deal for each, and sends one short summary. Already seen message ids are kept in `gmail_seen` (ids only, cleared on disconnect).
 - Each found bill goes through `check_document` and ends with one proposal and the buttons "Yes, negotiate" / "Not now". If it is not a bill, the agent stays silent.
 
@@ -142,7 +142,7 @@ For a bill: what is the customer overpaying, and for a contract: which clauses c
 - All arithmetic is in `web/lib/schema.ts`, never in the model. The answer is formatted by `report()` in `voice/agent.ts`: title, how much is overpaid or at risk, and numbered "What to change" items each with an "Ask".
 - The check runs when the person asks to check the terms of a contract, or when a document has no provider with a price each month. A bill or contract with a monthly price goes to the price path instead (`find_better_price`, see "Calling around for a better price"). After the result the agent offers no buttons; `message_for_other_side` stays for when the person wants to push back in writing.
 - Prompt rule: information, not legal advice.
-- The same check runs for Drive files and Gmail emails (`drive_read`, `gmail_read`) and for forwarded mail.
+- The same check runs for Drive files and Gmail emails (`drive_read`, `gmail_read` / `gmail_attachment` with `check: true`) and for forwarded mail.
 
 ![Result of a bill check](img/wa-document-check.svg)
 
