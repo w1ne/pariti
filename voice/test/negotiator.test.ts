@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { PLAIN } from "../plain.ts";
-import { Plan, SPOKEN, callInstructions, offerNumbers, checkOutcome, checkPlan, outcomeInstructions, planForCall, planInstructions, planText, offersText, withMatch, type CallBrief, type Negotiation, type PlanInput } from "../../web/lib/negotiator.ts";
+import { Plan, SPOKEN, callInstructions, offerNumbers, checkOutcome, checkPlan, hungUpOutcome, saidLines, outcomeInstructions, planForCall, planInstructions, planText, offersText, withMatch, type CallBrief, type Negotiation, type PlanInput } from "../../web/lib/negotiator.ts";
 
 const plan: Plan = {
   goal: { ask: "The price Yettel gives new customers for the same plan", price: 7490, currency: "HUF", source: "https://example.com/yettel" },
@@ -45,7 +45,7 @@ test("generic keeps the team's sentences and adds the shared blocks", () => {
     "How you behave:",
     "When the call leaves the plan",
     'After a no, do not repeat the request. First ask: "What would make this possible?" If the answer is still no, ask: "Who can decide this?"',
-    "- A no is normal and not personal. When they say no or explain a limit, first accept it calmly and say their reason back in a few of their own words, then ask one question. Use their reason, not a ready sentence. Never argue with it.",
+    "- A no is normal and not personal. Start your answer to every no with a short \"I understand\", also when they gave no reason. When they gave a reason, then say it back in a few of their own words. Then ask one question. Use their reason, not a ready sentence. Never argue with it.",
     "- Match their pace and tone: brief with a brisk person, slower with a slow one. Friendly and light is good.",
     "- Ask one question in each turn, then wait.",
     "- Use shortcuts. When you can guess the usual answer, ask a question that they can answer with yes or no, for example \"Is it the same plan?\" and not \"What is the plan name?\". Never ask for a thing that they already said.\n- When they ask you to repeat or to slow down, say again only the part they did not get, slowly and in short pieces. Do not add another question in that turn.",
@@ -470,4 +470,25 @@ test("the call back to accept an offer wins over the other call kinds", () => {
   const p = callInstructions({ ...accepting, negotiation: current });
   assert.ok(p.includes("The offer that Anna picked:"));
   assert.ok(!p.includes("Can you match that price?"));
+});
+
+test("a hung-up call: the transcript becomes lines, and its outcome keeps only offers in the provider's words", () => {
+  const lines = saidLines("Pariti: Hello. Is this Telekom?\nThem: Yes.\nPariti: Can you give a lower price?\nThem: We can do 8 490 forints\n  for 12 months.\n");
+  assert.deepEqual(lines, [
+    { who: "agent", text: "Hello. Is this Telekom?" },
+    { who: "them", text: "Yes." },
+    { who: "agent", text: "Can you give a lower price?" },
+    { who: "them", text: "We can do 8 490 forints for 12 months." },
+  ]);
+  const offer = { plan: "Net 500", monthly_price: 8490, currency: "HUF" };
+  const ok = hungUpOutcome(checkOutcome({ offers: [offer, { ...offer, monthly_price: 7000 }] }, lines), lines);
+  assert.deepEqual(ok.offers, [offer]);
+  assert.equal(ok.blocker, "none");
+  assert.equal(ok.reached_person, true);
+  assert.match(ok.summary, /hung up\)\. One offer: Net 500, 8490 HUF a month\./);
+  const refused = hungUpOutcome({ outcome: { offers: [], blocker: "no_offer" }, warnings: [] }, lines);
+  assert.equal(refused.blocker, "no_offer");
+  assert.match(refused.summary, /They made no offer\./);
+  const nobody = hungUpOutcome({ outcome: { offers: [] }, warnings: [] }, saidLines("Pariti: Hello?"));
+  assert.deepEqual([nobody.blocker, nobody.reached_person], ["call_dropped", false]);
 });
