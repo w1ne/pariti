@@ -73,6 +73,8 @@ Every key lives in the repository's secrets: Settings → Secrets and variables.
 
 GitHub never shows a secret's value, not even to the team. To change one: `gh secret set NAME -R w1ne/pariti` (add `--app codespaces` for the Codespaces copy). The server's keys are in `~/pariti/voice/.env` (production) and `~/pariti-dev/voice/.env` (dev).
 
+Web chat: the chat with Pariti on the website is a feature flag (`web/lib/flags.ts`), off by default. A site build with `NEXT_PUBLIC_WEB_CHAT=1` turns it on. Off, "Talk to Pariti" on the dashboard opens WhatsApp, and `/api/chat` and `/api/push` answer 404.
+
 | Key | For |
 |---|---|
 | `GEMINI_API_KEY` | chat, document checks and calls |
