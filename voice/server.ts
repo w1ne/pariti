@@ -178,7 +178,7 @@ async function viaWhatsapp(brief: Brief, p: Placed, owner = digits(brief.to)): P
   if (may?.actions?.find((a: any) => a.action_name === "start_call")?.can_perform_action) {
     asked.delete(to); // an earlier "may we call?" must not start a second call when they tap allow
     lastRung.set(to, Date.now());
-    await ring(brief, "whatsapp", p, owner);
+    await ring(brief, "whatsapp", p, brief.inbound ? "" : owner);
     return "The WhatsApp call is being placed.";
   }
   const text = brief.inbound
@@ -334,7 +334,7 @@ app.post("/meta", async (c) => {
     if (Date.now() - o.at > 15 * 60_000) continue;
     if (r.yes && Date.now() - (lastRung.get(r.from) ?? 0) < 90_000) continue; // already called them meanwhile
     if (r.yes) lastRung.set(r.from, Date.now());
-    if (r.yes) ring(o.brief, "whatsapp", o.p, o.owner).catch((e) => o.p.report(e instanceof Error ? e.message : "The call could not start."));
+    if (r.yes) ring(o.brief, "whatsapp", o.p, o.brief.inbound ? "" : o.owner).catch((e) => o.p.report(e instanceof Error ? e.message : "The call could not start."));
     else o.p.report("They declined the call on WhatsApp.");
   }
   metaFailures(b); // a message Meta could not deliver, e.g. outside the 24-hour window
