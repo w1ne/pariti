@@ -31,6 +31,7 @@ export type Account = {
   document: string | null;
   email?: string;
   checkIn?: number | null;
+  tasks?: { id: number; what: string; status: string; deal_id: number | null; note: string; updated_at: number }[]; // what Pariti still does for them, or waits for
   google: string | null;
   googleConnect: string | null;
   gmail?: boolean;
@@ -57,6 +58,7 @@ const total = (rows: { amount: number; currency: string }[]) => {
   for (const r of rows) by.set(r.currency, (by.get(r.currency) ?? 0) + r.amount);
   return [...by].filter(([, n]) => n > 0).map(([c, n]) => price(n, c)).join(" + ");
 };
+const TASK_STATE: Record<string, string> = { open: "working on it", waiting_customer: "waiting for you", waiting_other_side: "waiting for the other side" };
 const perMonth = (n: number, period?: string) => (period === "year" ? n / 12 : n);
 const DONE = ["agreed", "no_deal", "dropped"];
 const openOffers = (d: Deal) => (DONE.includes(d.status) ? [] : (d.offers ?? []));
@@ -394,6 +396,18 @@ export function AccountView({ a, change, justConnected, callMe, audioUrl, docUrl
             <DealCard key={d.id} d={d} calls={ofDeal(d)} charges={charges(d)} audioUrl={audioUrl} docUrl={docUrl} change={change} />
           ))}
         </ul>
+        {(a.tasks?.length ?? 0) > 0 && (
+          <div className="dashboard-subsection">
+            <h3 className={label}>Pariti is on it</h3>
+            <ul className="dashboard-tasks">
+              {a.tasks!.map((t) => (
+                <li key={t.id}>
+                  {t.what} <span className="text-(--muted-foreground)">({TASK_STATE[t.status] ?? t.status}{t.note ? `: ${t.note}` : ""})</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
         {a.checkIn && (
           <p className="dashboard-footnote">
             Weekly check-in {a.web ? "in the chat" : "on WhatsApp"}: next on <When ms={a.checkIn} date />.

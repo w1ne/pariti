@@ -33,10 +33,10 @@ test("find_better_price with no document sends the intro again with new buttons;
   assert.match(String(out.at(-1)), /expired/);
 });
 
-test("with nothing waiting it asks for the contract again", async () => {
+test("with nothing waiting it points to a tracked deal (deal_id), else asks for the contract", async () => {
   const send = Object.assign(async () => {}, {});
   const r = await P.startAgain("000000000000077", send);
-  assert.match(r.text, /^No calls are in progress\. .*send the contract or a bill again/);
+  assert.match(r.text, /^No calls are in progress\. .*find_better_price again with its deal_id: no document is needed\. Otherwise ask them to send the contract or a bill here\./);
   assert.equal(r.sent, false);
 });
 

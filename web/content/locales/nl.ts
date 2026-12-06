@@ -25,6 +25,7 @@ const nl: Site = {
     logo,
     copyright: "© {year} Pariti. Een betere deal begint met een gesprek.",
     link: { label: "Gebouwd op vertrouwen", href: "/nl#why-pariti" },
+    signIn: { label: "Inloggen", href: "/app" },
     /** Published research, with its source. */
     research: {
       title: "Wat onderzoek zegt",
@@ -192,9 +193,9 @@ const nl: Site = {
     id: "business",
     eyebrow: "Pariti voor bedrijven",
     title: "De rekeningen van je bedrijf, ook onderhandeld.",
-    text: "Kleine bedrijven betalen voor mobiele lijnen en internet op kantoor met contracten waar niemand tijd voor heeft. Pariti leest ze, houdt de verlengdata bij en onderhandelt met de aanbieder en zijn concurrenten, net zoals voor particulieren.",
+    text: "Kleine bedrijven betalen voor energie, pinbetalingen, softwareabonnementen, mobiele lijnen en internet op kantoor met contracten waar niemand tijd voor heeft. Pariti leest ze, houdt de verlengdata bij en onderhandelt met de aanbieder en zijn concurrenten, net zoals voor particulieren. Verzekeringen en leasecontracten houden we bij, zodat je geen verlenging mist.",
     cards: [
-      { icon: "smartphone", title: "Alle lijnen tegelijk", text: "Stuur de rekeningen van al je mobiele lijnen en je internet op kantoor. Wij onderhandelen ze samen, dat geeft je meer kracht." },
+      { icon: "handshake", title: "Alle contracten tegelijk", text: "Stuur de rekeningen van energie, pinbetalingen, software, telefoons en internet. Wij onderhandelen ze samen, dat geeft je meer kracht." },
       { icon: "calendar-days", title: "Geen gemiste verlengingen", text: "Wij houden de einddatum en opzegtermijn van elk contract bij en beginnen voordat het verlengt op slechtere voorwaarden." },
       { icon: "users", title: "Sterker als groep", text: "Wij bundelen bedrijven die bij dezelfde aanbieder verlengen tot één grotere vraag." },
     ] as { icon: IconName; title: string; text: string }[],

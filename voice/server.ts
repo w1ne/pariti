@@ -12,7 +12,7 @@ import { dailySigned, dialinSecret } from "./daily.ts";
 import { NEGOTIATION_OUTCOME, callInstructions, hungUpOutcome, readOutcome, saidLines, type Acceptance, type Negotiation } from "../web/lib/negotiator.ts";
 import { openingLanguage, testLockOn, testPhones } from "./numbers.ts";
 import { isRunCall, pathEnded } from "./path-run.ts";
-import { dealOf, ownerOf, safeId, type Call } from "./calls.ts";
+import { counterpartName, dealOf, ownerOf, safeId, type Call } from "./calls.ts";
 import { docId, renderPdf } from "./documents.ts";
 import { cachedPulse, recordErrors } from "./pulse.ts";
 import { health } from "./health.ts";
@@ -20,7 +20,7 @@ import { runBilling, stripeEvent, stripeOn, verifyStripe } from "./stripe.ts";
 import { mockPersona, mockTarget } from "./mock.ts";
 import { callableNumber, callMeLimit, inCallCountry } from "./numbers.ts";
 import { checkTalkCall, talkCalls } from "./talk-calls.ts";
-import { VOICES, billing, prices, calls, documents, dashboardLink, dashboardOwner, openLink, profile, otherSideEnded, account, isWeb, keyOf, openWebChat, callEnded, webCallEnded, turns, changeAccount, digits, disconnectGoogle, googleOn, googleToken, pickerToken, reviewPicked, meta, memoryOf, phoneOf, start, voiceAct, voiceContext, voiceTools, type Phone } from "./agent.ts";
+import { VOICES, hold, callPlaced, otherSideAnswered, billing, prices, calls, documents, dashboardLink, dashboardOwner, openLink, profile, otherSideEnded, account, isWeb, keyOf, openWebChat, callEnded, webCallEnded, turns, changeAccount, digits, disconnectGoogle, googleOn, googleToken, pickerToken, reviewPicked, meta, memoryOf, phoneOf, start, voiceAct, voiceContext, voiceTools, type Phone } from "./agent.ts";
 import { deployStatus, version } from "./deploy.ts";
 import { emailIn, googleConnectUrl, googleFinish, googleStartUrl, graph, linkOwner, metaCallReplies, metaFailures, metaMessages, metaSend, metaSigned, token, transcribe, whatsapp } from "./whatsapp.ts";
 
@@ -138,6 +138,9 @@ async function ring(brief: Brief, via: "phone" | "whatsapp" | "mock", p: Placed,
   // A call of a price run also carries its tag, so its result reaches the run after a restart (voiceTool).
   const ref = owner ? `${randomUUID()}~${digits(owner)}${deal != null && Number.isInteger(deal) ? `~${deal}` : ""}${brief.tag && /^[\d.]+$/.test(brief.tag) ? `~p${brief.tag}` : ""}` : randomUUID();
   placed.set(ref, p);
+  // A call for a deal: its tasks wait for the result (agent.ts callPlaced), and a lost result is noticed.
+  const forDeal = owner && deal != null && Number.isInteger(deal) && !brief.inbound ? deal : undefined;
+  if (forDeal != null) await callPlaced(owner, forDeal).catch((e) => console.error("call placed:", e));
   const language = brief.language ?? (hungarian(brief.to) ? "Hungarian" : "English");
   const res = await fetch(`${AGENT}/dial`, {
     method: "POST",
@@ -155,6 +158,7 @@ async function ring(brief: Brief, via: "phone" | "whatsapp" | "mock", p: Placed,
   }).catch(() => null);
   if (!res?.ok) {
     placed.delete(ref);
+    if (forDeal != null) await otherSideAnswered(owner, forDeal).catch(() => {}); // no call: nothing to wait for
     throw new Error(`The call could not start: ${res ? (await res.text()).slice(0, 200) : "the voice agent is not reachable"}`);
   }
 }
@@ -496,7 +500,7 @@ async function voiceTool(from: string, name: string, args: any, ref: string): Pr
   const owner = ref.includes("~") ? ref.split("~")[1] : "";
   // A call of a price run (voice/path.ts) goes back to its run, by its tag.
   const tag = ref.split("~").slice(2).find((x) => x.startsWith("p"))?.slice(1);
-  const lost = tag ? (_t: string, o?: any) => void pathEnded(owner, tag, o).catch((e) => console.error("path result:", e)) : (t: string, o?: any) => void otherSideEnded(owner, t, o).catch((e) => console.error("call result:", e));
+  const lost = tag ? (_t: string, o?: any) => void hold(pathEnded(owner, tag, o)).catch((e) => console.error("path result:", e)) : (t: string, o?: any) => void otherSideEnded(owner, t, o).catch((e) => console.error("call result:", e));
   const p = ref ? (placed.get(ref) ?? (owner ? { report: lost } : undefined)) : undefined;
   const key = ref || `in-${digits(from)}`;
   // The call is over (sent by the voice agent at hang-up, whoever hung up). A call with the customer
@@ -513,12 +517,13 @@ async function voiceTool(from: string, name: string, args: any, ref: string): Pr
         .save({ id: c.id, owner: customer, counterpart: String(c.counterpart ?? ""), direction: c.direction, kind: ref.includes("~") ? "negotiation" : c.kind, deal_id: dealOf(ref), started_at: Number(c.started_at) || undefined, duration_s: Number(c.duration_s) || 0, transcript: String(args.transcript ?? ""), summary: String(outcome?.summary ?? ""), outcome })
         .catch((e) => console.error("call record:", e));
     // A negotiation call that ended before report_outcome (they hung up): report it from the transcript.
-    if (p && !p.customer && (placed.has(ref) || owner) && !reported.has(ref)) void reportHungUp(p, String(args.transcript ?? ""));
+    // Held: deploys wait for it (it reads the transcript with the model before the result's turn is queued).
+    if (p && !p.customer && (placed.has(ref) || owner) && !reported.has(ref)) void hold(reportHungUp(p, String(args.transcript ?? "")));
     reported.delete(ref);
     if (ref) placed.delete(ref);
     const summary = summaries.get(key);
     summaries.delete(key);
-    if (from && (!ref || p?.customer)) callEnded(from, String(args.transcript ?? ""), summary).catch((e) => console.error("call ended:", e));
+    if (from && (!ref || p?.customer)) hold(callEnded(from, String(args.transcript ?? ""), summary)).catch((e) => console.error("call ended:", e));
     return { result: "ok" };
   }
   if (name === "call_failed") {
@@ -611,7 +616,7 @@ async function sendCallFiles(c: Call) {
   if (c.kind !== "negotiation" || isWeb(c.owner) || c.duration_s < 3) return;
   // A call of a price run sends nothing by itself: its offers message names where the recordings are (voice/path.ts).
   if (await isRunCall(c.owner, c.deal_id, c.started_at)) return;
-  const who = ((await profile(c.owner)).deals ?? []).find((d) => d.otherPhone && digits(d.otherPhone) === c.counterpart)?.other ?? `+${c.counterpart}`;
+  const who = counterpartName((await profile(c.owner)).deals ?? [], c);
   await metaSend(c.owner, `Recording and transcript of the call with ${who}: ${await dashboardLink(c.owner)}`);
 }
 // A call's audio, for its owner only (the website's route has checked the Clerk sign-in).

@@ -23,6 +23,7 @@ const de: Site = {
     logo: { label: "pariti", href: "/de", ariaLabel: "Pariti Startseite" },
     copyright: "© {year} Pariti. Ein besserer Deal beginnt mit einem Gespräch.",
     link: { label: "Auf Vertrauen gebaut", href: "/de#why-pariti" },
+    signIn: { label: "Anmelden", href: "/app" },
     /** Published research, with its source. */
     research: {
       title: "Was die Forschung sagt",
@@ -196,9 +197,9 @@ const de: Site = {
     id: "business",
     eyebrow: "Pariti für Unternehmen",
     title: "Auch die Rechnungen deiner Firma verhandeln wir.",
-    text: "Kleine Firmen zahlen für Handytarife und Büro-Internet in Verträgen, die niemand mehr prüft. Pariti liest sie, behält die Verlängerungstermine im Blick und verhandelt mit dem Anbieter und seinen Konkurrenten, genau wie für Privatpersonen.",
+    text: "Kleine Firmen zahlen für Strom und Gas, Kartenzahlungen, Software-Abos, Handytarife und Büro-Internet in Verträgen, die niemand mehr prüft. Pariti liest sie, behält die Verlängerungstermine im Blick und verhandelt mit dem Anbieter und seinen Konkurrenten, genau wie für Privatpersonen. Versicherungen und Leasingverträge behalten wir im Blick, damit du keine Verlängerung verpasst.",
     cards: [
-      { icon: "smartphone", title: "Alle Anschlüsse auf einmal", text: "Schick die Rechnungen für alle deine Handyanschlüsse und das Büro-Internet. Wir verhandeln sie zusammen, das gibt dir mehr Verhandlungsmacht." },
+      { icon: "handshake", title: "Alle Verträge auf einmal", text: "Schick die Rechnungen für Energie, Kartenzahlungen, Software, Handy und Internet. Wir verhandeln sie zusammen, das gibt dir mehr Verhandlungsmacht." },
       { icon: "calendar-days", title: "Keine verpassten Verlängerungen", text: "Wir merken uns Vertragsende und Kündigungsfrist jedes Vertrags und legen los, bevor er zu schlechteren Bedingungen weiterläuft." },
       { icon: "users", title: "Gemeinsam stärker", text: "Wir bündeln Firmen, die beim selben Anbieter verlängern, zu einer größeren Anfrage." },
     ] as { icon: IconName; title: string; text: string }[],

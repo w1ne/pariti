@@ -23,6 +23,7 @@ const pl: Site = {
     logo: { label: "pariti", href: "/pl", ariaLabel: "Pariti, strona główna" },
     copyright: "© {year} Pariti. Lepsza oferta zaczyna się od rozmowy.",
     link: { label: "Oparte na zaufaniu", href: "/pl#why-pariti" },
+    signIn: { label: "Zaloguj się", href: "/app" },
     /** Published research, with its source. */
     research: {
       title: "Co mówią badania",
@@ -196,9 +197,9 @@ const pl: Site = {
     id: "business",
     eyebrow: "Pariti dla firm",
     title: "Rachunki Twojej firmy też wynegocjujemy.",
-    text: "Małe firmy płacą za numery komórkowe i internet w biurze według umów, do których nikt nie ma czasu wracać. Pariti je czyta, pilnuje terminów odnowienia i negocjuje z operatorem i jego konkurencją, tak samo jak dla osób prywatnych.",
+    text: "Małe firmy płacą za prąd i gaz, płatności kartą, abonamenty na oprogramowanie, numery komórkowe i internet w biurze według umów, do których nikt nie ma czasu wracać. Pariti je czyta, pilnuje terminów odnowienia i negocjuje z dostawcą i jego konkurencją, tak samo jak dla osób prywatnych. Ubezpieczenia i umowy leasingu też pilnujemy, żeby nie przegapić żadnego odnowienia.",
     cards: [
-      { icon: "smartphone", title: "Wszystkie numery naraz", text: "Wyślij rachunki za wszystkie numery komórkowe i internet w biurze. Negocjujemy je razem, więc masz mocniejszą pozycję." },
+      { icon: "handshake", title: "Wszystkie umowy naraz", text: "Wyślij rachunki za energię, płatności kartą, oprogramowanie, telefony i internet. Negocjujemy je razem, więc masz mocniejszą pozycję." },
       { icon: "calendar-days", title: "Żadne odnowienie nie umknie", text: "Pilnujemy daty końca i okresu wypowiedzenia każdej umowy i ruszamy, zanim odnowi się na gorszych warunkach." },
       { icon: "users", title: "Razem mocniejsi", text: "Łączymy firmy, które odnawiają umowy u tego samego operatora, w jedną większą prośbę." },
     ] as { icon: IconName; title: string; text: string }[],

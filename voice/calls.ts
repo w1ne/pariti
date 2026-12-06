@@ -37,6 +37,12 @@ export function dealOf(ref: string) {
   return n && /^\d{1,9}$/.test(n) ? Number(n) : null;
 }
 
+// Who the other side of a call was, by name: the deal the call was for, else a deal with that phone number, else the
+// number (a test or mock number stands in for the provider's own, so the deal comes first).
+export function counterpartName(deals: { id: number; other?: string; otherPhone?: string }[], c: Pick<Call, "deal_id" | "counterpart">) {
+  return (c.deal_id != null ? deals.find((d) => d.id === c.deal_id)?.other : undefined) ?? deals.find((d) => d.otherPhone && digits(d.otherPhone) === digits(c.counterpart))?.other ?? `+${c.counterpart}`;
+}
+
 export function callStore(dir: string) {
   const files = join(dir, "calls");
   mkdirSync(files, { recursive: true });

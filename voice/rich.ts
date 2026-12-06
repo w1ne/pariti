@@ -724,7 +724,8 @@ export { phoneNumber, callableNumber, inCallCountry } from "./numbers.ts";
 import { phoneNumber, callableNumber, inCallCountry, parseGoal, goalProblem, defaultGoal } from "./numbers.ts";
 const placedCalls: { from: string; at: number }[] = [];
 const CALLS_PER_PERSON_HOUR = 3;
-const CALLS_TOTAL_HOUR = 20;
+// All people together, per hour (settings: CALLS_PER_HOUR). The SIP line carries 4 calls at once.
+const CALLS_TOTAL_HOUR = Number(process.env.CALLS_PER_HOUR) || 20;
 export function callAllowed(from: string) {
   const now = Date.now();
   while (placedCalls.length && now - placedCalls[0].at > 3600_000) placedCalls.shift();
@@ -998,7 +999,7 @@ export async function tap(id: string, c: TapCtx): Promise<boolean | string> {
       // Its result comes back later: with several offers, as the offers card and a choice.
       // The result comes much later: it works on fresh state from storage, not on this tap's.
       result = await c.call({ to, customer: p.customer, job: brief.job, asks: brief.asks, for: c.from.replace(/\D/g, ""), deal: d.id, anyNumber: true }, (text, outcome) =>
-        void reportedCall(c.from, d.id, text, outcome, c.send, c.phone).catch((e) => console.error("call result:", e)),
+        void A.hold(reportedCall(c.from, d.id, text, outcome, c.send, c.phone)).catch((e) => console.error("call result:", e)),
       );
     } catch (e) {
       await c.send(c.from, t.callFailed(e instanceof Error ? e.message : "unknown error"));
@@ -1114,7 +1115,13 @@ export const RICH_TOOLS = {
 };
 
 // Runs one of the tools above. undefined: not one of ours.
-export async function richAct(name: string, a: any, c: { from: string; lang: Lang; state: RichState; deals: Deal[]; send: Send }) {
+// translate: a draft in another language than theirs gets its translation from code when the model gave none (the
+// tool used to fail and ask for it, and a model that retried without it left the person with nothing).
+export async function richAct(name: string, a: any, c: { from: string; lang: Lang; state: RichState; deals: Deal[]; send: Send; translate?: (text: string, to: Lang) => Promise<string> }) {
+  const translated = async (text: string, given?: string) => {
+    if (given?.trim() || c.lang !== "English" || !looksHungarian(text)) return given?.trim() || undefined;
+    return (await (c.translate ?? A.translate)(text, c.lang).catch((e) => (console.error("translation:", e instanceof Error ? e.message : e), ""))).trim() || undefined;
+  };
   if (name === "show_deals") {
     const m = dealsList(c.deals, c.lang, a.question ? String(a.question) : undefined);
     if (typeof m === "string") await c.send(c.from, m);
@@ -1125,9 +1132,9 @@ export async function richAct(name: string, a: any, c: { from: string; lang: Lan
     if (!String(a.text ?? "").trim()) return "FAILED: the text is empty.";
     const deal = a.deal_id != null ? Number(a.deal_id) : undefined;
     const body = String(a.text).trim();
-    const translation = a.translation ? String(a.translation).trim() : undefined;
+    const translation = await translated(body, a.translation ? String(a.translation) : undefined);
     if (c.lang === "English" && !translation && looksHungarian(body))
-      return "FAILED: the message is in Hungarian and they chat in English. Call approve_draft again with the same text and an English translation.";
+      return "FAILED: the message is in Hungarian, they chat in English, and no translation could be made now. Tell them in plain words what the message says and that you will show it again.";
     const d = draftForApproval(c.state, c.lang, { deal, text: body, translation });
     for (const b of d.before) await c.send(c.from, b);
     await sendRich(c.from, d.card, c.send, c.state, c.lang);
@@ -1140,7 +1147,8 @@ export async function richAct(name: string, a: any, c: { from: string; lang: Lan
     if (!/^[^\s@<>",;]+@[^\s@<>",;]+\.[^\s@<>",;]+$/.test(to)) return "FAILED: 'to' must be one email address.";
     if (!subject || !text) return "FAILED: an email needs a subject and a text.";
     const deal = a.deal_id != null ? Number(a.deal_id) : undefined;
-    if (c.lang === "English" && !a.translation && looksHungarian(text)) return "FAILED: the email is in Hungarian and they chat in English. Call draft_email again with the same text and an English translation.";
+    a.translation = await translated(text, a.translation ? String(a.translation) : undefined);
+    if (c.lang === "English" && !a.translation && looksHungarian(text)) return "FAILED: the email is in Hungarian, they chat in English, and no translation could be made now. Tell them in plain words what the email says and that you will show it again.";
     const doc = a.document_id ? String(a.document_id) : undefined;
     const attachment = doc ? ((await A.documentTitle(c.from, doc)) ?? undefined) : undefined;
     if (doc && !attachment) return `FAILED: no saved document ${doc}.`;
@@ -1241,8 +1249,10 @@ export async function reportedCall(from: string, dealId: number, text: string, o
   const { ctx, save, ran } = await context(from, send, phone);
   const d = ctx.deals.find((x) => x.id === dealId);
   if (!d) return void (await send(from, text));
+  await A.tasks.answered(from, dealId); // what waited for the other side is open again
   await callResult(d, text, outcome, ctx);
   if (!ran()) await save();
+  await A.kickTasks(from);
 }
 
 // --- Before the agent: called by whatsapp.ts for every incoming message. ---

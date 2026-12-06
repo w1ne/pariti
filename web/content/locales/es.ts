@@ -25,6 +25,7 @@ const es: Site = {
     logo,
     copyright: "© {year} Pariti. Un trato mejor empieza con una conversación.",
     link: { label: "Basado en la confianza", href: "/es#why-pariti" },
+    signIn: { label: "Iniciar sesión", href: "/app" },
     /** Published research, with its source. */
     research: {
       title: "Lo que dice la investigación",
@@ -192,9 +193,9 @@ const es: Site = {
     id: "business",
     eyebrow: "Pariti para empresas",
     title: "Las facturas de tu empresa, negociadas también.",
-    text: "Las pequeñas empresas pagan sus líneas móviles y el internet de la oficina con contratos que nadie tiene tiempo de revisar. Pariti los lee, controla las fechas de renovación y negocia con la operadora y sus rivales, igual que para las personas.",
+    text: "Las pequeñas empresas pagan la luz y el gas, los cobros con tarjeta, las suscripciones de software, las líneas móviles y el internet de la oficina con contratos que nadie tiene tiempo de revisar. Pariti los lee, controla las fechas de renovación y negocia con el proveedor y sus rivales, igual que para las personas. Los seguros y los alquileres de equipos quedan vigilados para que no se te pase ninguna renovación.",
     cards: [
-      { icon: "smartphone", title: "Todas las líneas a la vez", text: "Envía las facturas de todas tus líneas móviles y del internet de la oficina. Las negociamos juntas, así tienes más fuerza." },
+      { icon: "handshake", title: "Todos los contratos a la vez", text: "Envía las facturas de energía, cobros con tarjeta, software, móviles e internet. Las negociamos juntas, así tienes más fuerza." },
       { icon: "calendar-days", title: "Ninguna renovación se escapa", text: "Seguimos la fecha de fin y el plazo de aviso de cada contrato, y empezamos antes de que se renueve en peores condiciones." },
       { icon: "users", title: "Más fuertes en grupo", text: "Juntamos a las empresas que renuevan con la misma operadora en una sola petición, más grande." },
     ] as { icon: IconName; title: string; text: string }[],

@@ -29,6 +29,7 @@ export const footer = {
   /** {year} becomes the current year. */
   copyright: "© {year} Pariti. A better deal starts with a conversation.",
   link: { label: "Built on trust", href: "/#why-pariti" },
+  signIn: { label: "Sign in", href: "/app" },
   /** Published research, with its source. */
   research: {
     title: "What the research says",
@@ -218,9 +219,9 @@ export const business = {
   id: "business",
   eyebrow: "Pariti for business",
   title: "Your company’s bills, negotiated too.",
-  text: "Small businesses pay for mobile lines and office internet on contracts nobody has time to revisit. Pariti reads them, tracks the renewal dates and negotiates with the provider and its rivals, just as it does for people.",
+  text: "Small businesses pay for energy, card processing, software subscriptions, mobile lines and office internet on contracts nobody has time to revisit. Pariti reads them, tracks the renewal dates and negotiates with the provider and its rivals, just as it does for people. Insurance and leases are tracked so you never miss a renewal.",
   cards: [
-    { icon: "smartphone", title: "Every line at once", text: "Send the bills for all your mobile lines and your office internet. We negotiate them together, which gives you more leverage." },
+    { icon: "handshake", title: "Every contract at once", text: "Send the bills for energy, card payments, software, phones and internet. We negotiate them together, which gives you more leverage." },
     { icon: "calendar-days", title: "No missed renewals", text: "We track each contract’s end date and notice period, and start before it renews on worse terms." },
     { icon: "users", title: "Stronger as a group", text: "We pool businesses renewing with the same provider into one bigger ask." },
   ] as { icon: IconName; title: string; text: string }[],

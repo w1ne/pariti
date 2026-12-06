@@ -51,7 +51,8 @@ async function web<T extends z.ZodType>(schema: T, form: FormData, timeoutMs: nu
   return schema.parse(body);
 }
 
-type Doc = { files?: { data: Buffer; type: string }[]; pasted?: string };
+// facts: a deal's facts that code already has (find_better_price with deal_id): no reading; deal: that deal is the one saved.
+type Doc = { files?: { data: Buffer; type: string }[]; pasted?: string; facts?: ContractFacts; deal?: number };
 async function read(doc: Doc, search: boolean) {
   const form = new FormData();
   form.append("kind", "read");
@@ -63,10 +64,10 @@ async function read(doc: Doc, search: boolean) {
 
 // --- The deal of a contract, saved with track_deal's own storage (agent.ts dealsOf, saveDeals).
 const isoCurrency = (c: string) => (/^(ft|huf|forints?)$/i.test(c.trim()) ? "HUF" : /^[A-Za-z]{3}$/.test(c.trim()) ? c.trim().toUpperCase() : undefined);
-async function saveDeal(owner: string, facts: ContractFacts, providerPhone?: string) {
+async function saveDeal(owner: string, facts: ContractFacts, providerPhone?: string, id?: number) {
   const deals = await A.dealsOf(owner);
   const name = spokenName(facts).toLowerCase();
-  let d = deals.find((x) => (x.other ?? "").toLowerCase() === name && !["agreed", "no_deal", "dropped"].includes(x.status));
+  let d = (id != null ? deals.find((x) => x.id === id) : undefined) ?? deals.find((x) => (x.other ?? "").toLowerCase() === name && !["agreed", "no_deal", "dropped"].includes(x.status));
   if (!d) deals.push((d = { id: Math.max(0, ...deals.map((x) => x.id)) + 1, what: facts.plan || facts.service, status: "found" }));
   const currency = isoCurrency(facts.currency);
   Object.assign(d, {
@@ -184,7 +185,8 @@ const deps: Deps = {
     if (!phone) throw new Error("No phone line.");
     return phone.callOtherSide(
       { to: d.to, customer: d.customer, job: "", asks: [], for: owner, deal: d.deal, negotiation: d.negotiation, acceptance: d.acceptance, anyNumber: d.anyNumber, tag: d.tag },
-      (_text, outcome) => void pathEnded(owner, d.tag, outcome).catch((e) => console.error("path result:", e)),
+      // The result first opens the deal's tasks again (they waited for this call), then the run goes on in code.
+      (_text, outcome) => void A.hold(A.tasks.answered(owner, d.deal).then(() => pathEnded(owner, d.tag, outcome)).then(() => A.kickTasks(owner))).catch((e) => console.error("path result:", e)),
     );
   },
   schedule: (owner, deal, at) => A.schedulePath(owner, deal, at),
@@ -217,13 +219,13 @@ async function offerDocument(owner: string, doc: Doc, send: A.Send): Promise<Off
   const t = pathText(l);
   if (mode === "test" && A.isWeb(owner)) return { status: "web", text: t.needPhone };
   // The facts first: a contract with a recent run gets its one answer, and no search.
-  const facts = (await read(doc, false)).facts;
+  const facts = doc.facts ?? (await read(doc, false)).facts;
   if (!facts) return { status: "no-price", text: "" };
   const known = await E.resent(owner, facts);
   if (known === true) return { status: "known", text: "" };
   if (known) return { status: "intro", text: await sendIntro(owner, known, send), deal: known.deal };
   const search = await deps.search(facts).catch((): Search => ({ rivals: [], own: {}, searchFailed: true }));
-  const deal = await saveDeal(owner, facts, mode === "real" ? target("real", owner, search.own.phone) : undefined);
+  const deal = await saveDeal(owner, facts, mode === "real" ? target("real", owner, search.own.phone) : undefined, doc.deal);
   const run = prepare(owner, deal, facts, search, mode, Date.now(), spokenName(facts));
   if (!(await E.offer(owner, run))) return { status: "busy", text: t.busy(run.provider), deal };
   return { status: "intro", text: await sendIntro(owner, run, send), deal };
@@ -253,13 +255,15 @@ export async function startAgain(owner: string, send: A.Send): Promise<{ text: s
   if (now) return { text: now.text, sent: true };
   const r = await E.again(owner);
   if (r === "proposal") return { text: "The open proposal of contracts was sent to them again, with fresh buttons, written by code. Do not repeat it.", sent: true };
-  if (!r) return { text: `${t.sNone} No calls were started and none wait for their yes. Say so plainly, and ask them to send the contract or a bill again here.`, sent: false };
+  if (!r) return { text: `${t.sNone} No calls were started and none wait for their yes. For a deal you track (with its provider and price), call find_better_price again with its deal_id: no document is needed. Otherwise ask them to send the contract or a bill here.`, sent: false };
   await say(owner, t.sNotStarted, send);
   await sendIntro(owner, r, send);
   return { text: `Not started: the message about deal #${r.deal} was sent to them again, with fresh buttons Start the calls and Not now, written by code. Say nothing more. Nothing is dialed until they tap.`, sent: true };
 }
 
 // A typed status question (rich.ts first): the status message of the running run, sent by code. false: no run goes on.
+// Where their price runs stand (the calls, an offer being taken), as the status message says it; "" when none.
+export const runStatus = async (owner: string) => (await E.status(owner)) || "";
 export async function sayStatus(owner: string, by: A.Send) {
   const text = await E.status(owner);
   if (!text) return false;
@@ -274,7 +278,7 @@ export async function findBetterPrice(owner: string, doc: Doc, send: A.Send): Pr
   if (r.status === "web")
     return "Not started: the calls of a run ring the person's own phone while calls are in test mode, and this person has no phone number (a website account). Tell them in one line that the calls need a phone: they can connect WhatsApp on this page. Offer nothing else.";
   if (r.status === "no-price")
-    return "This document has no provider with a price each month (for example a rental contract or a quote), so there is nothing to call around for. Tell them so in one line, and offer to check the terms of the contract (check_document).";
+    return "Code found no provider with a price each month in this document or text (for example it is a rental contract or a quote), so there is nothing to call around for. Tell them so in one line, and offer to check the terms of the contract (check_document). If it is a deal you track with a provider and a price, call find_better_price with its deal_id instead.";
   if (r.status === "busy") return `The calls for deal #${r.deal} are in progress. Tell them in one line that the offers come when the calls end.`;
   if (r.status === "known") return "Code already answered them about this contract: its calls were made lately. Say nothing more.";
   return `Saved as deal #${r.deal}. Sent to the customer, written by code:\n${r.text}\nNothing is dialed until they tap Start the calls. Do not repeat it and do not ask for a goal: the plan of the calls sets it.`;
@@ -318,7 +322,7 @@ const batchDeps = (send: A.Send): BatchDeps => ({
     if (text) await A.told(owner, text, true);
   },
   turn: (owner, caption) =>
-    A.turn(owner, `[They wrote this together with the file(s) they sent. Code already read the file(s) and sent them the result with buttons: do not call check_document or find_better_price for them.]\n${caption}`, send),
+    A.turn(owner, `[They wrote this together with the file(s) they sent. Code already read the file(s) and sent them the result with buttons: do not call check_document or find_better_price for them.]\n${caption}`, send, undefined, "user", true),
 });
 export const sentDocuments = (owner: string, docs: SentDoc[], send: A.Send) => handleDocuments(owner, docs, batchDeps(send));
 export const sayReading = async (owner: string, by: A.Send) => say(owner, pathText(await lang(owner)).reading, by);

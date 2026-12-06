@@ -12,6 +12,7 @@ import { languageOf } from "./language.ts";
 import { batcher, type SentDoc } from "./batch.ts";
 import * as P from "./path-run.ts";
 import type { Phone, Send } from "./agent.ts";
+import { laterQueue } from "./later.ts";
 
 const env = (k: string, d = "") => process.env[k] || d;
 const WEB = env("WEB_URL", "https://pariti.co");
@@ -286,6 +287,25 @@ async function sentFiles(p: Record<string, string>, send: Send, attached?: { dat
   return true;
 }
 
+// What a tap was, for the task check: the button's title, and the message it was on (its kind and deal), from the
+// bound id: "a:<n>:<choice>" names a message waiting for a tap (rich.ts pending); others carry the deal ("o:3").
+export function tapSaid(p: Record<string, string>, rich?: { pending?: Record<string, { kind: string; deal?: number; deals?: number[] }> }) {
+  const [k, a] = String(p.Reply ?? "").split(":");
+  const pend = k === "a" ? rich?.pending?.[a] : undefined;
+  const deals = pend ? (pend.deals ?? (pend.deal != null ? [pend.deal] : [])) : /^\d+$/.test(a ?? "") ? [Number(a)] : [];
+  const on = pend || k ? ` (a button of Pariti's${pend ? ` "${pend.kind}"` : ""} message${deals.length ? ` about deal ${deals.map((d) => `#${d}`).join(", ")}` : ""})` : "";
+  return `[They tapped “${(p.Body ?? "").trim()}”${on}]`;
+}
+
+// Messages that arrive while a turn runs for the same person (voice/later.ts), with the send and phone of the last one.
+const sends = new Map<string, { send: Send; phone?: Phone }>();
+const hold = laterQueue((from, text) => {
+  const io = sends.get(from);
+  sends.delete(from);
+  return A.turn(from, text, io!.send, io?.phone, "user", true);
+}, A.running);
+const later = (from: string, text: string, send: Send, phone?: Phone) => (sends.set(from, { send, phone }), hold(from, text));
+
 // One incoming WhatsApp message. The agent answers through `send`, possibly several times.
 // The website chat sends its messages here too, with attached files already downloaded in `attached`.
 export async function whatsapp(p: Record<string, string>, send: Send, phone?: Phone, attached?: { data: Buffer; type: string }[]) {
@@ -298,11 +318,17 @@ export async function whatsapp(p: Record<string, string>, send: Send, phone?: Ph
   if (said) await A.setMeta(from, { lastLang: said });
   // voice/rich.ts first: taps on its buttons and lists, "deals", the demo command, the change after Edit,
   // a phone number it asked for. They are answered by code, even while the agent is busy.
-  const quick = await R.first(p, send, phone).catch((e) => (console.error("rich:", e), undefined));
-  if (quick === true) return;
+  // A tap is their own act: what code answered goes to the task check like a turn of theirs (agent.ts tapped).
+  const tap = p.Reply || p.Tapped ? tapSaid(p, (await A.meta(from).catch(() => undefined))?.rich as any) : "";
+  const replies: string[] = [];
+  const by: Send = tap ? Object.assign((to: string, body: string, buttons?: string[]) => (replies.push(buttons?.length ? `${body} [${buttons.join(" | ")}]` : body), send(to, body, buttons)), send) : send;
+  const quick = await R.first(p, by, phone).catch((e) => (console.error("rich:", e), undefined));
+  if (quick === true) {
+    if (tap) void A.tapped(from, tap, replies).catch(() => {});
+    return;
+  }
   if (typeof quick === "string") p = { ...p, Body: quick };
   if (await sentFiles(p, send, attached)) return; // also while a turn runs: files are never turned away
-  if (A.busy(from)) return send(from, "Still working on the last one. One moment.");
   try {
     // The WhatsApp number is the account: on first contact it gets its website (Clerk) user too.
     if (!(await A.meta(from)).lastHeard && A.clerkOn()) A.clerkUser(from).catch((e) => console.error("clerk user:", e.message));
@@ -335,7 +361,12 @@ export async function whatsapp(p: Record<string, string>, send: Send, phone?: Ph
       await A.clearChat(from);
       return await send(from, "Cleared. Send me the next document.");
     }
-    await A.turn(from, text || "(empty message)", send, phone);
+    // A turn is running for them (their last message, a follow-up, the Gmail scan): this one waits for it.
+    if (A.busy(from)) {
+      if (later(from, text || "(empty message)", send, phone)) await send(from, "Got it. I'll answer as soon as I finish the last one.");
+      return;
+    }
+    await A.turn(from, text || "(empty message)", send, phone, "user", true);
   } catch (e) {
     console.error("whatsapp turn:", e);
     // The AI service failing (busy, over quota) is not shown to the person as raw JSON.
