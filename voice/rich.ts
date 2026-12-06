@@ -723,7 +723,8 @@ function asList(m: Extract<Rich, { kind: "buttons" }>, button: string): Rich {
 export { phoneNumber, callableNumber, inCallCountry } from "./numbers.ts";
 import { phoneNumber, callableNumber, inCallCountry, parseGoal, goalProblem, defaultGoal } from "./numbers.ts";
 const placedCalls: { from: string; at: number }[] = [];
-const CALLS_PER_PERSON_HOUR = 3;
+// Per person, per hour (settings: CALLS_PER_PERSON_HOUR).
+const CALLS_PER_PERSON_HOUR = Number(process.env.CALLS_PER_PERSON_HOUR) || 3;
 // All people together, per hour (settings: CALLS_PER_HOUR). The SIP line carries 4 calls at once.
 const CALLS_TOTAL_HOUR = Number(process.env.CALLS_PER_HOUR) || 20;
 export function callAllowed(from: string) {
