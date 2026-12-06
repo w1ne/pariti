@@ -6,6 +6,7 @@ import { revalidatePath } from "next/cache";
 import { isAdmin } from "@/lib/admin";
 import { clerkServerOn } from "@/lib/clerk";
 import { callAgent } from "@/lib/agent";
+import { AdminSignIn } from "./sign-in";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Pulse", robots: { index: false, follow: false } };
@@ -42,6 +43,7 @@ async function setRedirect(f: FormData) {
 }
 
 export default async function Admin({ searchParams }: { searchParams: Promise<{ redirectError?: string }> }) {
+  if (clerkServerOn() && !(await auth()).userId) return <AdminSignIn />; // not signed in: the sign-in, then the check below
   await adminOnly();
   const { redirectError } = await searchParams;
 
