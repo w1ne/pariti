@@ -1,10 +1,11 @@
 import { Fragment } from "react";
-import { footer } from "@/content/site";
+import { site as en, type Site } from "@/content/site";
 import { Icon } from "./icons";
 import { Logo } from "./logo";
 import { Year } from "./year";
 
-export function Footer() {
+export function Footer({ site = en }: { site?: Site }) {
+  const { footer } = site;
   const [before, after] = footer.copyright.split("{year}");
   return (
     <div className="pariti-site">

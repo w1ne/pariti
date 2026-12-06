@@ -13,3 +13,25 @@
 .pariti-site .qr-copy strong{font-family:var(--font-display);font-size:19px;font-weight:700;line-height:1.2}
 .pariti-site .qr-copy small{display:flex;align-items:center;gap:5px;font-size:12px;color:var(--muted-foreground)}
 @media (min-width:48rem){.pariti-site .qr-card{display:flex}}
+
+/* Language menu in the header: a <details> list, no script. */
+.pariti-site .lang-menu{position:relative}
+.pariti-site .lang-menu summary{display:flex;align-items:center;gap:6px;height:36px;padding:0 10px;border-radius:999px;font-size:13px;font-weight:600;cursor:pointer;list-style:none;color:var(--muted-foreground);transition:background-color .15s,color .15s}
+.pariti-site .lang-menu summary::-webkit-details-marker{display:none}
+.pariti-site .lang-menu summary:hover,.pariti-site .lang-menu[open] summary{background:var(--secondary);color:var(--foreground)}
+.pariti-site .lang-menu ul{position:absolute;right:0;top:calc(100% + 8px);z-index:50;min-width:168px;padding:6px;background:var(--card);border:1px solid var(--border);border-radius:14px;box-shadow:var(--shadow-soft)}
+.pariti-site .lang-menu a{display:block;padding:8px 12px;border-radius:9px;font-size:14px}
+.pariti-site .lang-menu a:hover{background:var(--secondary)}
+.pariti-site .lang-menu a[aria-current]{font-weight:700;background:var(--secondary)}
+
+/* For providers and partners. */
+.pariti-site .partners{display:grid;grid-template-columns:1fr 1.1fr;gap:64px;align-items:center}
+.pariti-site .partners .section-title{font-size:40px}
+.pariti-site .partners .mt-8{display:inline-flex}
+.pariti-site .partner-cards{display:grid;gap:14px}
+.pariti-site .partner-card{display:flex;gap:16px;align-items:flex-start;padding:20px 22px;background:var(--card);border:1px solid var(--border);border-radius:18px;box-shadow:0 1px 2px oklch(25% .048 164/.04);transition:transform .2s ease,box-shadow .2s ease}
+.pariti-site .partner-card:hover{transform:translateY(-2px);box-shadow:var(--shadow-soft)}
+.pariti-site .partner-icon{flex-shrink:0;display:grid;place-items:center;width:42px;height:42px;border-radius:12px;background:var(--lime);color:var(--forest)}
+@media (max-width:860px){.pariti-site .partners{grid-template-columns:1fr;gap:36px}.pariti-site .partners .section-title{font-size:32px}}
+.pariti-site header nav a{white-space:nowrap}
+@media (max-width:1000px){.pariti-site header nav{gap:20px}}
