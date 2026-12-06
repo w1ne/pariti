@@ -1257,7 +1257,7 @@ export async function callEnded(from: string, transcript: string, summary?: stri
   console.log(`call ended for …${digits(from).slice(-4)}: ${transcript.length} chars of transcript`);
   await turn(
     from,
-    `[The voice call with them just ended.${summary ? ` Your summary: ${summary}` : ""}\nTranscript:\n${transcript.slice(-20000)}]\nMake sure every contract or bill they mentioned is saved with track_deal (update the ones already there, do not add duplicates) and that their name and lasting facts are in your working memory. Then send one short WhatsApp message: what you noted and the next step. If their Google is not connected yet and the link was not sent during the call, make connecting Google Drive the next step: connect_google (they then choose bills from Drive).`,
+    `[The voice call with them just ended.${summary ? ` Your summary: ${summary}` : ""}\nTranscript:\n${transcript.slice(-20000)}]\nWhat they said in the call counts as their messages to you: anything they asked you to do there (negotiate, call or write to a provider, cancel, find a better price), do it now with your tools exactly as if they had typed it here, as far as the call left it open. Make sure every contract or bill they mentioned is saved with track_deal (update the ones already there, do not add duplicates) and that their name and lasting facts are in your working memory. Then send one short WhatsApp message: what you did or started, and what happens next. Only when they asked for nothing and their Google is not connected yet (and the link was not sent during the call), make connecting Google the next step: connect_google.`,
   );
 }
 
