@@ -37,3 +37,9 @@
 @media (max-width:1000px){.pariti-site header nav{gap:20px}}
 .pariti-site .business-band{background:var(--secondary)}
 @media (max-width:1100px){.pariti-site header nav{display:none!important}}
+.pariti-site .research{border-top:1px solid var(--border);padding-top:2rem;padding-bottom:1.5rem}
+.pariti-site .research h2{font-size:.75rem;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--muted-foreground);margin-bottom:1rem}
+.pariti-site .research ul{display:grid;gap:1.25rem;grid-template-columns:repeat(auto-fit,minmax(15rem,1fr))}
+.pariti-site .research li{font-size:.875rem;line-height:1.45;color:var(--muted-foreground)}
+.pariti-site .research strong{display:block;font-size:1.5rem;line-height:1.2;font-weight:700;color:var(--foreground);margin-bottom:.25rem}
+.pariti-site .research a{display:block;margin-top:.35rem;font-size:.75rem;text-decoration:underline;text-underline-offset:2px}

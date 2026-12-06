@@ -29,6 +29,15 @@ export const footer = {
   /** {year} becomes the current year. */
   copyright: "© {year} Pariti. A better deal starts with a conversation.",
   link: { label: "Built on trust", href: "/#why-pariti" },
+  /** Published research, with its source. */
+  research: {
+    title: "What the research says",
+    items: [
+      { figure: "about £4 billion", text: "a year paid extra by loyal customers in the UK, across 5 markets.", source: "UK Competition and Markets Authority, 2018", href: "https://assets.publishing.service.gov.uk/government/uploads/system/uploads/attachment_data/file/766795/Loyalty_Penalty.pdf" },
+      { figure: "£325", text: "a year saved on mobile and broadband by people who call and negotiate.", source: "Citizens Advice, 2025", href: "https://www.citizensadvice.org.uk/about-us/media-centre/press-releases/mobile-and-broadband-companies-not-being-upfront-about-better-renewal-deals/" },
+      { figure: "9 in 10", text: "Americans who haggled saved money.", source: "Consumer Reports, 2013", href: "https://prnewswire.com/news-releases/consumer-reports-survey-nine-of-10-americans-who-haggled-saved-money-214873101.html" },
+    ],
+  },
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -37,7 +46,6 @@ export const footer = {
 
 export const hero = {
   type: "hero" as const,
-  eyebrow: "Your bills have room to move",
   title: ["Your bills.", "A better deal."], // second line is highlighted
   lead: ["We negotiate with your provider and its rivals.", "Companies have negotiating power. Now you do too."],
   pricing: "Free unless we save you money. Then we take 25% of what you save, for 12 months.",

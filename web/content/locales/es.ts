@@ -25,10 +25,18 @@ const es: Site = {
     logo,
     copyright: "© {year} Pariti. Un trato mejor empieza con una conversación.",
     link: { label: "Basado en la confianza", href: "/es#why-pariti" },
+    /** Published research, with its source. */
+    research: {
+      title: "Lo que dice la investigación",
+      items: [
+        { figure: "unos 4.000 M£", text: "pagan de más cada año los clientes fieles en el Reino Unido, en 5 mercados.", source: "UK Competition and Markets Authority, 2018", href: "https://assets.publishing.service.gov.uk/government/uploads/system/uploads/attachment_data/file/766795/Loyalty_Penalty.pdf" },
+        { figure: "325 £", text: "al año ahorran en móvil e internet quienes llaman y negocian.", source: "Citizens Advice, 2025", href: "https://www.citizensadvice.org.uk/about-us/media-centre/press-releases/mobile-and-broadband-companies-not-being-upfront-about-better-renewal-deals/" },
+        { figure: "9 de cada 10", text: "estadounidenses que regatearon ahorraron dinero.", source: "Consumer Reports, 2013", href: "https://prnewswire.com/news-releases/consumer-reports-survey-nine-of-10-americans-who-haggled-saved-money-214873101.html" },
+      ],
+    },
   },
   hero: {
     type: "hero" as const,
-    eyebrow: "Tus facturas tienen margen",
     title: ["Tus facturas.", "Un trato mejor."],
     lead: ["Negociamos con tu operadora y con sus competidoras.", "Las empresas tienen poder de negociación. Ahora tú también."],
     pricing: "Gratis si no te ahorramos dinero. Si lo hacemos, cobramos el 25 % de lo que ahorres, durante 12 meses.",

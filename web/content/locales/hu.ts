@@ -25,10 +25,18 @@ const hu: Site = {
     logo,
     copyright: "© {year} Pariti. A jobb ajánlat egy beszélgetéssel indul.",
     link: { label: "Bizalomra építünk", href: "/hu#why-pariti" },
+    /** Published research, with its source. */
+    research: {
+      title: "Mit mondanak a kutatások",
+      items: [
+        { figure: "kb. 4 milliárd £", text: "ennyit fizetnek túl évente a hűséges ügyfelek az Egyesült Királyságban, 5 piacon.", source: "UK Competition and Markets Authority, 2018", href: "https://assets.publishing.service.gov.uk/government/uploads/system/uploads/attachment_data/file/766795/Loyalty_Penalty.pdf" },
+        { figure: "325 £", text: "évente ennyit spórolnak mobilon és interneten, akik felhívják a szolgáltatót és alkudnak.", source: "Citizens Advice, 2025", href: "https://www.citizensadvice.org.uk/about-us/media-centre/press-releases/mobile-and-broadband-companies-not-being-upfront-about-better-renewal-deals/" },
+        { figure: "10-ből 9", text: "amerikai, aki alkudott, pénzt spórolt.", source: "Consumer Reports, 2013", href: "https://prnewswire.com/news-releases/consumer-reports-survey-nine-of-10-americans-who-haggled-saved-money-214873101.html" },
+      ],
+    },
   },
   hero: {
     type: "hero" as const,
-    eyebrow: "A számláidon van még mozgástér",
     title: ["A számláid.", "Egy jobb ajánlat."],
     lead: ["Tárgyalunk a szolgáltatóddal és a versenytársaival.", "A cégeknek van alkupozíciójuk. Most neked is."],
     pricing: "Ingyenes, ha nem spórolsz vele. Ha igen, a megtakarításod 25%-át kérjük 12 hónapig.",

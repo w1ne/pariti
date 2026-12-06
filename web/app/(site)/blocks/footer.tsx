@@ -9,6 +9,19 @@ export function Footer({ site = en }: { site?: Site }) {
   const [before, after] = footer.copyright.split("{year}");
   return (
     <div className="pariti-site">
+      <section className="container-wide research" aria-labelledby="research-title">
+        <h2 id="research-title">{footer.research.title}</h2>
+        <ul>
+          {footer.research.items.map((r) => (
+            <li key={r.href}>
+              <strong>{r.figure}</strong> {r.text}{" "}
+              <a href={r.href} target="_blank" rel="noopener noreferrer">
+                {r.source}
+              </a>
+            </li>
+          ))}
+        </ul>
+      </section>
       <footer className="container-wide border-t border-border py-7 flex flex-wrap gap-5 justify-between items-center">
         <Logo logo={footer.logo} />
         <p className="text-xs text-muted-foreground">

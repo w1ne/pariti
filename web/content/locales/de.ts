@@ -23,10 +23,18 @@ const de: Site = {
     logo: { label: "pariti", href: "/de", ariaLabel: "Pariti Startseite" },
     copyright: "© {year} Pariti. Ein besserer Deal beginnt mit einem Gespräch.",
     link: { label: "Auf Vertrauen gebaut", href: "/de#why-pariti" },
+    /** Published research, with its source. */
+    research: {
+      title: "Was die Forschung sagt",
+      items: [
+        { figure: "rund 4 Mrd. £", text: "zahlen treue Kunden in Großbritannien jedes Jahr zu viel, in 5 Märkten.", source: "UK Competition and Markets Authority, 2018", href: "https://assets.publishing.service.gov.uk/government/uploads/system/uploads/attachment_data/file/766795/Loyalty_Penalty.pdf" },
+        { figure: "325 £", text: "im Jahr sparen Menschen bei Handy und Internet, wenn sie anrufen und verhandeln.", source: "Citizens Advice, 2025", href: "https://www.citizensadvice.org.uk/about-us/media-centre/press-releases/mobile-and-broadband-companies-not-being-upfront-about-better-renewal-deals/" },
+        { figure: "9 von 10", text: "Amerikanern, die verhandelt haben, sparten Geld.", source: "Consumer Reports, 2013", href: "https://prnewswire.com/news-releases/consumer-reports-survey-nine-of-10-americans-who-haggled-saved-money-214873101.html" },
+      ],
+    },
   },
   hero: {
     type: "hero" as const,
-    eyebrow: "Bei deinen Rechnungen ist noch Luft nach oben",
     title: ["Deine Rechnungen.", "Ein besserer Deal."],
     lead: ["Wir verhandeln mit deinem Anbieter und seinen Konkurrenten.", "Unternehmen haben Verhandlungsmacht. Jetzt hast du sie auch."],
     pricing: "Kostenlos, solange wir dir nichts sparen. Danach nehmen wir 25 % von dem, was du sparst, 12 Monate lang.",

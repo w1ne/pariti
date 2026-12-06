@@ -25,10 +25,18 @@ const nl: Site = {
     logo,
     copyright: "© {year} Pariti. Een betere deal begint met een gesprek.",
     link: { label: "Gebouwd op vertrouwen", href: "/nl#why-pariti" },
+    /** Published research, with its source. */
+    research: {
+      title: "Wat onderzoek zegt",
+      items: [
+        { figure: "zo'n £4 miljard", text: "per jaar betalen trouwe klanten in het VK te veel, in 5 markten.", source: "UK Competition and Markets Authority, 2018", href: "https://assets.publishing.service.gov.uk/government/uploads/system/uploads/attachment_data/file/766795/Loyalty_Penalty.pdf" },
+        { figure: "£325", text: "per jaar besparen mensen op mobiel en internet als ze bellen en onderhandelen.", source: "Citizens Advice, 2025", href: "https://www.citizensadvice.org.uk/about-us/media-centre/press-releases/mobile-and-broadband-companies-not-being-upfront-about-better-renewal-deals/" },
+        { figure: "9 op 10", text: "Amerikanen die onderhandelden bespaarden geld.", source: "Consumer Reports, 2013", href: "https://prnewswire.com/news-releases/consumer-reports-survey-nine-of-10-americans-who-haggled-saved-money-214873101.html" },
+      ],
+    },
   },
   hero: {
     type: "hero" as const,
-    eyebrow: "Er zit ruimte in je rekeningen",
     title: ["Jouw rekeningen.", "Een betere deal."],
     lead: ["Wij onderhandelen met je aanbieder en zijn concurrenten.", "Bedrijven hebben onderhandelingskracht. Nu jij ook."],
     pricing: "Gratis, tenzij we geld voor je besparen. Dan houden wij 25% van je besparing, 12 maanden lang.",

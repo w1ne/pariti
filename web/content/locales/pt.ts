@@ -23,10 +23,18 @@ const pt: Site = {
     logo: { label: "pariti", href: "/pt", ariaLabel: "Página inicial da Pariti" },
     copyright: "© {year} Pariti. Um melhor preço começa com uma conversa.",
     link: { label: "Construída na confiança", href: "/pt#why-pariti" },
+    /** Published research, with its source. */
+    research: {
+      title: "O que diz a investigação",
+      items: [
+        { figure: "cerca de 4 mil M£", text: "pagos a mais por ano por clientes fiéis no Reino Unido, em 5 mercados.", source: "UK Competition and Markets Authority, 2018", href: "https://assets.publishing.service.gov.uk/government/uploads/system/uploads/attachment_data/file/766795/Loyalty_Penalty.pdf" },
+        { figure: "325 £", text: "poupadas por ano em telemóvel e internet por quem liga e negocia.", source: "Citizens Advice, 2025", href: "https://www.citizensadvice.org.uk/about-us/media-centre/press-releases/mobile-and-broadband-companies-not-being-upfront-about-better-renewal-deals/" },
+        { figure: "9 em 10", text: "americanos que negociaram pouparam dinheiro.", source: "Consumer Reports, 2013", href: "https://prnewswire.com/news-releases/consumer-reports-survey-nine-of-10-americans-who-haggled-saved-money-214873101.html" },
+      ],
+    },
   },
   hero: {
     type: "hero" as const,
-    eyebrow: "As tuas faturas têm margem para baixar",
     title: ["As tuas faturas.", "Um preço melhor."],
     lead: ["Negociamos com a tua operadora e com as rivais.", "As empresas têm poder de negociação. Agora tu também."],
     pricing: "Grátis, a menos que te façamos poupar. Nesse caso, ficamos com 25% do que poupares, durante 12 meses.",
