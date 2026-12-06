@@ -18,7 +18,7 @@ export function callPolicy(dir: string, env: Record<string,string|undefined> = p
   mkdirSync(dir,{recursive:true});
   const db = createClient({url: `file:${dir}/outbound-policy.db`});
   const ready = db.batch([
-    "CREATE TABLE IF NOT EXISTS attempts (recipient TEXT NOT NULL, owner TEXT NOT NULL, at INTEGER NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS attempts (recipient TEXT NOT NULL, owner TEXT NOT NULL, at INTEGER NOT NULL, kind TEXT NOT NULL)",
     "CREATE INDEX IF NOT EXISTS attempts_recipient ON attempts(recipient,at)",
     "CREATE INDEX IF NOT EXISTS attempts_owner ON attempts(owner,at)",
     "CREATE TABLE IF NOT EXISTS suppressed (recipient TEXT PRIMARY KEY)"
@@ -29,18 +29,18 @@ export function callPolicy(dir: string, env: Record<string,string|undefined> = p
     return destination(to, registry, new Date(), env);
   }
   return {
-    async reserve(to:string, owner:string) {
+    async reserve(to:string, owner:string, kind: "call" | "permission" = "call", approvedCallback = false) {
       const n = check(to);
       const now = Date.now();
       await ready;
       // A single atomic write checks global recipient limits and per-account limits, even across concurrent requests.
-      const result = await db.execute({sql: `INSERT INTO attempts(recipient,owner,at) SELECT ?1,?2,?3
+      const result = await db.execute({sql: `INSERT INTO attempts(recipient,owner,at,kind) SELECT ?1,?2,?3,?7
         WHERE NOT EXISTS (SELECT 1 FROM suppressed WHERE recipient=?1)
         AND (SELECT COUNT(*) FROM attempts WHERE recipient=?1 AND at>?4)<2
-        AND NOT EXISTS (SELECT 1 FROM attempts WHERE recipient=?1 AND at>?5)
+        AND NOT EXISTS (SELECT 1 FROM attempts WHERE recipient=?1 AND at>?5 AND NOT (?8=1 AND kind=\'permission\' AND owner=?2))
         AND (SELECT COUNT(*) FROM attempts WHERE owner=?2 AND at>?4)<5
         AND (SELECT COUNT(*) FROM attempts WHERE at>?6)<30`,
-        args:[n,owner,now,now-86400000,now-600000,now-3600000]});
+        args:[n,owner,now,now-86400000,now-600000,now-3600000,kind,approvedCallback ? 1 : 0]});
       if(result.rowsAffected!==1) throw new Error("Recipient opted out or outbound contact limit reached.");
       await db.execute({sql:"DELETE FROM attempts WHERE at<?",args:[now-86400000]});
     },
