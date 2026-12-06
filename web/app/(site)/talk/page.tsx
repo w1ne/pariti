@@ -1,3 +1,5 @@
+import { Footer } from "../blocks/footer";
+import { Header } from "../blocks/header";
 import Talk from "../../talk";
 import ProviderCall from "./provider-call";
 
@@ -6,6 +8,8 @@ export const metadata = { title: "Talk to Pariti" };
 
 export default function TalkPage() {
   return (
+    <>
+      <Header />
     <main className="page py-16">
       <h1 className="title">Talk to Pariti</h1>
       <p className="text-muted">
@@ -19,5 +23,7 @@ export default function TalkPage() {
       <ProviderCall />
       <Talk />
     </main>
+      <Footer />
+    </>
   );
 }

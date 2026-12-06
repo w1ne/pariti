@@ -1,7 +1,11 @@
+import { Footer } from "../blocks/footer";
+import { Header } from "../blocks/header";
 export const metadata = { title: "Privacy · Pariti" };
 
 export default function Privacy() {
   return (
+    <>
+      <Header />
     <main className="mx-auto max-w-2xl px-6 py-16 leading-relaxed text-ink">
       <h1 className="title">Privacy</h1>
       <p className="mt-6">
@@ -48,5 +52,7 @@ export default function Privacy() {
         .
       </p>
     </main>
+      <Footer />
+    </>
   );
 }

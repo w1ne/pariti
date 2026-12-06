@@ -29,6 +29,14 @@ The home page is the list `page` at the bottom of `site.ts`:
 - A new block type: add its content object with a `type` in `site.ts`, add it to the `Block` union, create
   `web/app/(site)/blocks/<name>.tsx`, and add one `case` for it in `web/app/(site)/page.tsx`.
 
+## Languages
+
+English is `site.ts`, at `/`. Each other language is `locales/<code>.ts` (the same shape, typed `Site`), at `/<code>`, listed in
+`locales/index.ts`; the header's language menu lists them all. After an English text change, update each language
+file too (`npx tsc --noEmit` catches missing fields, not untranslated ones). A language's buttons open WhatsApp through
+`/wa?l=<code>` with its `greeting`, so Pariti answers in that language. Its QR code is `public/wa-qr-<code>.svg`
+(`scripts/wa-qr.mjs`).
+
 ## Styles
 
 `web/app/(site)/site.css` holds the site's styles. They apply only inside `.pariti-site`, which the header, footer and

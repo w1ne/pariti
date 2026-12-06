@@ -26,14 +26,14 @@ export function Hero(p: typeof hero) {
           <Icon name="message-circle" className="size-3.5" /> {p.note}
         </p>
         {/* On a computer: scan to open the chat on the phone. Phones just tap the button above. */}
-        <a href="/wa" className="qr-card">
+        <a href={p.form.href} className="qr-card">
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src="/wa-qr.svg" alt="QR code that opens a WhatsApp chat with Pariti" width={116} height={116} />
+          <img src={p.qr.src} alt={p.qr.alt} width={116} height={116} />
           <span className="qr-copy">
-            <span className="eyebrow">On your computer?</span>
-            <strong>Scan to chat on WhatsApp</strong>
+            <span className="eyebrow">{p.qr.eyebrow}</span>
+            <strong>{p.qr.title}</strong>
             <small>
-              <Icon name="message-circle" className="size-3.5" /> Opens on your phone
+              <Icon name="message-circle" className="size-3.5" /> {p.qr.note}
             </small>
           </span>
         </a>
