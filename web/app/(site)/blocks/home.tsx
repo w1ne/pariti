@@ -43,6 +43,7 @@ function render(b: Block, i: number) {
       return <Collective key={i} {...b} />;
     case "whyPariti":
       return <WhyPariti key={i} {...b} />;
+    case "business":
     case "partners":
       return <Partners key={i} {...b} />;
     case "footerCta":

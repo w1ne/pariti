@@ -9,12 +9,14 @@ const nl: Site = {
   lang: "nl",
   langName: "Nederlands",
   greeting: "Hoi Pariti, mijn contract loopt bijna af.",
+  businessGreeting: "Hoi Pariti, ik wil de rekeningen van mijn bedrijf verlagen.",
   langLabel: "Taal",
   header: {
     logo,
     menu: [
       { label: "Hoe het werkt", href: "/nl#how-it-works" },
       { label: "Waarom Pariti", href: "/nl#why-pariti" },
+      { label: "Voor bedrijven", href: "/nl#business" },
       { label: "Voor aanbieders", href: "/nl#partners" },
     ],
     cta: { label: "Laten we praten", href: WA },
@@ -176,6 +178,20 @@ const nl: Site = {
       { icon: "audio-lines", title: "Elk gesprek wordt vastgelegd", text: "Pariti zegt bij elk gesprek dat het een AI is. Het gesprek wordt schriftelijk vastgelegd en jij krijgt het verslag. Geen geheime onderhandelingen." },
       { icon: "handshake", title: "Eerlijke prijzen, vooraf duidelijk", text: "Gratis, tenzij we geld voor je besparen. Dan 25% van je besparing, 12 maanden lang. Geen verrassingen in het kleine lettertje." },
     ] as { icon: IconName; title: string; text: string }[],
+  },
+  business: {
+    type: "business" as const,
+    id: "business",
+    eyebrow: "Pariti voor bedrijven",
+    title: "De rekeningen van je bedrijf, ook onderhandeld.",
+    text: "Kleine bedrijven betalen voor mobiele lijnen en internet op kantoor met contracten waar niemand tijd voor heeft. Pariti leest ze, houdt de verlengdata bij en onderhandelt met de aanbieder en zijn concurrenten, net zoals voor particulieren.",
+    cards: [
+      { icon: "smartphone", title: "Alle lijnen tegelijk", text: "Stuur de rekeningen van al je mobiele lijnen en je internet op kantoor. Wij onderhandelen ze samen, dat geeft je meer kracht." },
+      { icon: "calendar-days", title: "Geen gemiste verlengingen", text: "Wij houden de einddatum en opzegtermijn van elk contract bij en beginnen voordat het verlengt op slechtere voorwaarden." },
+      { icon: "users", title: "Sterker als groep", text: "Wij bundelen bedrijven die bij dezelfde aanbieder verlengen tot één grotere vraag." },
+    ] as { icon: IconName; title: string; text: string }[],
+    button: { label: "Start voor mijn bedrijf", href: "/wa?l=nl&b=1" },
+    note: "Dezelfde voorwaarden: gratis, tenzij we geld voor je besparen. Dan houden wij 25% van je besparing, 12 maanden lang.",
   },
   partners: {
     type: "partners" as const,

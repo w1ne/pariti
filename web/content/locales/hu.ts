@@ -9,12 +9,14 @@ const hu: Site = {
   lang: "hu",
   langName: "Magyar",
   greeting: "Szia Pariti, lejár a szerződésem.",
+  businessGreeting: "Szia Pariti, szeretném csökkenteni a cégem számláit.",
   langLabel: "Nyelv",
   header: {
     logo,
     menu: [
       { label: "Hogyan működik", href: "/hu#how-it-works" },
       { label: "Miért a Pariti", href: "/hu#why-pariti" },
+      { label: "Cégeknek", href: "/hu#business" },
       { label: "Szolgáltatóknak", href: "/hu#partners" },
     ],
     cta: { label: "Beszéljünk", href: WA },
@@ -182,6 +184,20 @@ const hu: Site = {
       { icon: "audio-lines", title: "Minden hívásról van felvétel", text: "A Pariti minden hívás elején bejelenti, hogy mesterséges intelligencia. Írásos feljegyzés készül, és megkapod az átiratot. Nincsenek titkos alkuk." },
       { icon: "handshake", title: "Őszinte, előre megmondott ár", text: "Ingyenes, ha nem spórolsz vele. Ha igen, a megtakarításod 25%-át kérjük 12 hónapig. Nincs meglepetés az apróbetűs részben." },
     ] as { icon: IconName; title: string; text: string }[],
+  },
+  business: {
+    type: "business" as const,
+    id: "business",
+    eyebrow: "Pariti cégeknek",
+    title: "A céged számláit is lealkudjuk.",
+    text: "A kisvállalkozások a mobilvonalaikért és az irodai internetért olyan szerződések alapján fizetnek, amelyekkel senkinek nincs ideje foglalkozni. A Pariti elolvassa őket, figyeli a megújítási határidőket, és tárgyal a szolgáltatóval meg a riválisaival, ugyanúgy, mint a magánszemélyeknél.",
+    cards: [
+      { icon: "smartphone", title: "Minden vonal egyszerre", text: "Küldd el az összes mobilvonalad és az irodai internet számláit. Együtt alkudunk rájuk, így erősebb a pozíciód." },
+      { icon: "calendar-days", title: "Egy megújítás sem marad le", text: "Követjük minden szerződés lejáratát és felmondási idejét, és még azelőtt elkezdjük, hogy rosszabb feltételekkel megújulna." },
+      { icon: "users", title: "Csoportban erősebbek", text: "Az ugyanannál a szolgáltatónál megújító cégeket egyetlen nagyobb kéréssé fogjuk össze." },
+    ] as { icon: IconName; title: string; text: string }[],
+    button: { label: "Indítás a cégemnek", href: "/wa?l=hu&b=1" },
+    note: "Ugyanazok a feltételek: ingyenes, ha nem spórolsz vele. Ha igen, a megtakarításod 25%-át kérjük 12 hónapig.",
   },
   partners: {
     type: "partners" as const,

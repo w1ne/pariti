@@ -1,11 +1,11 @@
-import type { partners } from "@/content/site";
+import type { business, partners } from "@/content/site";
 import { Icon } from "./icons";
 import { btn } from "./ui";
 
-/** "For providers and partners": why companies should bring their deals to Pariti, and how to reach us. */
-export function Partners(p: typeof partners) {
+/** Text and a button on the left, cards on the right: "For providers and partners" and "Pariti for business". */
+export function Partners(p: typeof partners | typeof business) {
   return (
-    <section id={p.id} className="section-band">
+    <section id={p.id} className={"section-band" + (p.type === "business" ? " business-band" : "")}>
       <div className="container-wide partners">
         <div>
           <span className="eyebrow mb-4">{p.eyebrow}</span>

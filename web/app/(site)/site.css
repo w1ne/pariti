@@ -35,3 +35,5 @@
 @media (max-width:860px){.pariti-site .partners{grid-template-columns:1fr;gap:36px}.pariti-site .partners .section-title{font-size:32px}}
 .pariti-site header nav a{white-space:nowrap}
 @media (max-width:1000px){.pariti-site header nav{gap:20px}}
+.pariti-site .business-band{background:var(--secondary)}
+@media (max-width:1100px){.pariti-site header nav{display:none!important}}
