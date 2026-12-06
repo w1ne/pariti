@@ -113,10 +113,17 @@ export function currentNegotiation(facts: ContractFacts, provider: string, now: 
     customerNumber: facts.customerNumber,
     permission: true,
   };
+  // Leverage when no call found one: a lower price of another company that the bill itself names.
+  const named = facts.offers
+    .filter((o) => o.company.trim().toLowerCase() !== provider.trim().toLowerCase() && o.currency.toLowerCase() === facts.currency.toLowerCase() && o.monthly < facts.monthly)
+    .sort((x, y) => x.monthly - y.monthly)[0];
+  if (named && !cheapest) negotiation.rival = { company: named.company, monthly: named.monthly, currency: named.currency };
   if (!called) return negotiation;
   negotiation.cheaper = cheapest !== undefined;
-  if (cheapest)
+  if (cheapest) {
     negotiation.otherOffers = `${facts.customer} has an offer from ${cheapest.company}: ${cheapest.plan || facts.service} for ${num(cheapest.monthly)} ${cheapest.currency} each month.`;
+    negotiation.rival = { company: cheapest.company, monthly: cheapest.monthly, currency: cheapest.currency };
+  }
   return negotiation;
 }
 

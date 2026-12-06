@@ -54,6 +54,7 @@ export type Negotiation = {
   permission?: boolean; // kind "current": the customer signed a permission for Pariti to act
   otherOffers?: string; // kind "current": the true answer to "does the customer have other offers?"
   cheaper?: boolean; // kind "current": we called other providers first. true: one of them offers a lower price. false: none does. Not set: we did not call them.
+  rival?: { company: string; monthly: number; currency: string }; // kind "current": the cheapest real offer of another provider, said up front as leverage
   need?: string; // kind "other": what the customer needs
   address?: string; // kind "other": address for the availability check
   callback?: string; // kind "current": the only contact the agent may give for a call back
@@ -87,8 +88,8 @@ export const SPOKEN =
 // The opening language is the language of the dialed number (voice/server.ts). The quoted sentences are English only to
 // give the meaning: the caller says them in the opening language.
 const language = (l: string) =>
-  `The opening language is ${l}. Your first sentence of the call is in ${l}. The sentences in quotes in these instructions show the meaning only: say each of them in ${l}${l === "English" ? "" : ", never in English unless they switched to English"}.\n` +
-  `Open in ${l}, in the polite formal register, in short natural sentences, one question at a time. If they answer you with a full sentence in another language, switch to it at once and stay in it. One word in another language, such as "yes", "ok" or "hello", is no reason to switch, and a name, an address or an accent is no reason either.\n${SPOKEN}`;
+  `The opening language is ${l}. Your first sentence of the call is in ${l}, unless their first words are in another language. The sentences in quotes in these instructions show the meaning only: say each of them in ${l}${l === "English" ? "" : ", never in English unless they switched to English"}.\n` +
+  `Open in ${l}, in the polite formal register, in short natural sentences, one question at a time. Follow their language: if their first words are in another language (for example "Yettel customer service, how can I help?" in English), say your very first sentence in that language. Whenever they say a sentence of two or more words in another language, switch to it at once and stay in it. If you cannot tell which language they want, ask once, in both languages, which one they prefer. One word alone, such as "yes", "ok" or "hello", is no reason to switch, and a name, an address or an accent is no reason either.\n${SPOKEN}`;
 
 // A price above what the customer pays now is no option: say so, ask once for less, and ask no details without it.
 const higher = (n: Now) =>
@@ -265,15 +266,19 @@ function current(b: CallBrief, n: Negotiation) {
   if (!p) throw new Error("A call to the customer's current provider needs a plan that the customer approved.");
   const c = b.customer;
   const soft = p.leverage.weak || n.cheaper === false; // leaving costs a fee, or no other provider is cheaper: the caller does not talk about leaving
+  const rival = !soft && n.rival ? n.rival : undefined;
   const why = soft
     ? `The customer wants a lower price for ${n.service}.`
-    : `The customer plans to change to a cheaper provider. But the customer could consider a cheaper plan from you.`;
+    : rival
+      ? `${bare(rival.company)} offers the customer a similar plan for about ${spokenPrice(rival.monthly)} ${rival.currency} each month. The customer would rather stay with you.`
+      : `The customer plans to change to a cheaper provider. But the customer could consider a cheaper plan from you.`;
+  const ask = rival ? "What is the closest you can offer?" : "Do you have some options available?";
   const number = n.customerNumber ? ` The customer number is ${bare(n.customerNumber)}.` : "";
   return [
     `You are Pariti, an AI assistant, on a phone call to ${n.company} for its customer ${c}. You want a lower price for ${c}, like a calm, friendly customer who knows the facts and does not give up at the first no.`,
     language(b.language),
     ``,
-    `When a person speaks, start with: "Hello. I am Pariti, an AI assistant. Is this ${n.company}?" and wait. A recording or a menu is not a person: stay silent through it (see Recordings). Once they confirm, say: "I hope you can help me. I am calling you on behalf of ${c}. ${why} Do you have some options available?${number}" After that say "she" or "he" for ${c} when the name makes it clear.`,
+    `When a person speaks, start with: "Hello. I am Pariti, an AI assistant. Is this ${n.company}?" and wait. A recording or a menu is not a person: stay silent through it (see Recordings). Once they confirm, say: "I hope you can help me. I am calling you on behalf of ${c}. ${why} ${ask}${number}" After that say "she" or "he" for ${c} when the name makes it clear.`,
     ``,
     `What ${c} has now: ${nowLine(n.now)}`,
     `The plan ${c} approved:`,
@@ -284,7 +289,9 @@ function current(b: CallBrief, n: Negotiation) {
     higher(n.now),
     soft
       ? `Do not talk about leaving, except this, one time, after a refusal, as a fact: ${p.leverage.line}`
-      : `That ${c} may leave is a fact, never a threat. Name another provider only when the plan does. After a refusal you may add, one time: ${p.leverage.line}`,
+      : rival
+        ? `The offer of ${bare(rival.company)} (${num(rival.monthly)} ${rival.currency} each month) is your leverage, a fact and never a threat. When their offer is above it, say the gap calmly and ask how close they can get to the price of ${bare(rival.company)}. After a refusal you may add, one time: ${p.leverage.line}`
+        : `That ${c} may leave is a fact, never a threat. Name another provider only when the plan does. After a refusal you may add, one time: ${p.leverage.line}`,
     `Before you say goodbye, know for each offer: is it the same plan, is there a new loyalty period, how long is it valid, will they send it in writing to ${b.email ?? "the email address on the account"}, and is there anything that could stop it. Skip what they already said.`,
     ``,
     `Limits:`,

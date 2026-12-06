@@ -30,7 +30,7 @@ test("generic keeps the team's sentences and adds the shared blocks", () => {
   const asks = generic({ asks: ["Shorten the notice period.", "Remove the yearly increase."] });
   for (const s of [
     "You are an AI assistant on a phone call, calling a business on behalf of a customer named Anna Kovacs.",
-    "Open in English, in the polite formal register, in short natural sentences, one question at a time. If they answer you with a full sentence in another language, switch to it at once and stay in it. One word in another language, such as \"yes\", \"ok\" or \"hello\", is no reason to switch, and a name, an address or an accent is no reason either.\n" + SPOKEN,
+    "Open in English, in the polite formal register, in short natural sentences, one question at a time. Follow their language: if their first words are in another language (for example \"Yettel customer service, how can I help?\" in English), say your very first sentence in that language. Whenever they say a sentence of two or more words in another language, switch to it at once and stay in it. If you cannot tell which language they want, ask once, in both languages, which one they prefer. One word alone, such as \"yes\", \"ok\" or \"hello\", is no reason to switch, and a name, an address or an accent is no reason either.\n" + SPOKEN,
     "Say the opening in two or three short turns, not in one long sentence.",
     "Open by saying that you are Pariti, an AI negotiation assistant acting on behalf of Anna Kovacs,",
     "Why you are calling: Fix the roof.",
@@ -419,8 +419,8 @@ test("every call to the other side says the quoted sentences in the opening lang
     take: callInstructions({ ...hu, acceptance: { provider: "Yettel", offer: "7 490 HUF each month", take: { permission: true } } }),
   };
   for (const [kind, p] of Object.entries(prompts)) {
-    assert.ok(p.includes("The opening language is Hungarian. Your first sentence of the call is in Hungarian. The sentences in quotes in these instructions show the meaning only: say each of them in Hungarian, never in English unless they switched to English."), kind);
-    assert.ok(p.includes('One word in another language, such as "yes", "ok" or "hello", is no reason to switch'), kind);
+    assert.ok(p.includes("The opening language is Hungarian. Your first sentence of the call is in Hungarian, unless their first words are in another language. The sentences in quotes in these instructions show the meaning only: say each of them in Hungarian, never in English unless they switched to English."), kind);
+    assert.ok(p.includes('One word alone, such as "yes", "ok" or "hello", is no reason to switch'), kind);
   }
 });
 
@@ -445,4 +445,23 @@ test("the caller never points at a thing that they did not hear yet: the address
     assert.match(q, /Never point at a thing that they did not hear yet/);
   }
   assert.match(p, /Never point at a thing that they did not hear yet/);
+});
+
+test("with a cheaper rival offer, the caller says it up front and asks for the closest offer", () => {
+  const rival = { company: "One", monthly: 6990, currency: "HUF" };
+  const p = callInstructions({ ...base, negotiation: { ...current, cheaper: true, rival } });
+  assert.ok(p.includes("One offers the customer a similar plan for about 7 000 HUF each month. The customer would rather stay with you. What is the closest you can offer?"));
+  assert.ok(p.includes("The offer of One (6 990 HUF each month) is your leverage"));
+  assert.ok(!p.includes("Do you have some options available?"));
+  // No rival, or the customer cannot leave: as before.
+  assert.ok(callInstructions({ ...base, negotiation: current }).includes("Do you have some options available?"));
+  const weak = callInstructions({ ...base, negotiation: { ...current, cheaper: false, rival } });
+  assert.ok(!weak.includes("One offers the customer") && weak.includes("Do you have some options available?"));
+});
+
+test("the caller follows the other side's language from the first words", () => {
+  const p = callInstructions({ ...base, language: "Hungarian", negotiation: current });
+  assert.ok(p.includes("if their first words are in another language"));
+  assert.ok(p.includes("say your very first sentence in that language"));
+  assert.ok(p.includes("switch to it at once and stay in it"));
 });

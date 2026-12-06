@@ -38,6 +38,7 @@ const PlanAnswer = z.object({
     permission: z.boolean().optional(),
     otherOffers: z.string().optional(),
     cheaper: z.boolean().optional(),
+    rival: z.object({ company: z.string(), monthly: z.number(), currency: z.string() }).optional(),
   }),
 });
 
