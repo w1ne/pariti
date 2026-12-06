@@ -52,9 +52,12 @@ export type Run = {
 };
 // source "sent": a batch of files that the person sent (batch is its time), researched at once (search kept here, so the
 // run does not search again). Otherwise found by Pariti (Drive, Gmail, the bills address): searched only at the yes.
+// A run that a newer run of the same deal replaced: kept short, so the 30-day rule still sees it.
+export type Past = { deal: number; facts: ContractFacts; stage: Run["stage"]; at: number; doneAt?: number };
 export type Found = { deal: number; facts: ContractFacts; state: "new" | "proposed" | "approved" | "started" | "declined"; at: number; source?: "sent"; batch?: number; search?: Search };
 // proposal.text and rows: kept so find_better_price can send the same proposal again with fresh rows.
-export type PathState = { runs: Record<string, Run>; found: Found[]; proposal?: { deals: number[]; at: number; text?: string; buttons?: { choice: string; title: string; description?: string }[] }; queue: number[]; paused?: boolean };
+// fresh: a found contract was added since the last proposal; only then may a proposal come from outside the engine.
+export type PathState = { runs: Record<string, Run>; past?: Past[]; fresh?: boolean; found: Found[]; proposal?: { deals: number[]; at: number; text?: string; buttons?: { choice: string; title: string; description?: string }[] }; queue: number[]; paused?: boolean };
 export type Contact = { phone?: string; hours?: OpeningHours };
 export type Search = { rivals: (Contact & { company: string })[]; own: Contact; searchFailed: boolean };
 export type Dial = { to: string; customer: string; negotiation?: Negotiation; acceptance?: Acceptance; tag: string; deal: number; anyNumber: boolean };
@@ -116,6 +119,7 @@ const T = {
     allN: (n: number) => `All ${n}`,
     willCall: (n: number) => (n === 1 ? "I will call 1 company" : `I will call ${n} companies`),
     nobodyFor: (x: string) => `I found nobody to call for: ${x}.`,
+    alreadyCalled: (p: string, d: string, link: string) => `${p}: I made the calls for this contract on ${d}.${link ? ` The offers are on your dashboard: ${link}` : ""}`,
     noLower: (p: string, now: string) => `No company gave a lower price, so you keep what you have: ${p}, ${now}.`,
     higherLeft: (n: number) => (n === 1 ? "1 offer costs more than you pay now, so it is not in the list." : `${n} offers cost more than you pay now, so they are not in the list.`),
     costsMore: (x: string) => `${x} more a year`,
@@ -204,6 +208,7 @@ const T = {
     allN: (n: number) => `Mind a ${n}`,
     willCall: (n: number) => `${n} céget hívok fel`,
     nobodyFor: (x: string) => `Nem találtam kit felhívni ehhez: ${x}.`,
+    alreadyCalled: (p: string, d: string, link: string) => `${p}: ehhez a szerződéshez ekkor telefonáltam: ${d}.${link ? ` Az ajánlatok az irányítópulton vannak: ${link}` : ""}`,
     noLower: (p: string, now: string) => `Egyik cég sem adott alacsonyabb árat, így marad a mostani: ${p}, ${now}.`,
     higherLeft: (n: number) => `${n} ajánlat többe kerül, mint amit most fizetsz, ezért nincs a listában.`,
     costsMore: (x: string) => `évente ${x}-tal drágább`,
@@ -288,6 +293,13 @@ const names = (xs: string[], l: Lang) => (xs.length < 2 ? xs.join("") : `${xs.sl
 export const iso = (c: string) => (/^(ft|huf|forints?)$/i.test(c.trim()) ? "HUF" : c.trim().toUpperCase());
 const money = (n: number, c: string) => `${num(n)} ${iso(c)}`;
 const nowText = (f: ContractFacts, l: Lang) => `${money(f.monthly, f.currency)} ${T[l].each}`;
+
+// "Monday 7 December" in the time zone of the person.
+const day = (at: number, tz: string, l: Lang) => {
+  const parts = new Intl.DateTimeFormat(l === "Hungarian" ? "hu-HU" : "en-GB", { timeZone: tz, weekday: "long", day: "numeric", month: "long" }).formatToParts(at);
+  const get = (t: string) => parts.find((p) => p.type === t)?.value ?? "";
+  return l === "Hungarian" ? `${get("month")} ${get("day")}. (${get("weekday")})` : `${get("weekday")} ${get("day")} ${get("month")}`;
+};
 
 // "01:04" in the time zone of the person.
 const clock = (at: number, tz: string) => new Intl.DateTimeFormat("en-GB", { timeZone: tz, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(at);
@@ -461,10 +473,27 @@ const blocked = (s: PathState, now: number) => {
 };
 // A contract whose calls go on, or ended in the last 30 days: the same deal, or the same provider, service and price.
 // It is not proposed again. (A run from a single document has no item on the found list, so the list alone missed it.)
-export function recentRun(s: PathState, f: Found, now: number) {
-  const same = (r: Run) =>
-    r.deal === f.deal || (spokenName(r.facts).toLowerCase() === spokenName(f.facts).toLowerCase() && r.facts.service.toLowerCase() === f.facts.service.toLowerCase() && r.facts.monthly === f.facts.monthly);
-  return Object.values(s.runs).some((r) => same(r) && (r.stage === "running" || !!r.take || (r.stage === "done" && now - (r.doneAt ?? r.at) < 30 * DAY_MS)));
+// The same contract read again: the same deal, or the same provider (its name without legal forms, brackets or
+// "Magyar") and the same price each month in the same currency. The service text is too loose to compare.
+export const providerKey = (name: string) =>
+  name
+    .toLowerCase()
+    .replace(/\([^)]*\)/g, " ")
+    .replace(/\b(magyar|magyarország|hungary|zrt|nyrt|kft|bt|ltd|plc|inc|gmbh|ag|sa)\b\.?/g, " ")
+    .replace(/[^a-z0-9áéíóöőúüű]+/g, " ")
+    .trim();
+export function sameContract(a: { deal?: number; facts: ContractFacts }, b: { deal?: number; facts: ContractFacts }) {
+  if (a.deal !== undefined && a.deal === b.deal) return true;
+  const x = providerKey(a.facts.provider);
+  const y = providerKey(b.facts.provider);
+  return !!x && !!y && (x === y || x.includes(y) || y.includes(x)) && a.facts.monthly === b.facts.monthly && iso(a.facts.currency) === iso(b.facts.currency);
+}
+// The run of the same contract that counts as recent: running, waiting for its tap (24 hours), or ended, answered or
+// stopped in the last 30 days. Runs replaced by a newer one are kept in s.past for this. undefined: none.
+export function recentRun(s: PathState, f: { deal?: number; facts: ContractFacts }, now: number): (Run | Past) | undefined {
+  const fresh = (r: Run | Past) =>
+    r.stage === "running" || ("take" in r && !!r.take) || (r.stage === "asked" ? now - r.at < DAY_MS : now - (r.doneAt ?? r.at) < 30 * DAY_MS);
+  return [...Object.values(s.runs), ...(s.past ?? [])].filter((r) => sameContract(r, f) && fresh(r)).sort((a, b) => b.at - a.at)[0];
 }
 // How many calls a contract of a sent batch would get: the other providers and the own provider that have a number.
 export const callers = (owner: string, f: Found, mode: Mode, now: number) =>
@@ -713,16 +742,15 @@ export function engine(deps: Deps) {
       await deps.send(owner, [text, link ? T[l].recordings(link) : ""].filter(Boolean).join("\n"));
     }
     await next(owner, s);
+    // A run with no offer to pick is answered by itself: the contracts left in its list may come again.
+    if (r.answered) await propose(owner, await deps.load(owner));
   }
 
   // The next contract that the person approved: search, then the calls, with no second question.
   async function next(owner: string, s: PathState) {
     if (running(s)) return;
     const deal = s.queue.shift();
-    if (deal === undefined) {
-      await deps.save(owner, s);
-      return propose(owner, s);
-    }
+    if (deal === undefined) return void (await deps.save(owner, s));
     const f = s.found.find((x) => x.deal === deal);
     if (!f) return next(owner, s);
     f.state = "started";
@@ -783,7 +811,8 @@ export function engine(deps: Deps) {
       serial(owner, async () => {
         const s = await deps.load(owner);
         const old = s.runs[String(run.deal)];
-        if (old?.stage === "running") return false;
+        if (old?.stage === "running" || old?.take) return false;
+        if (old && old.stage !== "asked") s.past = [...(s.past ?? []), { deal: old.deal, facts: old.facts, stage: old.stage, at: old.at, doneAt: old.doneAt }].slice(-30);
         s.runs[String(run.deal)] = run;
         await deps.save(owner, s);
         return true;
@@ -940,11 +969,39 @@ export function engine(deps: Deps) {
         if (!f) {
           s.found.push({ deal, facts, state: "new", at: deps.now() });
           s.paused = false;
+          s.fresh = true;
         } else if (f.state === "new" || f.state === "proposed") f.facts = facts;
         s.found = s.found.slice(-50);
         await deps.save(owner, s);
       }),
-    propose: (owner: string) => serial(owner, async () => propose(owner, await deps.load(owner))),
+    // From outside the engine (after a turn, after found contracts were read): a proposal only when a found contract
+    // was added since the last one. A start, a wake or a turn about something else never sends one.
+    propose: (owner: string) =>
+      serial(owner, async () => {
+        const s = await deps.load(owner);
+        if (!s.fresh) return;
+        s.fresh = false;
+        await deps.save(owner, s);
+        await propose(owner, s);
+      }),
+    // A contract that the person sent again, while its run is recent: the one answer for it, and true. false: not recent.
+    // Its calls go on: "still in progress". Its run waits for the tap: the intro again (the caller sends it, so it
+    // returns the run). Its offers wait for an answer: the offers again. Else: when the calls were made, and the link.
+    resent: (owner: string, facts: ContractFacts) =>
+      serial(owner, async (): Promise<false | true | Run> => {
+        const s = await deps.load(owner);
+        const now = deps.now();
+        const r = recentRun(s, { facts }, now);
+        if (!r) return false;
+        const l = await deps.lang(owner);
+        const run = s.runs[String(r.deal)];
+        if (r.stage === "running" || (run && run.take)) return void (await deps.send(owner, T[l].busy(spokenName(r.facts)))), true;
+        if (r.stage === "asked" && run) return run;
+        if (run && run === r && run.offered && !run.answered) return void (await deps.showOffers(owner, run, finalOffers(run))), true;
+        const link = await deps.link(owner);
+        await deps.send(owner, T[l].alreadyCalled(spokenName(r.facts), day(r.doneAt ?? r.at, deps.tz, l), link));
+        return true;
+      }),
     // Several documents that the person sent together (batch.ts): one proposal for them now, even while a run goes on
     // or an older proposal is open (that one is replaced: its contracts go back on the list). The person asked for it.
     // Returns what was sent, for the model's thread.
@@ -979,11 +1036,19 @@ export function engine(deps: Deps) {
         if (s.proposal) for (const f of s.found) if (f.state === "proposed" && s.proposal.deals.includes(f.deal)) f.state = "new";
         s.proposal = undefined;
         s.paused = false;
+        // A contract of this batch with a recent run: one line about it, no row and no search.
+        const done: string[] = [];
+        for (const f of s.found.filter((x) => x.batch === batch)) {
+          const r = recentRun(s, f, now);
+          if (!r) continue;
+          if (f.state === "new") f.state = "declined";
+          done.push(r.stage === "running" ? t.busy(spokenName(r.facts)) : t.alreadyCalled(spokenName(r.facts), day(r.doneAt ?? r.at, deps.tz, l), link));
+        }
         const mine = s.found.filter((f) => f.batch === batch && f.state === "new" && !recentRun(s, f, now));
         const calls = mine.filter((f) => callers(owner, f, deps.mode(), now) > 0).slice(0, 8);
         const nobody = mine.filter((f) => !calls.includes(f));
         for (const f of nobody) f.state = "declined"; // nobody to call: named in the message, not a row
-        const lines = [nobody.length ? t.nobodyFor(names(nobody.map((f) => spokenName(f.facts)), l)) : "", noPrice ? t.noPrice(noPrice) : "", failed ? t.failedRead(failed) : ""].filter(Boolean);
+        const lines = [...done, nobody.length ? t.nobodyFor(names(nobody.map((f) => spokenName(f.facts)), l)) : "", noPrice ? t.noPrice(noPrice) : "", failed ? t.failedRead(failed) : ""].filter(Boolean);
         if (calls.length) {
           const text = [t.listHead, ...lines].join("\n");
           await ask(owner, s, calls, text, l, true);
