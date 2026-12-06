@@ -20,7 +20,7 @@ import { runBilling, stripeEvent, stripeOn, verifyStripe } from "./stripe.ts";
 import { mockPersona, mockTarget } from "./mock.ts";
 import { callableNumber, callMeLimit, inCallCountry } from "./numbers.ts";
 import { checkTalkCall, talkCalls } from "./talk-calls.ts";
-import { VOICES, hold, callPlaced, otherSideAnswered, billing, prices, calls, documents, dashboardLink, dashboardOwner, openLink, profile, otherSideEnded, account, isWeb, keyOf, openWebChat, callEnded, webCallEnded, turns, changeAccount, digits, disconnectGoogle, googleOn, googleToken, pickerToken, reviewPicked, meta, memoryOf, phoneOf, start, voiceAct, voiceContext, voiceTools, type Phone } from "./agent.ts";
+import { VOICES, hold, callPlaced, otherSideAnswered, tasks, billing, prices, calls, documents, dashboardLink, dashboardOwner, openLink, profile, otherSideEnded, account, isWeb, keyOf, openWebChat, callEnded, webCallEnded, turns, changeAccount, digits, disconnectGoogle, googleOn, googleToken, pickerToken, reviewPicked, meta, memoryOf, phoneOf, start, voiceAct, voiceContext, voiceTools, type Phone } from "./agent.ts";
 import { deployStatus, version } from "./deploy.ts";
 import { emailIn, googleConnectUrl, googleFinish, googleStartUrl, graph, linkOwner, metaCallReplies, metaFailures, metaMessages, metaSend, metaSigned, token, transcribe, whatsapp } from "./whatsapp.ts";
 
@@ -140,7 +140,7 @@ async function ring(brief: Brief, via: "phone" | "whatsapp" | "mock", p: Placed,
   placed.set(ref, p);
   // A call for a deal: its tasks wait for the result (agent.ts callPlaced), and a lost result is noticed.
   const forDeal = owner && deal != null && Number.isInteger(deal) && !brief.inbound ? deal : undefined;
-  if (forDeal != null) await callPlaced(owner, forDeal).catch((e) => console.error("call placed:", e));
+  if (forDeal != null) await callPlaced(owner, forDeal, Date.now(), ref).catch((e) => console.error("call placed:", e));
   const language = brief.language ?? (hungarian(brief.to) ? "Hungarian" : "English");
   const res = await fetch(`${AGENT}/dial`, {
     method: "POST",
@@ -158,7 +158,7 @@ async function ring(brief: Brief, via: "phone" | "whatsapp" | "mock", p: Placed,
   }).catch(() => null);
   if (!res?.ok) {
     placed.delete(ref);
-    if (forDeal != null) await otherSideAnswered(owner, forDeal).catch(() => {}); // no call: nothing to wait for
+    if (forDeal != null) await tasks.endedCall(ref).then(() => otherSideAnswered(owner, forDeal)).catch(() => {}); // no call: nothing to wait for
     throw new Error(`The call could not start: ${res ? (await res.text()).slice(0, 200) : "the voice agent is not reachable"}`);
   }
 }
@@ -505,6 +505,7 @@ async function voiceTool(from: string, name: string, args: any, ref: string): Pr
   const key = ref || `in-${digits(from)}`;
   // The call is over (sent by the voice agent at hang-up, whoever hung up). A call with the customer
   // goes into their chat: the agent saves what it learned and writes the next step.
+  if (name === "call_ended" || name === "call_failed") if (ref) await tasks.endedCall(ref).catch((e) => console.error("call ended:", e)); // no longer in progress
   if (name === "call_ended") {
     const outcome = outcomes.get(key);
     outcomes.delete(key);

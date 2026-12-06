@@ -319,12 +319,13 @@ export async function whatsapp(p: Record<string, string>, send: Send, phone?: Ph
   // voice/rich.ts first: taps on its buttons and lists, "deals", the demo command, the change after Edit,
   // a phone number it asked for. They are answered by code, even while the agent is busy.
   // A tap is their own act: what code answered goes to the task check like a turn of theirs (agent.ts tapped).
+  const since = Date.now(); // what changes while code handles the tap (a call it places) is not the check's to undo
   const tap = p.Reply || p.Tapped ? tapSaid(p, (await A.meta(from).catch(() => undefined))?.rich as any) : "";
   const replies: string[] = [];
   const by: Send = tap ? Object.assign((to: string, body: string, buttons?: string[]) => (replies.push(buttons?.length ? `${body} [${buttons.join(" | ")}]` : body), send(to, body, buttons)), send) : send;
   const quick = await R.first(p, by, phone).catch((e) => (console.error("rich:", e), undefined));
   if (quick === true) {
-    if (tap) void A.tapped(from, tap, replies).catch(() => {});
+    if (tap) void A.tapped(from, tap, replies, since).catch(() => {});
     return;
   }
   if (typeof quick === "string") p = { ...p, Body: quick };

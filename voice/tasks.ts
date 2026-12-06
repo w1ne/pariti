@@ -46,11 +46,18 @@ const row = (r: Record<string, unknown>): Task => ({
   updated_at: Number(r.updated_at),
 });
 
+// A call that code placed for a deal and whose end has not come: in progress for at most CALL_LIVE_MS (a call whose end
+// never came, e.g. its process stopped, counts as lost after that).
+export const CALL_LIVE_MS = 20 * 60_000;
+export type PlacedCall = { ref: string; owner: string; deal_id: number | null; provider: string; placed_at: number };
+
 export function taskStore(dir: string) {
   const db = createClient({ url: `file:${dir}/pariti.db` });
-  const ready = db.execute(
+  const ready = db.batch([
     "CREATE TABLE IF NOT EXISTS tasks (id INTEGER PRIMARY KEY AUTOINCREMENT, owner TEXT NOT NULL, what TEXT NOT NULL, status TEXT NOT NULL, deal_id INTEGER, note TEXT NOT NULL DEFAULT '', attempts INTEGER NOT NULL DEFAULT 0, next_at INTEGER NOT NULL, trust TEXT NOT NULL DEFAULT 'user', created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)",
-  );
+    // Calls in progress, kept in the file so a restart still knows them (the server's own map is in memory).
+    "CREATE TABLE IF NOT EXISTS calls_placed (ref TEXT PRIMARY KEY, owner TEXT NOT NULL, deal_id INTEGER, provider TEXT NOT NULL, placed_at INTEGER NOT NULL)",
+  ]);
   const s = {
     async add(owner: string, t: { what: string; deal_id?: number | null; note?: string; status?: TaskStatus; trust?: TaskTrust }, now = Date.now()) {
       await ready;
@@ -110,6 +117,22 @@ export function taskStore(dir: string) {
           await db.execute({ sql: "UPDATE tasks SET status = 'open', note = ?, updated_at = ? WHERE id = ? AND owner = ?", args: [`${t.note ? `${t.note} ` : ""}(Nothing reached them in that turn, so they were not asked: still open.)`.slice(0, 1000), now, id, t.owner] });
       }
     },
+    async placedCall(c: PlacedCall) {
+      await ready;
+      await db.execute({ sql: "INSERT OR REPLACE INTO calls_placed (ref, owner, deal_id, provider, placed_at) VALUES (?, ?, ?, ?, ?)", args: [c.ref, digits(c.owner), c.deal_id, c.provider, c.placed_at] });
+    },
+    async endedCall(ref: string) {
+      await ready;
+      await db.execute({ sql: "DELETE FROM calls_placed WHERE ref = ?", args: [ref] });
+    },
+    // Their calls in progress (of one deal, with deal), newest first.
+    async callsInProgress(owner: string, deal?: number | null, now = Date.now()): Promise<PlacedCall[]> {
+      await ready;
+      const { rows } = await db.execute({ sql: "SELECT * FROM calls_placed WHERE owner = ? AND placed_at > ? ORDER BY placed_at DESC", args: [digits(owner), now - CALL_LIVE_MS] });
+      return rows
+        .map((r) => ({ ref: String(r.ref), owner: String(r.owner), deal_id: r.deal_id == null ? null : Number(r.deal_id), provider: String(r.provider), placed_at: Number(r.placed_at) }))
+        .filter((c) => deal == null || c.deal_id == null || c.deal_id === deal);
+    },
     // Whose tasks are not finished: at a start, each gets its runs checked (kick).
     async owners() {
       await ready;
@@ -129,6 +152,7 @@ export function taskStore(dir: string) {
     async removeOwner(owner: string) {
       await ready;
       await db.execute({ sql: "DELETE FROM tasks WHERE owner = ?", args: [digits(owner)] });
+      await db.execute({ sql: "DELETE FROM calls_placed WHERE owner = ?", args: [digits(owner)] });
     },
   };
   return s;
@@ -189,6 +213,13 @@ export function taskFlow(store: TaskStore, d: { turn: TaskTurn; state?: (t: Task
       const t = await store.get(owner, id);
       // Resumed after an event (its own turn already ran): no turn now; open goes on after the backoff.
       if (!t || t.status !== "open" || resumeData) return settle();
+      // A call for its deal is still in progress (e.g. it outlived a restart): nothing to do but wait for its result,
+      // which opens the task again (answered); a result that never comes opens it too (lostCall).
+      const live = (await store.callsInProgress(owner, t.deal_id))[0];
+      if (live) {
+        await store.update(owner, id, { status: "waiting_other_side", note: `A call to ${live.provider} placed at ${new Date(live.placed_at).toISOString().slice(0, 16)} UTC is in progress; waiting for its result.` });
+        return settle();
+      }
       if (t.attempts >= MAX_ATTEMPTS) await store.update(owner, id, { status: "waiting_customer" });
       else await store.attempted(id);
       console.log(`task #${id} for …${owner.slice(-4)} ${t.attempts >= MAX_ATTEMPTS ? "goes to them after" : "woken, attempt"} ${Math.min(t.attempts + 1, MAX_ATTEMPTS)}`);
@@ -278,7 +309,8 @@ export const Check = z.object({
 });
 export type CheckAnswer = z.infer<typeof Check>;
 export type CheckAsk = (prompt: string) => Promise<CheckAnswer>;
-export type TurnSeen = { owner: string; person: boolean; trust: string; said: string; did: string[]; replies: string[]; deals?: string };
+// since: when the turn began (a task the turn itself changed is its decision, not the check's); tap: a tap, not words.
+export type TurnSeen = { owner: string; person: boolean; trust: string; said: string; did: string[]; replies: string[]; deals?: string; since?: number; tap?: boolean };
 
 export function checkPrompt(t: TurnSeen, open: Task[]) {
   return [
@@ -289,7 +321,7 @@ export function checkPrompt(t: TurnSeen, open: Task[]) {
     `Their deals:\n${t.deals?.trim() || "none"}`,
     `Their unfinished tasks:\n${taskLines(open) || "none"}`,
     "A request is finished only when the outcome they asked for is reached; sending a link, saving a deal or saying it will be done is not the outcome. A greeting, a question that was answered, or a piece of information is not a request.",
-    "missed: each request of theirs in what they said that is neither finished in this turn nor already among their unfinished tasks, with the deal it is about. changes: for their unfinished tasks, what they said or tapped means: go on (open), wait until they come back to it (waiting_customer), given up (dropped); and the deal of a task that has none, when it is clear.",
+    "missed: each request of theirs in what they said that is neither finished in this turn nor already among their unfinished tasks, with the deal it is about. changes: for their unfinished tasks, what they said or tapped means: go on (open), wait until they come back to it (waiting_customer), given up (dropped); and the deal of a task that has none, when it is clear. A task waiting_other_side waits for a result (a call in progress, an answer): leave it so, unless their own words ask to go on without waiting.",
   ].join("\n\n");
 }
 
@@ -302,7 +334,11 @@ export async function checkTurn(store: TaskStore, ask: CheckAsk, t: TurnSeen) {
   for (const c of a.changes) {
     const was = open.find((x) => x.id === c.id);
     if (!was) continue; // only their own unfinished tasks
-    const status = c.status && c.status !== was.status ? c.status : undefined;
+    // A task the turn itself changed (the agent's task tool, a call code placed) keeps that status: it knew more.
+    const fresh = t.since != null && was.updated_at >= t.since;
+    // What waits for the other side goes on when the result comes (answered), or when their own words ask for it: never on a tap.
+    const held = was.status === "waiting_other_side" && (t.tap || (await store.callsInProgress(t.owner, was.deal_id)).length > 0);
+    const status = c.status && c.status !== was.status && !fresh && !held ? c.status : undefined;
     const deal_id = was.deal_id == null && c.deal_id != null ? c.deal_id : undefined;
     if ((status || deal_id !== undefined) && (await store.update(t.owner, c.id, { status, deal_id }))) none.changed.push(c.id);
   }
