@@ -308,9 +308,10 @@ app.post("/meta", async (c) => {
   const b = JSON.parse(raw || "{}");
   if (toDev(b)) {
     // Testers (DEV_NUMBERS) use the shared number with the dev server: their events go there unchanged.
-    fetch(`${env("DEV_URL")}/meta`, { method: "POST", body: raw, headers: { "content-type": "application/json", "x-hub-signature-256": c.req.header("x-hub-signature-256") ?? "" }, signal: AbortSignal.timeout(5000) })
-      .then((r) => r.ok || console.error(`dev forward: ${r.status}`), (e) => console.error(`dev forward: ${e.message}`));
-    return c.body(null, 200);
+    // Meta hears "delivered" only when dev took it: while dev restarts, Meta gets a 503 and sends it again later.
+    const ok = await fetch(`${env("DEV_URL")}/meta`, { method: "POST", body: raw, headers: { "content-type": "application/json", "x-hub-signature-256": c.req.header("x-hub-signature-256") ?? "" }, signal: AbortSignal.timeout(8000) })
+      .then((r) => r.ok || (console.error(`dev forward: ${r.status}; Meta will send it again`), false), (e) => (console.error(`dev forward: ${e.message}; Meta will send it again`), false));
+    return c.body(null, ok ? 200 : 503);
   }
   // The other side answered "may Pariti call you?".
   for (const r of metaCallReplies(b)) {
