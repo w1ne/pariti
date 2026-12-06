@@ -3,6 +3,7 @@
 // Every call is run by the Pipecat voice agent (agent/bot.py): WhatsApp calls and the SIP phone line.
 
 import { randomUUID } from "node:crypto";
+import { callPolicy } from "./outbound-policy.ts";
 import { createUIMessageStream, createUIMessageStreamResponse } from "ai";
 import { pushKey, subscribe } from "./push.ts";
 import { Hono, type MiddlewareHandler } from "hono";
@@ -27,6 +28,7 @@ import { emailIn, googleConnectUrl, googleFinish, googleStartUrl, graph, linkOwn
 recordErrors(); // keeps the last error lines for /admin/pulse
 const env = (k: string, d = "") => process.env[k] || d;
 const SECRET = env("VOICE_SECRET"); // the website and the voice agent send it as x-voice-secret
+const outboundPolicy = callPolicy(env("DATA_DIR", new URL("./.data", import.meta.url).pathname));
 const AGENT = env("AGENT_URL", "http://127.0.0.1:8788"); // the voice agent
 const SIP = !!env("SIP_USER"); // our own phone line (Zadarma)
 const DAILY = !!env("DAILY_API_KEY"); // our number at Daily (daily.co)
@@ -65,7 +67,7 @@ const opening = (b: Brief) =>
   `Speak only ${b.language ?? "English"} for the whole call. If the caller answers in another language, keep answering in ${b.language ?? "English"}: never switch and never mix languages.`;
 
 function instructions(b: Brief) {
-  return [instructionsFor(b), recorded(b)].filter(Boolean).join("\n");
+  return [instructionsFor(b), recorded(b), "Mandatory: identify yourself as Pariti, an automated representative, never as the customer. Do not invent offers, amounts, authority, hardship or facts. Ask rather than assert anything unverified. No threats, harassment or misleading statements. If the recipient asks to stop or not be called again, end the conversation and report their request."].filter(Boolean).join("\n");
 }
 function instructionsFor(b: Brief) {
   if (b.inbound && b.context)
@@ -128,11 +130,12 @@ const OUTCOME = {
 type Placed = { report: (text: string, outcome?: any) => void; customer?: boolean }; // outcome: report_outcome's arguments
 const placed = new Map<string, Placed>();
 const reported = new Set<string>(); // negotiation calls whose outcome was already reported
-const asked = new Map<string, { brief: Brief; p: Placed }>(); // WhatsApp: their number -> the call waiting for their yes
+const asked = new Map<string, { brief: Brief; p: Placed; owner: string; at: number }>(); // WhatsApp: their number -> the call waiting for their yes
 const summaries = new Map<string, string>(); // a customer call's report_outcome summary, until the call ends
 const outcomes = new Map<string, any>(); // every call's report_outcome arguments, until the call ends (kept with its record)
 
 async function ring(brief: Brief, via: "phone" | "whatsapp" | "mock", p: Placed, owner = "", mock?: { provider: string; instructions: string }, deal?: number) {
+  if (via !== "mock") await outboundPolicy.reserve(brief.to, owner || digits(brief.to));
   // A negotiation call carries its customer (and its deal, when known) in the ref, so its result still reaches them
   // after a restart and its record is stored with the deal (calls.ts dealOf).
   // A call of a price run also carries its tag, so its result reaches the run after a restart (voiceTool).
@@ -166,7 +169,7 @@ async function ring(brief: Brief, via: "phone" | "whatsapp" | "mock", p: Placed,
 
 const lastRung = new Map<string, number>(); // when each person was last called on WhatsApp
 // WhatsApp lets a business call only people who agreed to it: ring them if they did, otherwise ask them.
-async function viaWhatsapp(brief: Brief, p: Placed): Promise<string> {
+async function viaWhatsapp(brief: Brief, p: Placed, owner = digits(brief.to)): Promise<string> {
   if (!env("META_PHONE_ID")) throw new Error("Calls are not set up on this server: no phone line and no WhatsApp number.");
   const to = digits(brief.to);
   // One call at a time: a second call while the first rings makes WhatsApp drop both.
@@ -175,18 +178,19 @@ async function viaWhatsapp(brief: Brief, p: Placed): Promise<string> {
   if (may?.actions?.find((a: any) => a.action_name === "start_call")?.can_perform_action) {
     asked.delete(to); // an earlier "may we call?" must not start a second call when they tap allow
     lastRung.set(to, Date.now());
-    await ring(brief, "whatsapp", p);
+    await ring(brief, "whatsapp", p, owner);
     return "The WhatsApp call is being placed.";
   }
   const text = brief.inbound
     ? "Pariti, your AI agent, would like to call you here on WhatsApp for a short call about your bills and contracts."
     : `${brief.customer} asked Pariti, an AI assistant, to talk to you about: ${brief.job} May it call you here on WhatsApp?`;
+  await outboundPolicy.reserve(brief.to, owner);
   try {
     await graph("messages", { recipient_type: "individual", to, type: "interactive", interactive: { type: "call_permission_request", action: { name: "call_permission_request" }, body: { text } } });
   } catch (e) {
     return `Not called. WhatsApp only lets us ask for a call after the person wrote to this number in the last 24 hours (${e instanceof Error ? e.message : "refused"}).`;
   }
-  asked.set(to, { brief, p });
+  asked.set(to, { brief, p, owner, at: Date.now() });
   return "A call request was sent on WhatsApp. The call starts by itself when they tap allow.";
 }
 
@@ -242,7 +246,7 @@ const phone: Phone = {
       await ring(b, "phone", p, b.for, undefined, b.deal);
       return "The call is being placed from our number. The customer gets the result when it ends.";
     }
-    return viaWhatsapp(b, p);
+    return viaWhatsapp(b, p, b.for || digits(b.to));
   },
 };
 await testLockReady; // the owner's last switch of the test lock, before any call can be placed
@@ -327,9 +331,10 @@ app.post("/meta", async (c) => {
     const o = asked.get(r.from);
     if (!o) continue;
     asked.delete(r.from);
+    if (Date.now() - o.at > 15 * 60_000) continue;
     if (r.yes && Date.now() - (lastRung.get(r.from) ?? 0) < 90_000) continue; // already called them meanwhile
     if (r.yes) lastRung.set(r.from, Date.now());
-    if (r.yes) ring(o.brief, "whatsapp", o.p).catch((e) => o.p.report(e instanceof Error ? e.message : "The call could not start."));
+    if (r.yes) ring(o.brief, "whatsapp", o.p, o.owner).catch((e) => o.p.report(e instanceof Error ? e.message : "The call could not start."));
     else o.p.report("They declined the call on WhatsApp.");
   }
   metaFailures(b); // a message Meta could not deliver, e.g. outside the 24-hour window
@@ -674,6 +679,7 @@ app.post("/call-me", async (c) => {
   const to = linked ? `+${linked}` : typed!;
   const by = b.by ? await known(b.by) : null;
   const theirs = !!linked || by === digits(to);
+  if (!theirs) return c.json({ error: "Verify and link your own number before requesting a callback." }, 403);
   const now = Date.now();
   while (rang.length && now - rang[0].at > 86400_000) rang.shift();
   const limit = callMeLimit(rang, to, now);
