@@ -16,6 +16,7 @@ const ORIGIN = "https://pariti.co";
 
 /** Title, description, social tags and the links to the other languages of a home page. */
 export function homeMetadata(site: Site): Metadata {
+  const image = { url: ORIGIN + "/social-preview.png", width: 1200, height: 630, alt: "Pariti — Your bills. A better deal." };
   return {
     title: site.meta.title,
     description: site.meta.description,
@@ -24,8 +25,8 @@ export function homeMetadata(site: Site): Metadata {
       canonical: ORIGIN + homeOf(site.lang),
       languages: { ...Object.fromEntries(Object.keys(LOCALES).map((l) => [l, ORIGIN + homeOf(l)])), "x-default": ORIGIN + "/" },
     },
-    openGraph: { title: site.meta.title, description: site.meta.ogDescription, type: "website", locale: site.lang },
-    twitter: { card: "summary" },
+    openGraph: { title: site.meta.title, description: site.meta.ogDescription, type: "website", locale: site.lang, siteName: "Pariti", url: ORIGIN + homeOf(site.lang), images: [image] },
+    twitter: { card: "summary_large_image", title: site.meta.title, description: site.meta.ogDescription, images: [image.url] },
   };
 }
 
