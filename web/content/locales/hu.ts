@@ -199,9 +199,9 @@ const hu: Site = {
     id: "business",
     eyebrow: "Pariti cégeknek",
     title: "A céged számláit is lealkudjuk.",
-    text: "A kisvállalkozások a mobilvonalaikért és az irodai internetért olyan szerződések alapján fizetnek, amelyekkel senkinek nincs ideje foglalkozni. A Pariti elolvassa őket, figyeli a megújítási határidőket, és tárgyal a szolgáltatóval meg a riválisaival, ugyanúgy, mint a magánszemélyeknél.",
+    text: "A kisvállalkozások az áramért és a gázért, a kártyás fizetésért, a szoftver-előfizetésekért, a mobilvonalakért és az irodai internetért olyan szerződések alapján fizetnek, amelyekkel senkinek nincs ideje foglalkozni. A Pariti elolvassa őket, figyeli a megújítási határidőket, és tárgyal a szolgáltatóval meg a riválisaival, ugyanúgy, mint a magánszemélyeknél. A biztosításokat és a lízingszerződéseket is figyeljük, hogy egy megújítást se késs le.",
     cards: [
-      { icon: "smartphone", title: "Minden vonal egyszerre", text: "Küldd el az összes mobilvonalad és az irodai internet számláit. Együtt alkudunk rájuk, így erősebb a pozíciód." },
+      { icon: "handshake", title: "Minden szerződés egyszerre", text: "Küldd el az energia, a kártyás fizetés, a szoftverek, a mobil és az internet számláit. Együtt alkudunk rájuk, így erősebb a pozíciód." },
       { icon: "calendar-days", title: "Egy megújítás sem marad le", text: "Követjük minden szerződés lejáratát és felmondási idejét, és még azelőtt elkezdjük, hogy rosszabb feltételekkel megújulna." },
       { icon: "users", title: "Csoportban erősebbek", text: "Az ugyanannál a szolgáltatónál megújító cégeket egyetlen nagyobb kéréssé fogjuk össze." },
     ] as { icon: IconName; title: string; text: string }[],

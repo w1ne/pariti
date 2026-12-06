@@ -197,9 +197,9 @@ const fr: Site = {
     id: "business",
     eyebrow: "Pariti pour les entreprises",
     title: "Les factures de ton entreprise, négociées aussi.",
-    text: "Les petites entreprises paient leurs lignes mobiles et leur internet de bureau avec des contrats que personne n’a le temps de revoir. Pariti les lit, suit les dates de renouvellement et négocie avec l’opérateur et ses concurrents, comme pour les particuliers.",
+    text: "Les petites entreprises paient l’énergie, l’encaissement par carte, les abonnements logiciels, les lignes mobiles et l’internet de bureau avec des contrats que personne n’a le temps de revoir. Pariti les lit, suit les dates de renouvellement et négocie avec le fournisseur et ses concurrents, comme pour les particuliers. Les assurances et les contrats de location sont suivis pour que tu ne rates aucun renouvellement.",
     cards: [
-      { icon: "smartphone", title: "Toutes les lignes d’un coup", text: "Envoie les factures de toutes tes lignes mobiles et de ton internet de bureau. On les négocie ensemble, ce qui te donne plus de poids." },
+      { icon: "handshake", title: "Tous les contrats d’un coup", text: "Envoie les factures d’énergie, d’encaissement par carte, de logiciels, de mobiles et d’internet. On les négocie ensemble, ce qui te donne plus de poids." },
       { icon: "calendar-days", title: "Aucun renouvellement oublié", text: "On suit la date de fin et le préavis de chaque contrat, et on s’y prend avant qu’il ne se renouvelle à de moins bonnes conditions." },
       { icon: "users", title: "Plus fort en groupe", text: "On regroupe les entreprises qui renouvellent chez le même opérateur en une seule demande, plus forte." },
     ] as { icon: IconName; title: string; text: string }[],
