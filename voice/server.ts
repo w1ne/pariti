@@ -20,9 +20,9 @@ import { runBilling, stripeEvent, stripeOn, verifyStripe } from "./stripe.ts";
 import { mockPersona, mockTarget } from "./mock.ts";
 import { callableNumber, callMeLimit, inCallCountry } from "./numbers.ts";
 import { checkTalkCall, talkCalls } from "./talk-calls.ts";
-import { VOICES, billing, prices, calls, documents, dashboardOwner, openLink, profile, otherSideEnded, account, isWeb, keyOf, openWebChat, callEnded, webCallEnded, turns, changeAccount, digits, disconnectGoogle, googleOn, googleToken, pickerToken, reviewPicked, meta, memoryOf, phoneOf, start, voiceAct, voiceContext, voiceTools, type Phone } from "./agent.ts";
+import { VOICES, billing, prices, calls, documents, dashboardLink, dashboardOwner, openLink, profile, otherSideEnded, account, isWeb, keyOf, openWebChat, callEnded, webCallEnded, turns, changeAccount, digits, disconnectGoogle, googleOn, googleToken, pickerToken, reviewPicked, meta, memoryOf, phoneOf, start, voiceAct, voiceContext, voiceTools, type Phone } from "./agent.ts";
 import { deployStatus, version } from "./deploy.ts";
-import { emailIn, googleConnectUrl, googleFinish, googleStartUrl, graph, linkOwner, metaCallReplies, metaFailures, metaMessages, metaSend, metaSigned, sendFile, token, transcribe, whatsapp } from "./whatsapp.ts";
+import { emailIn, googleConnectUrl, googleFinish, googleStartUrl, graph, linkOwner, metaCallReplies, metaFailures, metaMessages, metaSend, metaSigned, token, transcribe, whatsapp } from "./whatsapp.ts";
 
 recordErrors(); // keeps the last error lines for /admin/pulse
 const env = (k: string, d = "") => process.env[k] || d;
@@ -592,20 +592,12 @@ async function fillTranscript(c: Call) {
   await calls.setTranscript(c.id, text);
   return { ...c, transcript: text };
 }
-// A negotiation call's recording and transcript go to the customer in WhatsApp, each as its own message.
+// A negotiation call's recording and transcript stay on the dashboard (inside its deal): the customer gets one short
+// message with the link, not the files in the chat.
 async function sendCallFiles(c: Call) {
   if (c.kind !== "negotiation" || isWeb(c.owner) || c.duration_s < 3) return;
   const who = ((await profile(c.owner)).deals ?? []).find((d) => d.otherPhone && digits(d.otherPhone) === c.counterpart)?.other ?? `+${c.counterpart}`;
-  const audio = await calls.audio(c.id, c.owner);
-  if (audio) {
-    const ogg = audio.type === "audio/ogg";
-    await sendFile(c.owner, { data: audio.data, mime: audio.type, name: `call.${c.audio_path.split(".").pop()}`, kind: ogg ? "audio" : "document", caption: `Recording of the call with ${who}` });
-  }
-  if (!c.transcript.trim()) return;
-  const when = new Date(c.started_at).toISOString().slice(0, 16).replace("T", " ");
-  const text = `Call with ${who}, ${when} UTC, ${Math.round(c.duration_s / 60) || 1} min\n${c.summary ? `Summary: ${c.summary}\n` : ""}\n${c.transcript.trim()}\n`;
-  const name = `call-${who.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "pariti"}-${when.slice(0, 10)}.txt`;
-  await sendFile(c.owner, { data: Buffer.from(text), mime: "text/plain", name, kind: "document", caption: `Transcript of the call with ${who}` });
+  await metaSend(c.owner, `Recording and transcript of the call with ${who}: ${await dashboardLink(c.owner)}`);
 }
 // A call's audio, for its owner only (the website's route has checked the Clerk sign-in).
 app.get("/account/calls/:id/audio", async (c) => {

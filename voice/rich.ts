@@ -839,7 +839,7 @@ export type TapCtx = {
   mail?(m: EmailIn, deal?: number): Promise<{ id: string; threadId: string }>; // sends from their Gmail (agent.ts) after their tap on that exact email, and tells them
   agent(note: string): Promise<unknown>; // wake the agent with a note, if it is free
   // Places a call to the other side (Phone.callOtherSide in server.ts); absent where calls are not possible.
-  call?: (brief: { to: string; customer: string; job: string; asks: string[]; deal?: number; anyNumber?: boolean }, report: (text: string, outcome?: any) => void) => Promise<string>;
+  call?: (brief: { to: string; customer: string; job: string; asks: string[]; for?: string; deal?: number; anyNumber?: boolean }, report: (text: string, outcome?: any) => void) => Promise<string>;
   phone?: Phone;
   // Saves the tap's state now and leaves the rest to other code (a price run), which may write the state itself.
   // After it, the tap must not change c.state.
@@ -999,7 +999,7 @@ export async function tap(id: string, c: TapCtx): Promise<boolean | string> {
     try {
       // Its result comes back later: with several offers, as the offers card and a choice.
       // The result comes much later: it works on fresh state from storage, not on this tap's.
-      result = await c.call({ to, customer: p.customer, job: brief.job, asks: brief.asks, deal: d.id, anyNumber: true }, (text, outcome) =>
+      result = await c.call({ to, customer: p.customer, job: brief.job, asks: brief.asks, for: c.from.replace(/\D/g, ""), deal: d.id, anyNumber: true }, (text, outcome) =>
         void reportedCall(c.from, d.id, text, outcome, c.send, c.phone).catch((e) => console.error("call result:", e)),
       );
     } catch (e) {
