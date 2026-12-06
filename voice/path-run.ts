@@ -94,10 +94,11 @@ async function keepOnDeal(owner: string, deal: number, offers: Offer[]) {
   const all = await A.dealsOf(owner);
   const d = all.find((x) => x.id === deal);
   if (!d) return;
+  const test = runMode() !== "real" || !!(await A.redirects.of(owner)); // a test, mock or demo call
   d.offers = offers.map((o) => ({
     label: o.plan ? `${o.company}: ${o.plan}` : o.company,
     company: o.company, // the company that made the offer: the price table files it there (prices.ts dealRows)
-    ...(runMode() !== "real" && { test: true }), // a test or mock call: kept on the deal, never a price in the table
+    ...(test && { test: true }), // a test, mock or demo call: kept on the deal, never a price in the table
     amount: o.monthly,
     lockInMonths: o.loyaltyMonths ? o.loyaltyMonths : null,
     permanent: !(o.discountMonths && o.afterDiscount !== undefined && o.afterDiscount !== o.monthly),

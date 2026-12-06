@@ -20,7 +20,7 @@ import { runBilling, stripeEvent, stripeOn, verifyStripe } from "./stripe.ts";
 import { mockPersona, mockTarget } from "./mock.ts";
 import { callableNumber, callMeLimit, inCallCountry } from "./numbers.ts";
 import { checkTalkCall, talkCalls } from "./talk-calls.ts";
-import { VOICES, hold, callPlaced, otherSideAnswered, tasks, billing, prices, calls, documents, dashboardLink, dashboardOwner, openLink, profile, otherSideEnded, account, isWeb, keyOf, openWebChat, callEnded, webCallEnded, turns, changeAccount, digits, disconnectGoogle, googleOn, googleToken, pickerToken, reviewPicked, meta, memoryOf, phoneOf, start, voiceAct, voiceContext, voiceTools, type Phone } from "./agent.ts";
+import { VOICES, hold, callPlaced, otherSideAnswered, tasks, billing, prices, calls, documents, dashboardLink, dashboardOwner, openLink, profile, redirects, otherSideEnded, account, isWeb, keyOf, openWebChat, callEnded, webCallEnded, turns, changeAccount, digits, disconnectGoogle, googleOn, googleToken, pickerToken, reviewPicked, meta, memoryOf, phoneOf, start, voiceAct, voiceContext, voiceTools, type Phone } from "./agent.ts";
 import { deployStatus, version } from "./deploy.ts";
 import { emailIn, googleConnectUrl, googleFinish, googleStartUrl, graph, linkOwner, metaCallReplies, metaFailures, metaMessages, metaSend, metaSigned, token, transcribe, whatsapp } from "./whatsapp.ts";
 
@@ -220,14 +220,19 @@ const phone: Phone = {
     // Test lock: until we call real businesses, every negotiation call rings one of our own test phones instead.
     // NEGOTIATION_TEST_NUMBERS=off lifts it.
     // A call that the person approved with a tap (anyNumber) may ring any number: the tap's code already refused premium-rate numbers and limits calls.
-    if (!b.anyNumber && TEST_LOCK && !TEST_PHONES.includes(digits(b.to)) && !mockTarget(b.to)) {
+    // A demo redirect from /admin (redirects.ts): this person's calls ring that number, also past the lock and the mock.
+    const demo = b.for ? await redirects.of(b.for) : null;
+    if (demo) {
+      console.log(`negotiation call to …${digits(b.to).slice(-4)} redirected (demo) to …${digits(demo).slice(-4)}`);
+      b = { ...b, to: demo };
+    } else if (!b.anyNumber && TEST_LOCK && !TEST_PHONES.includes(digits(b.to)) && !mockTarget(b.to)) {
       if (!TEST_PHONES.length) return "Not called: calls to businesses are switched off on this server for now (no test phone is set). Tell the customer, and offer to write to them instead.";
       console.log(`negotiation call to …${digits(b.to).slice(-4)} redirected to test phone …${TEST_PHONES[0].slice(-4)}`);
       b = { ...b, to: "+" + TEST_PHONES[0] };
     }
     const p = { report };
     // Tests: a pretend provider in a Daily room instead of the phone (mock.ts). Never on unless the env says so.
-    if (mockTarget(b.to)) {
+    if (!demo && mockTarget(b.to)) {
       const provider = await providerOf({ ...b, to: asked });
       const language = b.language ?? (hungarian(b.to) ? "Hungarian" : "English"); // as ring() picks it
       await ring(b, "mock", p, b.for, { provider, instructions: mockPersona(provider, language) }, b.deal);
@@ -710,6 +715,14 @@ app.get("/health", async (c) => {
 
 // The owner's pulse for the website's /admin page (the site has checked who is signed in).
 app.get("/admin/pulse", async (c) => c.json({ ...(await cachedPulse(process.env, () => calls.since(Date.now() - 7 * 86400_000), () => calls.chats())), billing: await billingPulse(), prices: await prices.pulse(), deploy: await deployStatus() }));
+// Demo redirects (redirects.ts) for the /admin page: list, set { owner, number }, remove { owner }.
+app.get("/admin/redirects", async (c) => c.json({ list: await redirects.list() }));
+app.post("/admin/redirects", async (c) => {
+  const b = await body(c);
+  if (b.remove) return await redirects.remove(String(b.remove)), c.json({ ok: true });
+  const error = await redirects.set(String(b.owner ?? ""), String(b.number ?? ""));
+  return error ? c.json({ error }, 400) : c.json({ ok: true });
+});
 // Savings and fees (billing.ts): also under /admin/billing on its own.
 const billingPulse = async () => ({ ...(await billing.summary()), stripe: stripeOn() ? (/^[sr]k_live_/.test(process.env.STRIPE_SECRET_KEY!) ? "live" : "test") : "off", webhook: !!process.env.STRIPE_WEBHOOK_SECRET });
 app.get("/admin/billing", async (c) => c.json({ ...(await billingPulse()), list: await billing.charges() }));

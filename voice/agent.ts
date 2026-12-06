@@ -28,6 +28,7 @@ import { money, termValue, won, type Audit, type ContractFacts, type Extraction,
 import { offerNumbers, type Acceptance, type Negotiation } from "../web/lib/negotiator.ts";
 import { priceStore, lines as priceLines } from "./prices.ts";
 import { testPhones } from "./numbers.ts";
+import { redirectStore } from "./redirects.ts";
 import type { Lang } from "./language.ts";
 import { mayFindPrice, startsCalls, type PathState } from "./path.ts";
 import * as P from "./path-run.ts";
@@ -99,6 +100,7 @@ export const calls = callStore(DATA); // every call's record and audio (calls.ts
 export const documents = documentStore(DATA); // documents the agent wrote for a deal (documents.ts)
 export const billing = billingStore(DATA); // fee plans and charges (billing.ts)
 export const tasks = taskStore(DATA); // requests not finished in one turn, woken by their workflow until done (tasks.ts)
+export const redirects = redirectStore(DATA); // demo redirects from /admin (redirects.ts)
 export const prices = priceStore(DATA); // anonymised prices, the benchmark for the next negotiation (prices.ts)
 const google = createGoogleGenerativeAI({ apiKey: env("GEMINI_API_KEY") });
 // Mastra Memory: the last 30 messages, working memory (the Profile) per person across chat, calls and email,
@@ -138,8 +140,8 @@ export async function profile(from: string): Promise<Profile> {
 async function saveProfile(from: string, p: Profile) {
   await thread(from);
   await memory.updateWorkingMemory({ ...where(from), workingMemory: JSON.stringify(p) });
-  // Each price once (prices.ts dedupes). The team's test phones make test deals: their prices are not real.
-  if (!testPhones().includes(from.replace(/\D/g, "")))
+  // Each price once (prices.ts dedupes). The team's test phones and demo redirects make test deals: their prices are not real.
+  if (!testPhones().includes(from.replace(/\D/g, "")) && !(await redirects.of(from)))
     for (const d of p.deals ?? []) await prices.recordDeal(d).catch((e) => console.error("prices:", e.message));
 }
 // Their deals, and saving them back (voice/rich.ts: taps, approvals, the demo command).

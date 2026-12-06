@@ -1,7 +1,8 @@
 // The owner's pulse: which line places calls, whether it works, how much money is left. Server-rendered,
 // nothing is sent to the browser but the finished page. Not a link anywhere; everyone but the owner gets a 404.
 import { auth, currentUser } from "@clerk/nextjs/server";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
+import { revalidatePath } from "next/cache";
 import { isAdmin } from "@/lib/admin";
 import { clerkServerOn } from "@/lib/clerk";
 import { callAgent } from "@/lib/agent";
@@ -20,15 +21,33 @@ const Part = ({ r, render }: { r: { value?: any; error?: string }; render: (v: a
 const Days = ({ label, d }: { label: string; d?: { date: string; n: number }[] }) =>
   d ? <p>{label}: {d.map((x) => `${x.date.slice(5)} ${x.n}`).join(" · ")}</p> : null;
 
-export default async function Admin() {
+// The owner only, else a 404: for the page and for each form below (a form's action can be posted to directly).
+async function adminOnly() {
   if (!clerkServerOn() || !(await auth()).userId) notFound();
   const u = await currentUser();
   const github = (u?.externalAccounts ?? []).filter((a) => a.provider.includes("github")).map((a) => a.username ?? "");
   const emails = (u?.emailAddresses ?? []).map((e) => ({ address: e.emailAddress, verified: e.verification?.status === "verified" }));
   if (!isAdmin({ emails, github })) notFound();
+}
 
-  const res = await callAgent("/admin/pulse");
+// Demo redirects (voice/redirects.ts): set or remove; an error comes back in the address.
+async function setRedirect(f: FormData) {
+  "use server";
+  await adminOnly();
+  const remove = f.get("remove");
+  const res = await callAgent("/admin/redirects", { method: "POST", body: JSON.stringify(remove ? { remove } : { owner: f.get("owner"), number: f.get("number") }) });
+  const r: any = await res.json();
+  revalidatePath("/admin");
+  redirect(r.error ? `/admin?redirectError=${encodeURIComponent(r.error)}` : "/admin");
+}
+
+export default async function Admin({ searchParams }: { searchParams: Promise<{ redirectError?: string }> }) {
+  await adminOnly();
+  const { redirectError } = await searchParams;
+
+  const [res, rd] = await Promise.all([callAgent("/admin/pulse"), callAgent("/admin/redirects")]);
   const p: any = await res.json();
+  const redirects: { owner: string; number: string; at: number }[] = rd.ok ? ((await rd.json()) as any).list : [];
   if (!res.ok) return <main className="page py-10">Pulse failed: {p.error ?? res.status}</main>;
 
   return (
@@ -61,6 +80,23 @@ export default async function Admin() {
           {p.deploy.error && <p className="text-muted">GitHub: {p.deploy.error}</p>}
         </section>
       )}
+
+      <section>
+        <h2 className="font-semibold">Demo redirects</h2>
+        <p className="text-muted">Every call Pariti places to a business for this user rings this number instead. Their prices stay out of the price table.</p>
+        {redirects.map((r) => (
+          <form key={r.owner} action={setRedirect} className="py-1">
+            +{r.owner} → {r.number} <span className="text-muted">since {ago(r.at)}</span>{" "}
+            <button name="remove" value={r.owner} className="underline">remove</button>
+          </form>
+        ))}
+        <form action={setRedirect} className="flex flex-wrap gap-2 py-2">
+          <input name="owner" required placeholder="User's phone, +36 20 123 4567" className="border px-2 py-1" />
+          <input name="number" required placeholder="Ring instead, +36 30 765 4321" className="border px-2 py-1" />
+          <button className="border px-3 py-1">Set</button>
+        </form>
+        {redirectError && <p className="text-red-600">{redirectError}</p>}
+      </section>
 
       <section>
         <h2 className="font-semibold">Lines</h2>
