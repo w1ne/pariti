@@ -13,6 +13,7 @@ import { createStep, createWorkflow } from "@mastra/core/workflows";
 import { LibSQLStore, LibSQLVector } from "@mastra/libsql";
 import { linkStore } from "./links.ts";
 import { callStore } from "./calls.ts";
+import { taskStore, taskLines, runDue, TASK_STATUSES } from "./tasks.ts";
 import { documentStore, renderPdf } from "./documents.ts";
 import { billingStore, feeTerms, plan as feePlan, roundMoney } from "./billing.ts";
 import { checkoutLink, deleteCustomer } from "./stripe.ts";
@@ -96,6 +97,7 @@ const storage = new LibSQLStore({ id: "pariti", url: `file:${DATA}/pariti.db` })
 export const calls = callStore(DATA); // every call's record and audio (calls.ts)
 export const documents = documentStore(DATA); // documents the agent wrote for a deal (documents.ts)
 export const billing = billingStore(DATA); // fee plans and charges (billing.ts)
+export const tasks = taskStore(DATA); // requests not finished in one turn, woken until done (tasks.ts)
 export const prices = priceStore(DATA); // anonymised prices, the benchmark for the next negotiation (prices.ts)
 const google = createGoogleGenerativeAI({ apiKey: env("GEMINI_API_KEY") });
 // Mastra Memory: the last 30 messages, working memory (the Profile) per person across chat, calls and email,
@@ -503,6 +505,28 @@ const followUpTool = createTool({
   execute: async (a, c) => schedule(who(c).from, a.in_hours, a.why, a.deal_id),
 });
 
+const taskTool = createTool({
+  id: "task",
+  description: "Keep a request of theirs open until it is done. Open one (give what) for every request you cannot finish in this turn; you are woken to go on with it until it is done. Update one (give id): status, and a note of where it stands. Their tasks that are not finished are listed in your instructions.",
+  inputSchema: z.object({
+    id: z.number().optional().describe("The task's number, to update it. Leave out to open a new one."),
+    what: z.string().optional().describe("For a new task: their request, in their words."),
+    status: z.enum(TASK_STATUSES).optional().describe("open: you go on with it. waiting_customer: they must answer or act. waiting_other_side: the other side must answer (plan a follow_up to check). done: the outcome they asked for is reached. dropped: they gave it up."),
+    note: z.string().optional().describe("Where it stands and what the next step is, in one sentence."),
+    deal_id: z.number().optional().describe("The deal it is about, if any."),
+  }),
+  execute: async (a, c) => {
+    const { from, trust } = who(c);
+    if (a.id == null) {
+      if (!a.what?.trim()) return "Not saved: a new task needs what, their request in their words.";
+      const t = await tasks.add(from, { what: a.what, note: a.note, deal_id: a.deal_id, status: a.status, trust: trust === "untrusted" ? "untrusted" : "user" });
+      return `Task #${t.id} is ${t.status}.`;
+    }
+    const t = await tasks.update(from, a.id, { status: a.status, note: a.note, deal_id: a.deal_id });
+    return t ? `Task #${t.id} is ${t.status}.` : `No task #${a.id}.`;
+  },
+});
+
 const checkDocument = createTool({
   id: "check_document",
   description:
@@ -875,7 +899,7 @@ const sendDocument = createTool({
 });
 
 const { draft_email: _draftEmail, ...RICH_BASE } = R.RICH_TOOLS; // the agent sends with send_email instead
-const TOOLS = { saveDocument, sendDocument, webSearchTool, openLinkTool, sendDashboardLink, askWithButtons, connectGoogle, trackDeal, recordPrice, priceBenchmarks, recordWin, followUpTool, checkDocument, find_better_price: findBetterPrice, messageForOtherSide, readTheirReply, callCustomer, ...RICH_BASE };
+const TOOLS = { saveDocument, sendDocument, webSearchTool, openLinkTool, sendDashboardLink, askWithButtons, connectGoogle, trackDeal, recordPrice, priceBenchmarks, recordWin, followUpTool, taskTool, checkDocument, find_better_price: findBetterPrice, messageForOtherSide, readTheirReply, callCustomer, ...RICH_BASE };
 
 // The tools of one turn: by what they connected, and by who started the turn (Trust).
 const OUTSIDE = new Set(["send_email", "call_customer", "find_better_price"]);
@@ -907,6 +931,7 @@ Someone you know: greet them by name, pick up where you left off, and bring one 
 
 You work like a personal agent who keeps coming back, not a one-off checker:
 - Every contract, bill or quote you hear about goes on their list with track_deal, and you keep its status current: found, checking, waiting_for_them, negotiating, agreed (only with the other side's confirming words as evidence), no_deal, dropped.
+- Every request of theirs that you cannot finish in this turn becomes a task (task tool), in their words, before the turn ends. A task is done only when the outcome they asked for is reached, or they drop it; sending a link or updating a deal is a step, not the outcome. waiting_customer and waiting_other_side say who must act next. An open task wakes you again until it is done: then do its next step with your tools.
 - After each step, plan the next one with follow_up: check back a day after a message went to the other side, remind them a month before a renewal, ask how a call went. Then do it when you are woken. A deal that is not agreed, no_deal or dropped always has a follow-up.
 
 You act through your tools. Decide yourself which to use; do not ask permission for reading or checking. Ask first only before phoning anyone or sending anything outside this chat.
@@ -956,7 +981,8 @@ const agent = new Agent({
     const from = (requestContext.get("who") as Who | undefined)?.from ?? "";
     const gmail = from && (await G.hasGmail(digits(from)).catch(() => false));
     const google = from && (await G.connected(digits(from)).catch(() => false)) ? `Their Google is connected (Drive files they chose${gmail ? "; Gmail: Pariti looks for bills in their email by itself, and you can use gmail_search, gmail_read and gmail_attachment" : "; not Gmail yet: you may offer to find bills in their Gmail with connect_google gmail true, once"}): look at their chosen files yourself, do not ask them what they have.` : "Their Google is not connected yet.";
-    return `${SYSTEM}${isWeb(from) ? WEB_NOTE : ""}\n\nNow: ${new Date().toISOString().slice(0, 16)} UTC. Their time zone is ${env("GOOGLE_TZ", "Europe/Budapest")} unless they say otherwise.\n${google}`;
+    const open = from ? await tasks.list(from).catch(() => []) : [];
+    return `${SYSTEM}${isWeb(from) ? WEB_NOTE : ""}\n\nNow: ${new Date().toISOString().slice(0, 16)} UTC. Their time zone is ${env("GOOGLE_TZ", "Europe/Budapest")} unless they say otherwise.\n${google}\n${open.length ? `Their tasks that are not finished:\n${taskLines(open)}` : "They have no unfinished tasks."}`;
   },
   model: google(env("GEMINI_TEXT_MODEL", "gemini-flash-latest")),
   memory,
@@ -1079,6 +1105,8 @@ export async function start(send: Send, phone?: Phone) {
   mastra.restartAllActiveWorkflowRuns().catch((e) => console.error("restart workflow runs:", e));
   // A price run that waits on a deferred job gets a step soon after a start: a call placed before the restart is lost
   // and is dialed again (path.ts LOST_AFTER_MS), without waiting for the job's own time.
+  // Open tasks: every minute, the due ones wake the agent (tasks.ts). A task keeps the trust of the turn that opened it.
+  setInterval(() => void runDue(tasks, { turn: (o, text, trust) => turn(o, text, io!.send, io?.phone, trust), busy }).catch((e) => console.error("tasks:", e instanceof Error ? e.message : e)), 60_000).unref();
   setTimeout(() => void wakePaths().catch((e) => console.error("wake price runs:", e instanceof Error ? e.message : e)), 100_000);
 }
 
@@ -1141,7 +1169,7 @@ async function think(from: string, text: string, send: Send, phone?: Phone, trus
 
 // --- What the settings page and the voice agent see. ---
 export async function account(from: string) {
-  const [p, m, next, fees] = await Promise.all([profile(from), meta(from), pending(from), billing.view(digits(from))]);
+  const [p, m, next, fees, open] = await Promise.all([profile(from), meta(from), pending(from), billing.view(digits(from)), tasks.list(from)]);
   const { messages } = await memory.recall({ threadId: threadOf(from), perPage: 60 }).catch(() => ({ messages: [] as any[] }));
   const docs = await documents.list(from);
   return {
@@ -1158,6 +1186,8 @@ export async function account(from: string) {
     // What Pariti charges: the terms, the saving per deal (in deals[].fee) and every charge.
     billing: { ...fees, terms: feeTerms() },
     checkIn: next.find((x) => x.weekly)?.at ?? null,
+    // What Pariti is still doing for them, or waits for (tasks.ts), oldest first.
+    tasks: open.map(({ id, what, status, deal_id, note, updated_at }) => ({ id, what, status, deal_id, note, updated_at })),
     // Newest first. The other side is a deal's provider when its phone number is known, otherwise the number.
     calls: (await calls.list(from)).map(({ audio_path, ...c }) => ({
       ...c,
@@ -1207,6 +1237,7 @@ export async function changeAccount(from: string, a: { settings?: Settings; forg
     const customer = await billing.forget(digits(from));
     if (customer) await deleteCustomer(customer).catch((e) => console.error("stripe delete customer:", e.message));
     await links.removeOwner(digits(from));
+    await tasks.removeOwner(from);
     return;
   }
   if (a.settings) {
@@ -1226,6 +1257,7 @@ export async function changeAccount(from: string, a: { settings?: Settings; forg
     await saveProfile(from, { ...p, deals: (p.deals ?? []).filter((d) => d.id !== a.forgetDeal) });
     await billing.endPlan(digits(from), a.forgetDeal); // no more monthly charges; what was charged stays on record
     for (const f of await pending(from)) if (f.dealId === a.forgetDeal) await cancel(f.runId);
+    await tasks.dropDeal(from, a.forgetDeal);
   }
 }
 // Start a new conversation; memory, deals and follow-ups stay.
@@ -1360,7 +1392,7 @@ export async function callEnded(from: string, transcript: string, summary?: stri
   console.log(`call ended for …${digits(from).slice(-4)}: ${transcript.length} chars of transcript`);
   await turn(
     from,
-    `[The voice call with them just ended.${summary ? ` Your summary: ${summary}` : ""}\nTranscript:\n${transcript.slice(-20000)}]\nWhat they said in the call counts as their messages to you: anything they asked you to do there (negotiate, call or write to a provider, cancel, find a better price), do it now with your tools exactly as if they had typed it here, as far as the call left it open. Make sure every contract or bill they mentioned is saved with track_deal (update the ones already there, do not add duplicates) and that their name and lasting facts are in your working memory. Then send one short WhatsApp message: what you did or started, and what happens next. Only when they asked for nothing and their Google is not connected yet (and the link was not sent during the call), make connecting Google the next step: connect_google.`,
+    `[The voice call with them just ended.${summary ? ` Your summary: ${summary}` : ""}\nTranscript:\n${transcript.slice(-20000)}]\nWhat they said in the call counts as their messages to you: anything they asked you to do there (negotiate, call or write to a provider, cancel, find a better price), do it now with your tools exactly as if they had typed it here, as far as the call left it open; what you cannot finish now becomes a task. Make sure every contract or bill they mentioned is saved with track_deal (update the ones already there, do not add duplicates) and that their name and lasting facts are in your working memory. Then send one short WhatsApp message: what you did or started, and what happens next. Only when they asked for nothing and their Google is not connected yet (and the link was not sent during the call), make connecting Google the next step: connect_google.`,
   );
 }
 
@@ -1396,6 +1428,7 @@ const VOICE_OWN = [
   { name: "price_benchmarks", description: priceBenchmarks.description, parameters: json(priceBenchmarks.inputSchema as z.ZodType) },
   { name: "record_win", description: recordWin.description, parameters: json(recordWin.inputSchema as z.ZodType) },
   { name: "follow_up", description: followUpTool.description, parameters: json(followUpTool.inputSchema as z.ZodType) },
+  { name: "task", description: taskTool.description, parameters: json(taskTool.inputSchema as z.ZodType) },
   { name: "send_to_chat", description: "Send the customer a WhatsApp message in their chat with you, for anything better read than heard: a short list, a summary, next steps.", parameters: json(z.object({ text: z.string() })) },
   { name: "connect_google", description: "Send the link that connects their Google Drive into their WhatsApp chat. Once connected, they choose bills from Drive on their dashboard and you check them. Gmail (finding bills, emailing providers) is a separate opt-in on their dashboard.", parameters: json(none) },
   { name: "web_search", description: webSearchTool.description, parameters: json(z.object({ query: z.string() })) },
@@ -1416,6 +1449,7 @@ export async function voiceAct(from: string, name: string, args: any, send: Send
   if (name === "price_benchmarks") return priceBenchmarks.execute!(args, c);
   if (name === "record_win") return recordWin.execute!(args, c);
   if (name === "follow_up") return followUpTool.execute!(args, c);
+  if (name === "task") return taskTool.execute!(args, c);
   if (name === "send_to_chat") {
     await send(from, String(args?.text ?? ""));
     return "Sent.";
