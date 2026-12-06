@@ -98,3 +98,32 @@ test("a call of a price run sends no recording or link message by itself; other 
   assert.equal(await P.isRunCall(owner, 5, at + 1000), false, "another deal");
   assert.equal(await P.isRunCall(owner, null, at + 1000), false);
 });
+
+test("a clear yes typed after the Start the calls message starts it like the tap; with nothing waiting it does nothing", async () => {
+  const who = "12025550111";
+  await A.setMeta(who, { path: { runs: { "1": prepare(who, 1, facts, search, "test", Date.now(), "Yettel") }, found: [], queue: [] } });
+  const out: any[] = [];
+  const send = Object.assign(async (_to: string, body: string) => void out.push(body), { rich: async (_to: string, m: any) => void out.push(m) });
+  await P.startAgain(who, send); // the message with [Start the calls] [Not now]
+  const phone = { callCustomer: async () => "", callOtherSide: async () => "" };
+  // The tap's own code runs, up to the start of the run, which tells them through the chat channel (none in this test).
+  await assert.rejects(R.typedYes(who, send, phone), /The chat is not started/);
+  assert.equal(await R.typedYes(who, send, phone), false, "the yes is used once; nothing else waits");
+  assert.equal(await R.typedYes("12025550112", send, phone), false);
+});
+
+test("the greeting's Gmail link is one tap: a button that opens it, with the agent's text above", async () => {
+  process.env.GOOGLE_CLIENT_ID ||= "test-client";
+  process.env.GOOGLE_CLIENT_SECRET ||= "test-secret";
+  const out: any[] = [];
+  const send = Object.assign(async (_to: string, body: string) => void out.push(body), { rich: async (_to: string, m: any) => void out.push(m) });
+  const tools = A.toolsFor({ drive: false, gmail: false, send: false }) as Record<string, { id: string; execute?: (a: unknown, c: unknown) => Promise<unknown> }>;
+  const c = { requestContext: new RequestContext([["who", { from: "12025550113", send }]]) };
+  const r = await Object.values(tools).find((t) => t.id === "connect_google")!.execute!({ gmail: true, text: "Hi, I'm Pariti." }, c);
+  assert.match(String(r), /^Sent, with the button/);
+  assert.equal(out.length, 1);
+  assert.equal(out[0].type, "cta_url");
+  assert.equal(out[0].action.parameters.display_text, "Find my bills");
+  assert.match(out[0].action.parameters.url, /gmail=1/);
+  assert.ok(out[0].body.text.startsWith("Hi, I'm Pariti.\n\n"));
+});

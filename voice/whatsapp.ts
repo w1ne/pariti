@@ -266,6 +266,7 @@ const documents = batcher<{ doc: SentDoc; send: Send }>({
   setTimer: (fn, ms) => setTimeout(fn, ms),
   clearTimer: (t) => clearTimeout(t as ReturnType<typeof setTimeout>),
   started: (owner, i) => P.sayReading(owner, i.send),
+  answering: (owner) => A.busy(owner),
   flush: (owner, items) => P.sentDocuments(owner, items.map((x) => x.doc), items[0].send),
 });
 // true: the message carried documents and code took them.

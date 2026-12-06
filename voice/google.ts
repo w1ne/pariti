@@ -183,13 +183,13 @@ type Part = { partId?: string; mimeType?: string; filename?: string; body?: { at
 type Msg = { id: string; threadId?: string; payload?: Part & { headers?: { name: string; value: string }[] } };
 const header = (m: Msg, n: string) => m.payload?.headers?.find((h) => h.name.toLowerCase() === n)?.value ?? "";
 const b64 = (d: string) => Buffer.from(d, "base64url");
-export async function searchMessages(owner: string, q: string, max = 10): Promise<{ id: string; threadId: string; messageId: string; from: string; subject: string; date: string }[]> {
+export async function searchMessages(owner: string, q: string, max = 10): Promise<{ id: string; threadId: string; messageId: string; from: string; subject: string; date: string; snippet: string }[]> {
   const list = new URLSearchParams({ q, maxResults: String(Math.min(max, 50)) });
   const { messages = [] } = (await (await api(owner, `${GMAIL}/messages?${list}`)).json()) as { messages?: { id: string; threadId: string }[] };
   return inBatches(
-    messages, 5, async ({ id, threadId }) => {
-      const m = (await (await api(owner, `${GMAIL}/messages/${id}?format=metadata&metadataHeaders=From&metadataHeaders=Subject&metadataHeaders=Date&metadataHeaders=Message-ID`)).json()) as Msg;
-      return { id, threadId, messageId: header(m, "message-id"), from: header(m, "from"), subject: header(m, "subject"), date: header(m, "date") };
+    messages, 10, async ({ id, threadId }) => {
+      const m = (await (await api(owner, `${GMAIL}/messages/${id}?format=metadata&metadataHeaders=From&metadataHeaders=Subject&metadataHeaders=Date&metadataHeaders=Message-ID`)).json()) as Msg & { snippet?: string };
+      return { id, threadId, messageId: header(m, "message-id"), from: header(m, "from"), subject: header(m, "subject"), date: header(m, "date"), snippet: (m.snippet ?? "").slice(0, 200) };
     },
   );
 }

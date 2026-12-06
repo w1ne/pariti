@@ -64,7 +64,8 @@ async function read(doc: Doc, search: boolean) {
 
 // --- The deal of a contract, saved with track_deal's own storage (agent.ts dealsOf, saveDeals).
 const isoCurrency = (c: string) => (/^(ft|huf|forints?)$/i.test(c.trim()) ? "HUF" : /^[A-Za-z]{3}$/.test(c.trim()) ? c.trim().toUpperCase() : undefined);
-async function saveDeal(owner: string, facts: ContractFacts, providerPhone?: string, id?: number) {
+const saveDeal = (owner: string, facts: ContractFacts, providerPhone?: string, id?: number) => A.withDeals(owner, () => saveDealNow(owner, facts, providerPhone, id));
+async function saveDealNow(owner: string, facts: ContractFacts, providerPhone?: string, id?: number) {
   const deals = await A.dealsOf(owner);
   const name = spokenName(facts).toLowerCase();
   let d = (id != null ? deals.find((x) => x.id === id) : undefined) ?? deals.find((x) => (x.other ?? "").toLowerCase() === name && !["agreed", "no_deal", "dropped"].includes(x.status));
