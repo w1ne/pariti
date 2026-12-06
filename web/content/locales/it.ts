@@ -216,12 +216,11 @@ const it: Site = {
   },
   footerCta: {
     type: "footerCta" as const,
-    eyebrow: "Rendiamo migliore la tua prossima bolletta",
-    title: "Meno bolletta.",
-    titleMuted: "Più vita.",
-    text: "Chiedi a Pariti prima di rinnovare. Al resto pensiamo noi.",
+    eyebrow: "Ti facciamo risparmiare",
+    title: "Spendi meno.",
+    titleMuted: "Tieni la differenza.",
+    text: "Invia la tua bolletta a Pariti su WhatsApp. Trova un prezzo migliore e lo negozia per te.",
     button: { label: "Inizia su WhatsApp", href: WA },
-    note: "Prima di tutto mobile e internet di casa.",
   },
   meta: {
     title: "Pariti — Le tue bollette. Un’offerta migliore.",

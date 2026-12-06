@@ -531,6 +531,14 @@ export function AccountView({ a, change, justConnected, callMe, audioUrl, docUrl
           <button
             className={small}
             onClick={() => {
+              if (confirm("Remove all your deals, calls, conversation and memory? Your account, settings and connections stay. This cannot be undone.")) change({ reset: true });
+            }}
+          >
+            Clear everything
+          </button>
+          <button
+            className={small}
+            onClick={() => {
               if (confirm("Permanently delete your Pariti account, conversation, memory and settings? This cannot be undone.")) change({ erase: true });
             }}
           >

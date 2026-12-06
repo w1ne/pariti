@@ -1199,7 +1199,7 @@ export const DEMO_DEALS: Omit<Deal, "id">[] = [
 export const DEMO_COMMAND = /^demo( off)?[.!]?$/i;
 export async function loadDemo(from: string) {
   const deals = (await A.dealsOf(from)).filter((d) => !d.demo);
-  let id = Math.max(0, ...deals.map((d) => d.id));
+  let id = (await A.newDealId(from, deals)) - 1;
   await A.saveDeals(from, [...deals, ...DEMO_DEALS.map((d) => ({ ...d, id: ++id }))]);
 }
 export async function removeDemo(from: string) {

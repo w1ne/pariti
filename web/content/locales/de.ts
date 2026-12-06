@@ -222,12 +222,11 @@ const de: Site = {
   },
   footerCta: {
     type: "footerCta" as const,
-    eyebrow: "Mach deine nächste Rechnung zu einer besseren",
-    title: "Weniger Rechnung.",
-    titleMuted: "Mehr Leben.",
-    text: "Frag Pariti, bevor du verlängerst. Den Rest übernehmen wir.",
+    eyebrow: "Sparen wir dir Geld",
+    title: "Weniger ausgeben.",
+    titleMuted: "Den Unterschied behalten.",
+    text: "Schick Pariti deine Rechnung auf WhatsApp. Pariti findet einen besseren Preis und verhandelt ihn für dich.",
     button: { label: "Auf WhatsApp starten", href: WA },
-    note: "Zuerst Mobilfunk und Internet für zu Hause.",
   },
   meta: {
     title: "Pariti — Deine Rechnungen. Ein besserer Deal.",

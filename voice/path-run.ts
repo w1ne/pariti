@@ -68,7 +68,7 @@ async function saveDeal(owner: string, facts: ContractFacts, providerPhone?: str
   const deals = await A.dealsOf(owner);
   const name = spokenName(facts).toLowerCase();
   let d = (id != null ? deals.find((x) => x.id === id) : undefined) ?? deals.find((x) => (x.other ?? "").toLowerCase() === name && !["agreed", "no_deal", "dropped"].includes(x.status));
-  if (!d) deals.push((d = { id: Math.max(0, ...deals.map((x) => x.id)) + 1, what: facts.plan || facts.service, status: "found" }));
+  if (!d) deals.push((d = { id: await A.newDealId(owner, deals), what: facts.plan || facts.service, status: "found" }));
   const currency = isoCurrency(facts.currency);
   Object.assign(d, {
     other: spokenName(facts),

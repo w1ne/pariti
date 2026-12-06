@@ -247,12 +247,11 @@ export const partners = {
 
 export const footerCta = {
   type: "footerCta" as const,
-  eyebrow: "Let’s make your next bill a better one",
-  title: "Less bill.",
-  titleMuted: "More life.",
-  text: "Ask Pariti before you renew. We’ll take it from there.",
+  eyebrow: "Let’s save you money",
+  title: "Spend less.",
+  titleMuted: "Keep the difference.",
+  text: "Send Pariti your bill on WhatsApp. It finds a better price and negotiates it for you.",
   button: { label: "Start on WhatsApp", href: WA },
-  note: "Mobile and home internet first.",
 };
 
 // ---------------------------------------------------------------------------------------------

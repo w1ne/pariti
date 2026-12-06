@@ -224,12 +224,11 @@ const hu: Site = {
   },
   footerCta: {
     type: "footerCta" as const,
-    eyebrow: "Legyen jobb a következő számlád",
-    title: "Kisebb számla.",
-    titleMuted: "Több élet.",
-    text: "Kérdezd a Paritit, mielőtt megújítod. A többit intézzük.",
+    eyebrow: "Spóroljunk neked",
+    title: "Költs kevesebbet.",
+    titleMuted: "A különbözet a tiéd.",
+    text: "Küldd el a számládat a Paritinak WhatsAppon. Jobb árat talál, és kialkudja helyetted.",
     button: { label: "Indulás WhatsAppon", href: WA },
-    note: "Először a mobil és az otthoni internet.",
   },
   meta: {
     title: "Pariti — A számláid. Egy jobb ajánlat.",

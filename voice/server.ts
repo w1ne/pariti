@@ -10,7 +10,7 @@ import { serve } from "@hono/node-server";
 import { PLAIN } from "./plain.ts";
 import { dailySigned, dialinSecret } from "./daily.ts";
 import { NEGOTIATION_OUTCOME, callInstructions, hungUpOutcome, readOutcome, saidLines, type Acceptance, type Negotiation } from "../web/lib/negotiator.ts";
-import { openingLanguage, testLockOn, testPhones } from "./numbers.ts";
+import { openingLanguage, setTestLock, teamPhones, testLockOn, testPhones } from "./numbers.ts";
 import { isRunCall, pathEnded } from "./path-run.ts";
 import { counterpartName, dealOf, ownerOf, safeId, type Call } from "./calls.ts";
 import { docId, renderPdf } from "./documents.ts";
@@ -20,7 +20,7 @@ import { runBilling, stripeEvent, stripeOn, verifyStripe } from "./stripe.ts";
 import { mockPersona, mockTarget } from "./mock.ts";
 import { callableNumber, callMeLimit, inCallCountry } from "./numbers.ts";
 import { checkTalkCall, talkCalls } from "./talk-calls.ts";
-import { VOICES, hold, callPlaced, otherSideAnswered, tasks, billing, prices, calls, documents, dashboardLink, dashboardOwner, openLink, profile, redirects, otherSideEnded, account, isWeb, keyOf, openWebChat, callEnded, webCallEnded, turns, changeAccount, digits, disconnectGoogle, googleOn, googleToken, pickerToken, reviewPicked, meta, memoryOf, phoneOf, start, voiceAct, voiceContext, voiceTools, type Phone } from "./agent.ts";
+import { resetAt, VOICES, hold, callPlaced, otherSideAnswered, tasks, billing, prices, calls, documents, dashboardLink, dashboardOwner, openLink, profile, redirects, switches, testLockReady, otherSideEnded, account, isWeb, keyOf, openWebChat, callEnded, webCallEnded, turns, changeAccount, digits, disconnectGoogle, googleOn, googleToken, pickerToken, reviewPicked, meta, memoryOf, phoneOf, start, voiceAct, voiceContext, voiceTools, type Phone } from "./agent.ts";
 import { deployStatus, version } from "./deploy.ts";
 import { emailIn, googleConnectUrl, googleFinish, googleStartUrl, graph, linkOwner, metaCallReplies, metaFailures, metaMessages, metaSend, metaSigned, token, transcribe, whatsapp } from "./whatsapp.ts";
 
@@ -138,6 +138,7 @@ async function ring(brief: Brief, via: "phone" | "whatsapp" | "mock", p: Placed,
   // A call of a price run also carries its tag, so its result reaches the run after a restart (voiceTool).
   const ref = owner ? `${randomUUID()}~${digits(owner)}${deal != null && Number.isInteger(deal) ? `~${deal}` : ""}${brief.tag && /^[\d.]+$/.test(brief.tag) ? `~p${brief.tag}` : ""}` : randomUUID();
   placed.set(ref, p);
+  placedAt.set(ref, Date.now());
   // A call for a deal: its tasks wait for the result (agent.ts callPlaced), and a lost result is noticed.
   const forDeal = owner && deal != null && Number.isInteger(deal) && !brief.inbound ? deal : undefined;
   if (forDeal != null) await callPlaced(owner, forDeal, Date.now(), ref).catch((e) => console.error("call placed:", e));
@@ -189,11 +190,9 @@ async function viaWhatsapp(brief: Brief, p: Placed): Promise<string> {
   return "A call request was sent on WhatsApp. The call starts by itself when they tap allow.";
 }
 
-// Our own test phones (the team's), the only numbers a negotiation call may ring for now. They come from the
-// server's keys (GitHub secret SERVER_ENV), never from this public code. Not set: the lock stays on and a negotiation
-// call rings nobody real. "off" lets Pariti call real businesses.
-const TEST_LOCK = testLockOn();
-const TEST_PHONES = testPhones();
+// Our own test phones (the team's), the only numbers a negotiation call may ring while the test lock is on. They come
+// from the server's keys (GitHub secret SERVER_ENV), never from this public code. The owner switches the lock on /admin
+// (numbers.ts testLockOn): off lets Pariti call real businesses. On with no test phone set, a negotiation call rings nobody.
 // The business a negotiation call goes to, for the mock provider's persona: the customer's deal with that number,
 // else the open deal whose provider the job names, else their only open deal.
 async function providerOf(b: { to: string; job: string; for?: string; negotiation?: Negotiation; acceptance?: Acceptance }) {
@@ -218,17 +217,17 @@ const phone: Phone = {
   async callOtherSide(b, report) {
     const asked = b.to; // the number the customer gave, before the test lock below
     // Test lock: until we call real businesses, every negotiation call rings one of our own test phones instead.
-    // NEGOTIATION_TEST_NUMBERS=off lifts it.
     // A call that the person approved with a tap (anyNumber) may ring any number: the tap's code already refused premium-rate numbers and limits calls.
     // A demo redirect from /admin (redirects.ts): this person's calls ring that number, also past the lock and the mock.
     const demo = b.for ? await redirects.of(b.for) : null;
     if (demo) {
       console.log(`negotiation call to …${digits(b.to).slice(-4)} redirected (demo) to …${digits(demo).slice(-4)}`);
       b = { ...b, to: demo };
-    } else if (!b.anyNumber && TEST_LOCK && !TEST_PHONES.includes(digits(b.to)) && !mockTarget(b.to)) {
-      if (!TEST_PHONES.length) return "Not called: calls to businesses are switched off on this server for now (no test phone is set). Tell the customer, and offer to write to them instead.";
-      console.log(`negotiation call to …${digits(b.to).slice(-4)} redirected to test phone …${TEST_PHONES[0].slice(-4)}`);
-      b = { ...b, to: "+" + TEST_PHONES[0] };
+    } else if (!b.anyNumber && testLockOn() && !testPhones().includes(digits(b.to)) && !mockTarget(b.to)) {
+      const team = testPhones();
+      if (!team.length) return "Not called: calls to businesses are switched off on this server for now (no test phone is set). Tell the customer, and offer to write to them instead.";
+      console.log(`negotiation call to …${digits(b.to).slice(-4)} redirected to test phone …${team[0].slice(-4)}`);
+      b = { ...b, to: "+" + team[0] };
     }
     const p = { report };
     // Tests: a pretend provider in a Daily room instead of the phone (mock.ts). Never on unless the env says so.
@@ -246,6 +245,7 @@ const phone: Phone = {
     return viaWhatsapp(b, p);
   },
 };
+await testLockReady; // the owner's last switch of the test lock, before any call can be placed
 await start(metaSend, phone); // follow-ups and check-ins wake the agent and reach people on WhatsApp
 
 // What the settings page and the dashboard show for one person.
@@ -500,9 +500,18 @@ app.post("/voice/tool", async (c) => {
   // A call someone made to us has no ref: the voice agent sends null, which must not reach the string code below.
   return c.json(await voiceTool(String(b.from ?? ""), String(b.name ?? ""), b.args ?? {}, String(b.ref ?? "")));
 });
+// When each call we placed started (until it ends): a call placed before the person cleared everything keeps nothing.
+const placedAt = new Map<string, number>();
 async function voiceTool(from: string, name: string, args: any, ref: string): Promise<{ result: string; hangup?: boolean }> {
   // After a restart the map is empty: a negotiation call's ref still names its customer.
   const owner = ref.includes("~") ? ref.split("~")[1] : "";
+  // The person cleared everything while this call ran (agent.ts reset): the call ends by itself, and its record,
+  // its result and its messages are dropped.
+  if (owner && (resetAt(owner) ?? 0) > (placedAt.get(ref) ?? Infinity)) {
+    if (name === "call_ended" || name === "call_failed") [placed, placedAt, outcomes].forEach((m) => m.delete(ref)), reported.delete(ref);
+    return name === OUTCOME.name ? { result: "Recorded. Say nothing more: the line closes by itself.", hangup: true } : { result: "ok", ...(name === "call_failed" ? { hangup: true } : {}) };
+  }
+  if (name === "call_ended" || name === "call_failed") placedAt.delete(ref);
   // A call of a price run (voice/path.ts) goes back to its run, by its tag.
   const tag = ref.split("~").slice(2).find((x) => x.startsWith("p"))?.slice(1);
   const lost = tag ? (_t: string, o?: any) => void hold(pathEnded(owner, tag, o)).catch((e) => console.error("path result:", e)) : (t: string, o?: any) => void otherSideEnded(owner, t, o).catch((e) => console.error("call result:", e));
@@ -682,7 +691,7 @@ app.post("/call-me", async (c) => {
 const talk = talkCalls();
 app.post("/talk/call", async (c) => {
   const b = await body(c);
-  const ok = checkTalkCall(b, TEST_PHONES);
+  const ok = checkTalkCall(b, testPhones());
   if ("error" in ok) return c.json({ error: ok.error }, ok.status);
   const started = talk.start(ok.to, Date.now());
   if ("error" in started) return c.json({ error: started.error }, 429);
@@ -722,6 +731,17 @@ app.post("/admin/redirects", async (c) => {
   if (b.remove) return await redirects.remove(String(b.remove)), c.json({ ok: true });
   const error = await redirects.set(String(b.owner ?? ""), String(b.number ?? ""));
   return error ? c.json({ error }, 400) : c.json({ ok: true });
+});
+// The test lock for the /admin page: its state, and { on: true | false } to switch it (kept in switches.ts).
+const lockState = async () => ({ on: testLockOn(), phones: teamPhones().length, set: await switches.get("test_lock") });
+app.get("/admin/test-lock", async (c) => c.json(await lockState()));
+app.post("/admin/test-lock", async (c) => {
+  const b = await body(c);
+  if (typeof b.on !== "boolean") return c.json({ error: "on: true or false" }, 400);
+  await switches.set("test_lock", b.on ? "on" : "off");
+  setTestLock(b.on);
+  console.log(`test lock switched ${b.on ? "on" : "off"} from /admin`);
+  return c.json(await lockState());
 });
 // Savings and fees (billing.ts): also under /admin/billing on its own.
 const billingPulse = async () => ({ ...(await billing.summary()), stripe: stripeOn() ? (/^[sr]k_live_/.test(process.env.STRIPE_SECRET_KEY!) ? "live" : "test") : "off", webhook: !!process.env.STRIPE_WEBHOOK_SECRET });
