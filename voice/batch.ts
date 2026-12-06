@@ -9,8 +9,10 @@ export const MAX_BATCH = 10; // documents in one batch; more files in it are lef
 export type SentDoc = { files: { data: Buffer; type: string }[]; caption: string };
 
 // Collects the items of each person until no new one came for `wait` milliseconds, then flushes them together.
-// `started` runs once, for the first item of a batch (the line "I am reading it").
-export function batcher<T>(o: { wait?: number; setTimer(fn: () => void, ms: number): unknown; clearTimer(t: unknown): void; started(owner: string, item: T): Promise<unknown>; flush(owner: string, items: T[]): Promise<unknown> }) {
+// `started` runs once, for the first item of a batch (the line "I am reading it"), unless `answering` says that a turn is
+// answering them right now (the Gmail scan, a reply): then that line would land in the middle of, or after, that
+// turn's answer, so it is left out; the document's own result still follows.
+export function batcher<T>(o: { wait?: number; setTimer(fn: () => void, ms: number): unknown; clearTimer(t: unknown): void; started(owner: string, item: T): Promise<unknown>; flush(owner: string, items: T[]): Promise<unknown>; answering?(owner: string): boolean }) {
   const open = new Map<string, { items: T[]; timer: unknown }>();
   const log = (e: unknown) => console.error("document batch:", e instanceof Error ? e.message : e);
   return {
@@ -24,7 +26,7 @@ export function batcher<T>(o: { wait?: number; setTimer(fn: () => void, ms: numb
         o.flush(owner, batch.items).catch(log);
       }, o.wait ?? BATCH_WAIT_MS);
       open.set(owner, batch);
-      if (!b) o.started(owner, item).catch(log);
+      if (!b && !o.answering?.(owner)) o.started(owner, item).catch(log);
     },
     collecting: (owner: string) => open.has(owner),
   };

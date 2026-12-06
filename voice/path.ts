@@ -999,10 +999,20 @@ export function engine(deps: Deps) {
         const s = await deps.load(owner);
         const r = s.runs[String(deal)];
         const set: string[] = [];
+        // A company the run does not have yet (the search failed or missed it) joins as another provider to call.
+        const key = (x: string) => providerKey(x);
+        const same = (a: string, b: string) => !!key(a) && !!key(b) && (key(a) === key(b) || key(a).includes(key(b)) || key(b).includes(key(a)));
+        if (r?.stage === "asked")
+          for (const f of found)
+            if (!r.calls.some((c) => same(c.company, f.company)) && r.calls.filter((c) => !c.own).length < MAX_OTHERS) {
+              const own = r.calls.findIndex((c) => c.own);
+              r.calls.splice(own < 0 ? r.calls.length : own, 0, { company: f.company.trim().slice(0, 80), own: false, state: "none", tries: 0, offers: [] });
+              r.searchFailed = false; // the agent's own search found them
+            }
         if (r?.stage === "asked")
           for (const c of r.calls) {
             if (c.state !== "none") continue;
-            const f = found.find((x) => providerKey(x.company) && (providerKey(x.company) === providerKey(c.company) || providerKey(x.company).includes(providerKey(c.company)) || providerKey(c.company).includes(providerKey(x.company))));
+            const f = found.find((x) => same(x.company, c.company));
             const phone = f && target(modeOf(r), owner, f.phone);
             if (!phone) continue;
             Object.assign(c, { phone, found: f!.phone, state: "waiting" as const });

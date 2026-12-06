@@ -189,3 +189,18 @@ test("after the first run is answered, the list comes again with the contracts t
   assert.equal(w.proposals.length, 2);
   assert.deepEqual(w.proposals[1].buttons, ["MVM 14 200 HUF", "Not now"]);
 });
+
+test("no reading line while a turn is answering them (the Gmail scan): it would land after that answer; the file is still read", async () => {
+  const c = clock();
+  const started: string[] = [];
+  const flushed: string[][] = [];
+  let busy = true;
+  const b = batcher<string>({ ...c, started: async (o) => void started.push(o), flush: async (_o, items) => void flushed.push(items), answering: () => busy });
+  b.add(OWNER, "bill");
+  c.tick(BATCH_WAIT_MS);
+  assert.deepEqual(started, []);
+  assert.deepEqual(flushed, [["bill"]]);
+  busy = false;
+  b.add(OWNER, "next");
+  assert.deepEqual(started, [OWNER], "with no turn running, the line comes at once, before anything else");
+});

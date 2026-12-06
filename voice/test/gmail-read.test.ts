@@ -72,3 +72,18 @@ test("a turn started by outside content opens only links it read; a person's own
   // A link from an email read earlier (test 1) may be opened in such a turn.
   assert.doesNotMatch(String(await tools.openLinkTool.execute({ url: "https://provider.example/bill?x=1&y=2" }, ctx("000000000000011", "untrusted"))), /only links that appear/);
 });
+
+test("the first scan: one search in code, the newest email of each sender, for the model in one list", () => {
+  const q = A.billQuery("6m");
+  assert.match(q, /^newer_than:6m -in:chats -in:sent -in:drafts \{/);
+  assert.match(q, /számla/);
+  assert.match(q, /"price change"/);
+  const list = [
+    { id: "1", from: "Yettel <ebill@yettel.hu>" },
+    { id: "2", from: "MVM <szamla@mvm.hu>" },
+    { id: "3", from: "Yettel <EBILL@yettel.hu>" },
+    { id: "4", from: "plain@example.com" },
+  ];
+  assert.deepEqual(A.newestPerSender(list, 10).map((m) => m.id), ["1", "2", "4"]);
+  assert.deepEqual(A.newestPerSender(list, 1).map((m) => m.id), ["1"]);
+});

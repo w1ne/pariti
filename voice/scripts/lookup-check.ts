@@ -2,7 +2,8 @@
 // provider (only its short code): the agent must look the number up with web_search and send the message with the
 // buttons, never "I cannot call them". Real model and real web_search; the website's read and search are stood in.
 //
-//   node --env-file=.env scripts/lookup-check.ts            (Vidanet, short code 1203 only)
+//   node --env-file=.env scripts/lookup-check.ts                  (Vidanet, short code 1203 only)
+//   node --env-file=.env scripts/lookup-check.ts --failed-search  (the search for other providers failed)
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -27,6 +28,7 @@ globalThis.fetch = (async (input: any, init?: any) => {
   const url = String(input instanceof Request ? input.url : input);
   if (url.startsWith("http://127.0.0.1:9/api/path")) {
     const kind = (init?.body as FormData).get("kind");
+    if (kind === "search" && process.argv.includes("--failed-search")) return Response.json({ rivals: [], own: {}, searchFailed: true });
     return Response.json(kind === "search" ? search : { facts });
   }
   if (url.includes("generativelanguage.googleapis.com") && /generateContent/i.test(url) && !/embed/i.test(url)) steps++;
@@ -43,5 +45,7 @@ const run = (await A.meta(OWNER)).path?.runs?.["1"];
 console.log(`\nDone in ${s()}, ${steps} model calls. Tools: ${r.did.map((d) => d.split("(")[0]).join(", ")}`);
 for (const d of r.did.filter((x) => /web_search|find_better_price/.test(x))) console.log(`  ${d.slice(0, 300)}`);
 console.log(`Run calls: ${run?.calls.map((c: any) => `${c.company} ${c.phone ?? "-"} (${c.state})`).join("; ")}`);
-console.log(sent.some((x) => /cannot call|no phone number|nem tudom felhívni/i.test(x)) ? "FAIL: a cannot-call message was sent" : "OK: no cannot-call message");
+const bad = sent.some((x) => /cannot call|no phone number|nem tudom felhívni|search .* failed|nem sikerült/i.test(x));
+const card = sent.some((x) => /Start the calls|Indítsd a hívásokat/.test(x)) || (run?.calls ?? []).some((c: any) => c.state === "waiting");
+console.log(bad ? "FAIL: a dead-end message was sent" : card ? "OK: the agent got the numbers itself and the card went out" : "FAIL: no card");
 process.exit(0);
