@@ -7,12 +7,14 @@ const fr: Site = {
   lang: "fr",
   langName: "Français",
   greeting: "Bonjour Pariti, mon contrat arrive à échéance.",
+  businessGreeting: "Bonjour Pariti, je voudrais baisser les factures de mon entreprise.",
   langLabel: "Langue",
   header: {
     logo: { label: "pariti", href: "/fr", ariaLabel: "Accueil Pariti" },
     menu: [
       { label: "Comment ça marche", href: "/fr#how-it-works" },
       { label: "Pourquoi Pariti", href: "/fr#why-pariti" },
+      { label: "Pour les entreprises", href: "/fr#business" },
       { label: "Pour les opérateurs", href: "/fr#partners" },
     ],
     cta: { label: "Parlons-en", href: WA },
@@ -180,6 +182,20 @@ const fr: Site = {
       { icon: "audio-lines", title: "Chaque appel est enregistré", text: "Pariti annonce qu’il est une IA à chaque appel. Un compte rendu écrit est conservé, et tu reçois la transcription. Pas de négociations mystérieuses." },
       { icon: "handshake", title: "Un tarif honnête et clair", text: "Gratuit si on ne te fait pas économiser. Sinon, 25 % de ce que tu économises, pendant 12 mois. Pas de surprise dans les petites lignes." },
     ] as { icon: IconName; title: string; text: string }[],
+  },
+  business: {
+    type: "business" as const,
+    id: "business",
+    eyebrow: "Pariti pour les entreprises",
+    title: "Les factures de ton entreprise, négociées aussi.",
+    text: "Les petites entreprises paient leurs lignes mobiles et leur internet de bureau avec des contrats que personne n’a le temps de revoir. Pariti les lit, suit les dates de renouvellement et négocie avec l’opérateur et ses concurrents, comme pour les particuliers.",
+    cards: [
+      { icon: "smartphone", title: "Toutes les lignes d’un coup", text: "Envoie les factures de toutes tes lignes mobiles et de ton internet de bureau. On les négocie ensemble, ce qui te donne plus de poids." },
+      { icon: "calendar-days", title: "Aucun renouvellement oublié", text: "On suit la date de fin et le préavis de chaque contrat, et on s’y prend avant qu’il ne se renouvelle à de moins bonnes conditions." },
+      { icon: "users", title: "Plus fort en groupe", text: "On regroupe les entreprises qui renouvellent chez le même opérateur en une seule demande, plus forte." },
+    ] as { icon: IconName; title: string; text: string }[],
+    button: { label: "Démarrer pour mon entreprise", href: "/wa?l=fr&b=1" },
+    note: "Mêmes conditions : gratuit si on ne te fait pas économiser. Sinon, 25 % de ce que tu économises, pendant 12 mois.",
   },
   partners: {
     type: "partners" as const,
