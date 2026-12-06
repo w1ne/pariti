@@ -378,7 +378,8 @@ export function toWebChat(to: string, m: Out) {
 // trust: "untrusted" for turns started by content from outside (an email, a Drive file, a call with the other side):
 // no send_email and no calls in them. "memory": only saves what it learned (track_deal and working memory).
 export type Trust = "user" | "untrusted" | "memory";
-type Who = { from: string; send: Send; phone?: Phone; trust?: Trust };
+// spoke: a tool says that code already answered them (by a send that is not the turn's), so the turn adds nothing.
+type Who = { from: string; send: Send; phone?: Phone; trust?: Trust; spoke?: () => void };
 const who = (c: { requestContext?: RequestContext }) => c.requestContext!.get("who") as Who;
 const none = z.object({});
 
@@ -591,13 +592,16 @@ const webSearchTool = createTool({
 const findBetterPrice = createTool({
   id: "find_better_price",
   description:
-    "For a contract or bill that they pasted, or a document that waits from before: reads the facts (provider, plan, price each month, loyalty), finds other providers with one web search, saves the deal, and sends them one message written by code with the buttons Start the calls and Not now. Nothing is dialed until they tap. With no document waiting, it sends the newest message that waits for their yes again (the start of the calls, or the proposal of contracts) with fresh buttons: use it when they did not get the buttons, ask again, or type yes, start or go. The only way to give them buttons for starting calls. It is also the way to learn how the calls are going: while calls run, it returns their true state in words and sends nothing; when calls ended and their offers wait for an answer, it sends the offers message again. Never for a document that you found yourself in Drive, Gmail or the bills email address: Pariti asks about those by itself. Takes up to a minute.",
+    "For a contract or bill that they pasted, or a document that waits from before: reads the facts (provider, plan, price each month, loyalty), finds other providers with one web search, saves the deal, and sends them one message written by code with the buttons Start the calls and Not now. Nothing is dialed until they tap. With no document waiting, it sends the newest message that waits for their yes again (the start of the calls, or the proposal of contracts) with fresh buttons: use it when they did not get the buttons, ask again, or type yes, start or go. The only way to give them buttons for starting calls. It is also the way to learn how the calls are going: while calls run, it sends them the status of the calls as one message written by code (then say nothing more); when calls ended and their offers wait for an answer, it sends the offers message again. Never for a document that you found yourself in Drive, Gmail or the bills email address: Pariti asks about those by itself. Takes up to a minute.",
   inputSchema: none,
   execute: async (_, c) => {
     const { from, send, trust } = who(c);
     const doc = waiting.get(digits(from));
     // No document: the newest run that waits for its tap, or the open proposal, comes again with fresh buttons.
-    if (!doc?.files?.length && !doc?.pasted) return P.startAgain(from, send).catch((e) => `FAILED: ${e instanceof Error ? e.message : e}`);
+    if (!doc?.files?.length && !doc?.pasted)
+      return P.startAgain(from, send)
+        .then((r) => (r.sent && who(c).spoke?.(), r.text))
+        .catch((e) => `FAILED: ${e instanceof Error ? e.message : e}`);
     if (!mayFindPrice((trust ?? "user") === "user", !!doc.found)) return "Not started: this document was not sent by them in this chat. Pariti asks them about calls for found contracts by itself. Do not propose calls.";
     return P.findBetterPrice(from, doc, send).catch((e) => `FAILED: ${e instanceof Error ? e.message : e}`);
   },
@@ -983,7 +987,7 @@ async function think(from: string, text: string, send: Send, phone?: Phone, trus
   const mark = <A extends unknown[]>(f?: (...a: A) => Promise<unknown>) => f && ((...a: A) => ((said = true), f(...a)));
   const say: Send = Object.assign(mark(send)!, { rich: mark(send.rich), card: mark(send.card) });
   const requestContext = new RequestContext();
-  requestContext.set("who", { from, send: say, phone, trust } satisfies Who);
+  requestContext.set("who", { from, send: say, phone, trust, spoke: () => void (said = true) } satisfies Who);
   // A turn that hangs (a model call that never returns) would hold every later message of this person: cap it.
   const limit = AbortSignal.timeout(Number(env("TURN_TIMEOUT_MS", "240000")));
   await agent.generate(text, {

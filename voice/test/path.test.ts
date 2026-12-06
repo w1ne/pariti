@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { offerLine, offersOf, offerToTake, type Offer } from "../../web/lib/offer.ts";
 import type { ContractFacts } from "../../web/lib/schema.ts";
-import { MAX_TRIES, MOCK_NUMBER, RETRY_MS, STUCK_MS, cardOffer, isStartTitle, modeOf, startsCalls, emptyState, engine, introText, mayFindPrice, nextProposal, prepare, target, when, type Deps, type Dial, type PathState, type Search } from "../path.ts";
+import { MAX_TRIES, MOCK_NUMBER, RETRY_MS, STUCK_MS, cardOffer, isStartTitle, modeOf, startsCalls, statusText, emptyState, engine, introText, mayFindPrice, nextProposal, prepare, target, when, type Deps, type Dial, type PathState, type Search } from "../path.ts";
 
 const OWNER = "12025550100"; // +1 202 555 0100: a number reserved for fiction, so the starter of a test run has a phone
 const TZ = "Europe/Budapest";
@@ -389,7 +389,7 @@ test("a run whose mode no longer matches the server never dials", async () => {
   assert.equal(h.dialed.length, 0);
 });
 
-test("the true state of the calls: in words while they run, the real offers again when they ended", async () => {
+test("the true state of the calls: the status while they run, the real offers again when they ended", async () => {
   const { h, e } = harness();
   assert.equal(await e.state(OWNER), null, "nothing started");
   await e.offer(OWNER, sentDoc());
@@ -398,21 +398,44 @@ test("the true state of the calls: in words while they run, the real offers agai
   await e.ended(OWNER, lastTag(h), outcome(8000));
   const running = await e.state(OWNER);
   assert.equal(running?.kind, "running");
-  assert.ok(running!.text.includes("- Telekom: the call ended. Telekom: 8 000 HUF each month, 12 months loyalty."), running!.text);
-  assert.ok(running!.text.includes("- One: a call is in progress since Monday 7 December, 10:00."));
-  assert.ok(running!.text.includes("- Flip: not called, no phone number."));
-  assert.ok(running!.text.includes("- Yettel (their own provider): waits until the calls to the other providers end."));
-  assert.ok(running!.text.includes("Do not invent anything."));
-  const sentBefore = h.sent.length;
-  assert.equal(h.sent.length, sentBefore, "asking sends nothing");
+  assert.equal(running!.text, await e.status(OWNER));
   await e.ended(OWNER, lastTag(h), outcome(8500));
   await e.ended(OWNER, lastTag(h), outcome(8200));
   assert.equal(h.shown.length, 1);
+  assert.equal(await e.status(OWNER), null);
   const done = await e.state(OWNER);
   assert.equal(done?.kind, "offers");
   assert.equal(h.shown.length, 2, "the real offers message again");
   await e.answered(OWNER, 1);
   assert.equal(await e.state(OWNER), null);
+});
+
+test("the status text: one line for each state of a call, in both languages", () => {
+  const r = sentDoc(false, MON_10, {
+    rivals: [{ company: "Telekom", phone: "+36 1 000 0001" }, { company: "One", phone: "+36 1 000 0002" }, { company: "Vidanet", phone: "+36 1 000 0003" }, { company: "Digi", phone: "+36 1 000 0004" }, { company: "Flip" }],
+    own: { phone: "+36 1 000 0009" },
+    searchFailed: false,
+  });
+  // prepare keeps three other providers: Telekom, One, Vidanet. Then the states are set by hand.
+  r.stage = "running";
+  const [telekom, one, vidanet, own] = r.calls;
+  Object.assign(telekom, { state: "done", tries: 1, offers: offersOf(outcome(8500), "Telekom").map((o) => ({ ...o, oneTime: 3000 })) });
+  Object.assign(one, { state: "failed", tries: 2 });
+  Object.assign(vidanet, { state: "waiting", tries: 1, at: MON_10 + RETRY_MS });
+  Object.assign(own, { state: "waiting" });
+  assert.equal(
+    statusText(r, MON_10, TZ, "English"),
+    "Calls for Yettel: 2 of 4 done.\n✅ Telekom: 8 500 HUF each month, 12 months loyalty, 3 000 HUF one-time cost\n❌ One: nobody could be reached\n⏳ Vidanet: waits until Monday 7 December, 10:30\n⏳ Yettel: after the other calls\nYou get every offer side by side when the calls end.",
+  );
+  Object.assign(vidanet, { state: "done", offers: [] });
+  Object.assign(own, { state: "calling", since: MON_10 });
+  assert.equal(
+    statusText(r, MON_10, TZ, "Hungarian"),
+    "Hívások ehhez: Yettel: 4-ból 3 kész.\n✅ Telekom: 8 500 HUF havonta, 12 hónap hűségidő, 3 000 HUF egyszeri költség\n❌ One: senkit nem értem el\n✅ Vidanet: nem adott ajánlatot\n📞 Yettel: most hívom\nMinden ajánlatot egymás mellett kapsz meg, amikor a hívások véget érnek.",
+  );
+  const sunday = prepare(OWNER, 1, facts(), { rivals: [{ company: "Telekom", phone: "+36 1 000 0001" }, { company: "Flip" }], own: { phone: "+36 1 000 0009" }, searchFailed: false }, false, SUN_12, "Yettel");
+  sunday.stage = "running";
+  assert.equal(statusText(sunday, SUN_12, TZ, "English"), "Calls for Yettel: 0 of 2 done.\n⏳ Telekom: waits until Monday 7 December, 09:00\n❌ Flip: no phone number\n⏳ Yettel: after the other calls\nYou get every offer side by side when the calls end.");
 });
 
 test("only code shows a button that starts calls", () => {
