@@ -1,0 +1,25 @@
+# Deletes branches whose work is already in main or dev. Most merges here are a plain git merge and push,
+# which GitHub's "delete branch on merge" setting does not see, so this runs after every push to main or dev.
+name: prune merged branches
+on:
+  push:
+    branches: [main, dev]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency: prune-branches
+jobs:
+  prune:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Delete merged branches
+        run: |
+          for b in $(git branch -r --format='%(refname:lstrip=3)' | grep -v -x -e HEAD -e main -e dev); do
+            if git merge-base --is-ancestor "origin/$b" origin/dev || git merge-base --is-ancestor "origin/$b" origin/main; then
+              echo "deleting $b"
+              git push origin --delete "$b" || true
+            fi
+          done
