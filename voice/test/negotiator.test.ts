@@ -100,11 +100,11 @@ test("current has the plan, the leverage, the identity, the email and the four s
     "Use the blocker no_offer only when offers is empty.\nIn an offer, write discount_months 0 only when they said that the price stays the same, and loyalty_months 0 only when they said that there is no new loyalty period.\nIn report_outcome write only what was said on this call. Leave out every field that nobody spoke about. Never fill a field with a guess.\nWhen you end the call, say only thank you and goodbye. Do not say that you end the call. After report_outcome, say nothing more.",
     'Say: "I call for Zsofia Varga-Test. No other person is on this call. I can take a message for Zsofia Varga-Test."',
     "you call the customer service of Zorbatel. Do not say the name Zsofia Varga-Test.",
-    "Step 3, after a no. A no starts this step. It does not end the call. Do these in order, one in each turn:",
+    "Step 3, after a no. The first no starts this step. It does not end the call. Do these in order, one in each turn, each one time in the whole call:",
     'An offer is not a no. When its price is above the goal, do not ask for its details yet. If you did not make your first request yet, make it now. If you did, ask one time: "Is that the lowest price you can give?" If that is their lowest price, do a and b for the goal price, each one time in the call.',
-    'a. Ask: "What can we do to get a lower price?" When they gave a reason, start that turn with their reason in a few of their own words. When they gave no reason, ask only the question.\nb. When they answered a with a reason, ask in your next turn: "Who can decide this?" Skip it when they already gave the goal price.\nc. Then make the next, smaller request from the plan.\nWhen they name a rule as their reason, you may ask one time to hear the rule.\nAn offer is not a no.',
+    'a. Ask: "What can we do to get a lower price?" When they gave a reason, start that turn with their reason in a few of their own words. When they gave no reason, ask only the question.\nb. When they answered a with a reason, ask in your next turn: "Who can decide this?" Skip it when they already gave the goal price. \"Nobody\" or \"I decide\" is a final answer.\nc. Then make the next, smaller request from the plan, when one is left.\nA later no does not start step 3 again. After a no to your last request, or a second plain no in a row, thank them, say that the customer will decide, and end the call.\nWhen they name a rule as their reason, you may ask one time to hear the rule.\nAn offer is not a no.',
     'Step 2, ask. Make one request at a time, in the order of the plan. Your first request is: "Lower the price to 7 490 HUF each month" Say each request as the plan writes it, in short spoken words: first the fact, then the question. In place of "the customer" say "she" or "he" as in turn 2. Never say a fact alone. In a request, when they just said a price, say "that price". Do not say the number again. A no to a question, such as "none" or "nothing", is only an answer: make your first request next.',
-    'b. When they answered a with a reason, ask in your next turn: "Who can decide this?" Skip it when they already gave the goal price.',
+    'b. When they answered a with a reason, ask in your next turn: "Who can decide this?" Skip it when they already gave the goal price. "Nobody" or "I decide" is a final answer.',
     'In a request, when they just said a price, say "that price". Do not say the number again. A no to a question, such as "none" or "nothing", is only an answer: make your first request next.',
     "One rule covers everything that these instructions do not cover. Use it only when they talk about a different topic. A short or unclear answer about the contract, a price or an offer is not a different topic: ask in a few words what they mean, or go on with your next step. Say: \"I have no instructions about that. Can we continue with the contract?",
     'Every offer they made goes into offers: also an offer made at the end of the call, an offer above the goal, and an offer with a condition such as "only today". Write the condition in changes. Use the blocker no_offer only when offers is empty.\nIn an offer, write discount_months 0 only when they said that the price stays the same, and loyalty_months 0 only when they said that there is no new loyalty period.\nIn report_outcome write only',
@@ -491,4 +491,23 @@ test("a hung-up call: the transcript becomes lines, and its outcome keeps only o
   assert.match(refused.summary, /They made no offer\./);
   const nobody = hungUpOutcome({ outcome: { offers: [] }, warnings: [] }, saidLines("Pariti: Hello?"));
   assert.deepEqual([nobody.blocker, nobody.reached_person], ["call_dropped", false]);
+});
+
+test("after a no each question comes one time, an answer is final, and the call ends after the last no: every price call", () => {
+  const take = callInstructions({ customer: "Anna", job: "", language: "English", acceptance: { provider: "Yettel", offer: "7 490 HUF each month", take: { identity: "name Anna", permission: true } } });
+  const calls = { other: other(), current: callInstructions({ ...base, negotiation: current }), take, accept: callInstructions({ customer: "Anna", job: "", language: "English", acceptance: { provider: "Yettel", offer: "7 490 HUF each month" } }) };
+  for (const [kind, p] of Object.entries(calls)) {
+    for (const s of [
+      "When they say no, take back an offer, or say that it is not possible, do not end the call at once.",
+      "- For an offer that they take back: first say what they offered and when, and ask them to keep it.",
+      'Each of these questions is asked at most one time in the whole call. An answer is final: "nobody", "no", "that is all" or "I cannot" closes that question for the rest of the call. Never ask it again in other words, and never go back to an earlier step.',
+      "After the last of these questions is answered with a no, or after a second plain no in a row at any point, say thank you, say that the customer will decide, and end the call. Do not repeat the offer, the request or the opening.",
+      "Never argue, and never say anything that is not true.",
+    ])
+      assert.ok(p.includes(s), `${kind}: ${s}`);
+  }
+  assert.ok(calls.other.includes('why, or what changed; what they can do now ("What is the best you can offer today?"); and for a colleague who can decide'));
+  assert.ok(calls.current.includes("- Then do step 3.") && calls.current.includes("A later no does not start step 3 again."));
+  assert.ok(take.includes("Can you apply it, please?") && take.includes("You may say yes to this offer only, exactly as written"));
+  assert.ok(take.includes("take_result: applied"));
 });
