@@ -361,6 +361,9 @@ test("with the lock off, the same search gives no call to providers with no numb
   assert.equal(intro.canStart, false);
   assert.ok(intro.text.includes("I have no number yet for Telekom, One and Yettel."), intro.text);
   assert.deepEqual(missingNumbers(r), ["Telekom", "One", "Yettel"]);
+  // A full number in a country Pariti does not call (CALL_COUNTRIES) is not missing: the agent would find the same one.
+  const abroad = prepare(OWNER, 1, facts(), { rivals: [{ company: "EE", phone: "+44 7953 966 150" }, { company: "Vidanet", phone: "1203" }], own: {}, searchFailed: false }, false, MON_10, "Yettel");
+  assert.deepEqual(missingNumbers(abroad), ["Vidanet", "Yettel"]);
 });
 
 test("three modes: mock, test and real, in target and in the first line", async () => {

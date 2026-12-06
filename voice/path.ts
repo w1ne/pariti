@@ -328,7 +328,9 @@ export function shownNumber(text: string | undefined) {
   return all.find((x) => callableNumber(x)) ?? all[0] ?? "";
 }
 // The companies of a run that code has no number to dial for (a real run): the agent looks them up (find_better_price).
-export const missingNumbers = (r: Run) => (modeOf(r) === "real" ? r.calls.filter((c) => c.state === "none").map((c) => c.company) : []);
+// A full number that the search found but that is outside the countries Pariti calls (numbers.ts inCallCountry) is
+// not missing: looking it up again would not help.
+export const missingNumbers = (r: Run) => (modeOf(r) === "real" ? r.calls.filter((c) => c.state === "none" && !callableNumber(shownNumber(c.found))).map((c) => c.company) : []);
 export function target(mode: Mode | boolean, owner: string, providerPhone: string | undefined) {
   const m: Mode = typeof mode === "boolean" ? (mode ? "test" : "real") : mode;
   const number = shownNumber(providerPhone);
