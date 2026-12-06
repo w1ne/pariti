@@ -4,7 +4,7 @@ import { offerLine, offersOf, offerToTake, type Offer } from "../../web/lib/offe
 import type { ContractFacts } from "../../web/lib/schema.ts";
 import { callInstructions } from "../../web/lib/negotiator.ts";
 import { openingLanguage } from "../numbers.ts";
-import { LOST_AFTER_MS, MAX_TRIES, MOCK_NUMBER, RETRY_MS, STUCK_MS, TEST_RETRY_MS, isStartTitle, offersView, otherPickText, modeOf, startsCalls, statusText, emptyState, engine, introText, mayFindPrice, nextProposal, prepare, target, when, type Deps, type Dial, type PathState, type Search } from "../path.ts";
+import { higherOffers, shownNumber, LOST_AFTER_MS, MAX_TRIES, MOCK_NUMBER, RETRY_MS, STUCK_MS, TEST_RETRY_MS, isStartTitle, offersView, otherPickText, modeOf, startsCalls, statusText, emptyState, engine, introText, mayFindPrice, nextProposal, prepare, target, when, type Deps, type Dial, type PathState, type Search } from "../path.ts";
 
 const OWNER = "12025550100"; // +1 202 555 0100: a number reserved for fiction, so the starter of a test run has a phone
 const TZ = "Europe/Budapest";
@@ -46,7 +46,7 @@ function harness(o: { lock?: boolean; mode?: "mock" | "test" | "real"; now?: num
     scheduled: [] as number[],
     shown: [] as { head: string; offers: Offer[] }[],
     agreed: [] as { deal: number; offer: Offer; evidence: string }[],
-    proposals: [] as { text: string; deals: number[]; buttons: string[] }[],
+    proposals: [] as { text: string; deals: number[]; buttons: string[]; rows: { choice: string; title: string; description?: string }[] }[],
     searches: 0,
     planned: [] as (Offer[] | undefined)[],
   };
@@ -59,7 +59,8 @@ function harness(o: { lock?: boolean; mode?: "mock" | "test" | "real"; now?: num
     save: async (owner, s) => void h.store.set(owner, structuredClone(s)),
     lang: async () => "English",
     send: async (_o, text) => void h.sent.push(text),
-    propose: async (_o, text, deals, buttons) => void h.proposals.push({ text, deals, buttons: buttons.map((b) => b.title) }),
+    propose: async (_o, text, deals, rows) => void h.proposals.push({ text, deals, buttons: rows.map((b) => b.title), rows }),
+    link: async () => "https://pariti.co/l/abc",
     showOffers: async (_o, _r, offers, head) => void h.shown.push({ head: head ?? "", offers }),
     agreed: async (_o, deal, offer, evidence) => void h.agreed.push({ deal, offer, evidence }),
     search: async () => (h.searches++, o.search ?? SEARCH),
@@ -255,8 +256,8 @@ test("the proposal names at most three, the most expensive first", async () => {
   await e.propose(OWNER);
   assert.equal(h.proposals.length, 1);
   assert.deepEqual(h.proposals[0].deals, [2, 1, 3]);
-  assert.equal(h.proposals[0].text, "I found 4 contracts that you pay each month. These 3 cost the most:\n1. MVM, home internet: 14 200 HUF\n2. Yettel, home internet: 9 990 HUF\n3. One, home internet: 7 990 HUF\nShall I call around for better prices? Nothing is accepted for you: you choose at the end.");
-  assert.deepEqual(h.proposals[0].buttons, ["Yes, all 3", "Choose", "Not now"]);
+  assert.equal(h.proposals[0].text, "I found 4 contracts that you pay each month. These 3 cost the most:\nShall I call around for better prices? Nothing is accepted for you: you choose at the end.");
+  assert.deepEqual(h.proposals[0].buttons, ["All 3", "MVM 14 200 HUF", "Yettel 9 990 HUF", "One 7 990 HUF", "Not now"]);
   await e.propose(OWNER);
   assert.equal(h.proposals.length, 1, "never more than one open proposal");
 });
@@ -297,7 +298,7 @@ test('"Not now" on a proposal starts nothing, and the proposal does not come aga
   const { h, e } = harness();
   await e.addFound(OWNER, 1, facts());
   await e.propose(OWNER);
-  assert.deepEqual(h.proposals[0].buttons, ["Yes", "Not now"]);
+  assert.deepEqual(h.proposals[0].buttons, ["Yettel 9 990 HUF", "Not now"]);
   await e.decline(OWNER);
   await e.propose(OWNER);
   assert.equal(h.proposals.length, 1);
@@ -645,13 +646,13 @@ test("the address goes into a call to another provider only for a service at a p
     assert.equal(n.kind, "other");
     assert.equal(n.address, undefined);
     const p = callInstructions({ customer: "x", job: "", language: "Hungarian", negotiation: n });
-    assert.ok(!p.includes("1000 Budapest") && !p.includes("Is it available at this address?"));
+    assert.ok(!p.includes("1000 Budapest") && !/available at/i.test(p), "no address and no availability question");
   }
   const { h, e } = harness();
   await e.offer(OWNER, sentDoc());
   await e.start(OWNER, 1, () => true);
   const home = callInstructions({ customer: "x", job: "", language: "Hungarian", negotiation: h.dialed[0].negotiation! });
-  assert.ok(home.includes("1000 Budapest, Test utca 1") && home.includes("Is it available at this address?"));
+  assert.ok(home.includes("1000 Budapest, Test utca 1") && /available at/i.test(home), "the address and the availability question");
 });
 
 test("a call to the other side opens in the language of the dialed number, whatever the chat language", async () => {
@@ -661,4 +662,41 @@ test("a call to the other side opens in the language of the dialed number, whate
   await e.offer(OWNER, sentDoc());
   await e.start(OWNER, 1, () => true);
   assert.ok(!("language" in h.dialed[0]), "the path gives no language: the server takes it from the number");
+});
+
+test("an offer above what they pay now is not a row; a line counts them; all above: no list, one message", async () => {
+  const x = harness();
+  await x.e.offer(OWNER, sentDoc());
+  await x.e.start(OWNER, 1, () => true);
+  await x.e.ended(OWNER, lastTag(x.h), outcome(100000));
+  await x.e.ended(OWNER, lastTag(x.h), outcome(8500));
+  await x.e.ended(OWNER, lastTag(x.h), outcome(9900));
+  const offers = x.h.shown[0].offers;
+  assert.deepEqual(offers.map((o) => o.monthly), [8500, 9900]);
+  assert.equal(higherOffers(run(x.h)), 1);
+  const v = offersView(run(x.h), offers, "English", "");
+  assert.ok(v.body.includes("1 offer costs more than you pay now, so it is not in the list."));
+  assert.ok(!v.rows.some((r) => r.title.includes("100 000")));
+  const all = harness();
+  await all.e.offer(OWNER, sentDoc());
+  await all.e.start(OWNER, 1, () => true);
+  for (let i = 0; i < 3; i++) await all.e.ended(OWNER, lastTag(all.h), outcome(12000 + i));
+  assert.equal(all.h.shown.length, 0, "no list");
+  assert.equal(all.h.sent.at(-1), "No company gave a lower price, so you keep what you have: Yettel, 9 990 HUF each month.\nRecordings and transcripts of the calls: https://pariti.co/l/abc");
+  assert.equal(run(all.h).answered, true);
+});
+
+test("a phone text of the search shows only its number, and one month is singular", async () => {
+  assert.equal(shownNumber("1220 (toll-free within the Yettel network)"), "1220");
+  assert.equal(shownNumber("+36 1 265 9210 (24/7)"), "+36 1 265 9210");
+  assert.equal(shownNumber("Call us"), "");
+  assert.equal(target(false, OWNER, "06 1 265 9210 (customer service)"), "+3612659210");
+  const search: Search = { rivals: [{ company: "Telekom", phone: "1414 (free from Telekom phones)" }], own: { phone: "1220 (toll-free within the Yettel network)" }, searchFailed: false };
+  const x = harness({ search });
+  await x.e.offer(OWNER, sentDoc(true, MON_10, search));
+  const r = run(x.h);
+  const o: Offer = { company: "Telekom", plan: "", monthly: 8000, currency: "HUF", loyaltyMonths: 1 };
+  assert.ok(otherPickText(r, o, r.calls[0], "English", TZ).startsWith("To take this offer, call Telekom at 1414 and say:\n- Price: 8 000 HUF each month\n- 1 month loyalty"));
+  assert.equal(offerLine(o), "Telekom: 8 000 HUF each month, 1 month loyalty.");
+  assert.equal(offerToTake(o), "8 000 HUF each month, 1 month loyalty");
 });

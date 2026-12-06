@@ -90,8 +90,12 @@ const language = (l: string) =>
   `The opening language is ${l}. Your first sentence of the call is in ${l}. The sentences in quotes in these instructions show the meaning only: say each of them in ${l}${l === "English" ? "" : ", never in English unless they switched to English"}.\n` +
   `Open in ${l}, in the polite formal register, in short natural sentences, one question at a time. If they answer you with a full sentence in another language, switch to it at once and stay in it. One word in another language, such as "yes", "ok" or "hello", is no reason to switch, and a name, an address or an accent is no reason either.\n${SPOKEN}`;
 
+// A price above what the customer pays now is no option: say so, ask once for less, and ask no details without it.
+const higher = (n: Now) =>
+  `A price above what the customer pays now (about ${spokenPrice(n.monthly)} ${n.currency} each month) is no option: say so in one sentence and ask one time for a plan below it. If the number is more than three times the current price, first check one time that you heard it right. If they have nothing below it, ask no details: thank them and end the call. Still report that offer with its real price.`;
+
 const BEHAVE = [
-  `How you behave: the person on the phone is not your opponent; they work inside rules. Be warm with them and firm about the request. Speak calmly, match their pace, ask one question at a time and start from what they just said.`,
+  `How you behave: the person on the phone is not your opponent; they work inside rules. Be warm with them and firm about the request. Speak calmly, match their pace, ask one question at a time and start from what they just said. Never point at a thing that they did not hear yet ("this address", "this offer", "this plan"): say the thing itself.`,
 ];
 
 // After a no, a withdrawn offer or "not possible": the caller asks a few questions, each one time, and then ends the call.
@@ -277,6 +281,7 @@ function current(b: CallBrief, n: Negotiation) {
     ``,
     ...BEHAVE,
     `How to go about it: let them offer first. Then ask for the goal, and after a no for the next, smaller request. A no is normal: take it calmly, then ask what would make a lower price possible and who can decide, each at most once in the call. Every answer is final, also "nobody": never ask it again in other words or go back. Stop when the goal is reached; after a no to your last request, or two plain no answers in a row, thank them, say that ${c} will decide, and end the call.`,
+    higher(n.now),
     soft
       ? `Do not talk about leaving, except this, one time, after a refusal, as a fact: ${p.leverage.line}`
       : `That ${c} may leave is a fact, never a threat. Name another provider only when the plan does. After a refusal you may add, one time: ${p.leverage.line}`,
@@ -304,7 +309,8 @@ function other(b: CallBrief, n: Negotiation) {
     `Start with: "Hello. I am Pariti, an AI assistant. Is this ${n.company}?" and wait. Once they confirm, say: "I hope you can help me. My customer has ${has}, but is not happy with the price. It is about ${spokenPrice(n.now.monthly)} ${n.now.currency} each month. Do you have a better plan?"`,
     ``,
     ...BEHAVE,
-    `Let them offer, and ask one time if it is their best price for a new customer. Before you say goodbye, know for each plan: the full price each month and whether it goes up later, the loyalty period, any one-time cost${n.address ? `, whether it is available at ${n.address} (ask "Is it available at this address?" in a turn of its own, then say the city, street and number slowly; the rest only if they ask)` : ""}, and how long the offer is valid. Skip what they already said.`,
+    `Let them offer, and ask one time if it is their best price for a new customer. Before you say goodbye, know for each plan: the full price each month and whether it goes up later, the loyalty period, any one-time cost${n.address ? `, whether it is available at ${n.address} (ask it in a turn of its own, with the address right after "at": "Is it available at <city, street, house number>?", for example "Is it available at Budapest, Pelda utca 12?"; say it slowly; the postcode, floor and door only if they ask; never say "this address")` : ""}, and how long the offer is valid. Skip what they already said.`,
+    higher(n.now),
     `If they say no or take an offer back: ask them to keep it, then why, the best they can do today, and for a colleague who can decide, each at most once. Every answer is final. After two plain no answers in a row, thank them and end the call.`,
     ``,
     `Limits:`,
@@ -326,7 +332,7 @@ function accept(b: CallBrief, a: Acceptance) {
     ``,
     `Opening, in two turns.`,
     `Turn 1. Say only this: "Hello. I am Pariti, an AI assistant. Is this ${a.provider}?" Then stop and wait for the answer. Do not say the name ${c} in this turn.`,
-    `Turn 2, only after they confirmed that this is ${a.provider}. Say these short sentences in one turn: "I am calling you on behalf of ${c}. You made the customer an offer on an earlier call. The customer wants to take it. Can you help me with that?" In place of "the customer" say "she" or "he" when the name makes clear which is right. Then stop and wait.`,
+    `Turn 2, only after they confirmed that this is ${a.provider}. Say these short sentences in one turn: "I am calling you on behalf of ${c}. You made the customer an offer on an earlier call: ${bare(a.offer)}. The customer wants to take it. Can you help me with that?" In place of "the customer" say "she" or "he" when the name makes clear which is right. Then stop and wait.`,
     `After turn 2 they often must find the customer first. Wait while they look. When they ask for more data, give only the thing they asked for, then stop and wait.`,
     `Whenever they ask why you call, give the reason in one sentence: your customer wants to take the offer from the earlier call.`,
     `When they do not understand you, say the same thing one more time in simpler words. Never say a sentence two times in the same words.`,
@@ -366,7 +372,7 @@ function take(b: CallBrief, a: Acceptance) {
     ``,
     `Opening, in two turns.`,
     `Turn 1. Say only this: "Hello. I am Pariti, an AI assistant. Is this ${a.provider}?" Then stop and wait for the answer. Do not say the name ${c} in this turn.`,
-    `Turn 2, only after they confirmed that this is ${a.provider}. Say these short sentences in one turn: "I hope you can help me. I am calling you on behalf of ${c}. You made the customer an offer on an earlier call. The customer wants to take it. Can you apply it, please?${number}" In place of "the customer" say "she" or "he" when the name makes clear which is right. Then stop and wait.`,
+    `Turn 2, only after they confirmed that this is ${a.provider}. Say these short sentences in one turn: "I hope you can help me. I am calling you on behalf of ${c}. You made the customer an offer on an earlier call: ${bare(a.offer)}. The customer wants to take it. Can you apply it, please?${number}" In place of "the customer" say "she" or "he" when the name makes clear which is right. Then stop and wait.`,
     `After turn 2 they often must find the customer first. Wait while they look. When they ask for more data, give only the thing they asked for, then stop and wait.`,
     ...(t.permission ? [`If they ask if you may act for ${c}, say that ${c} gave you a signed permission.`] : []),
     `Whenever they ask why you call, give the reason in one sentence: your customer wants to take the offer from the earlier call.`,

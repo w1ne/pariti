@@ -86,8 +86,7 @@ async function saveDeal(owner: string, facts: ContractFacts, providerPhone?: str
 
 // The offers message of a run, with the dashboard link where its recordings and transcripts are.
 async function viewOf(owner: string, run: Run, offers: Offer[], head?: string) {
-  const link = await A.dashboardLink(owner).catch((e) => (console.error("dashboard link:", e instanceof Error ? e.message : e), ""));
-  return offersView(run, offers, await lang(owner), link, head);
+  return offersView(run, offers, await lang(owner), await deps.link(owner), head);
 }
 // The offers also stay on the deal (Deal.offers, stored data of its own shape), for the deal list and the dashboard.
 async function keepOnDeal(owner: string, deal: number, offers: Offer[]) {
@@ -149,12 +148,14 @@ const deps: Deps = {
   save: (owner, s) => A.setMeta(owner, { path: s }),
   lang,
   send,
-  async propose(owner, text, deals, buttons) {
+  async propose(owner, text, deals, rows) {
     const io = A.channel();
     if (!io) return;
-    await R.bindChoice(owner, io.send, { kind: "buttons", body: text, buttons: [] }, { kind: "found", deals }, buttons);
+    const l = await lang(owner);
+    await R.bindChoice(owner, io.send, { kind: "list", body: text, button: pathText(l).chooseButton, sections: [] }, { kind: "found", deals }, rows);
     await A.told(owner, text, true);
   },
+  link: (owner) => A.dashboardLink(owner).catch((e) => (console.error("dashboard link:", e instanceof Error ? e.message : e), "")),
   async showOffers(owner, run, offers, head) {
     const io = A.channel();
     if (!io) return;
@@ -308,7 +309,7 @@ const batchDeps = (send: A.Send): BatchDeps => ({
     return deal;
   },
   async propose(owner, total, deals, noPrice, failed) {
-    const text = await E.proposeSent(owner, total, deals, noPrice, failed);
+    const text = await E.sentBatch(owner, total, deals, noPrice, failed);
     if (text) await A.told(owner, text, true);
   },
   turn: (owner, caption) =>
@@ -343,11 +344,6 @@ export const pathEnded = (owner: string, tag: string, outcome: unknown) => E.end
 // A row of a run's offers message (rich.ts pick).
 export const pickOffer = (owner: string, deal: number, choice: Offer | "keep") => E.pick(owner, deal, choice);
 
-// The contracts of a proposal as rows of a list, for "Choose".
-export async function foundRows(owner: string, deals: number[]) {
-  const s: PathState = await deps.load(owner);
-  return s.found.filter((f) => deals.includes(f.deal)).map((f) => ({ deal: f.deal, title: f.facts.provider, description: `${f.facts.service}: ${num(f.facts.monthly)} ${iso(f.facts.currency)}` }));
-}
 
 // "See offers" on the deal card of a deal with a run: its offers message (no offers while it is answered or no run
 // gave any). null: the deal had no run.
