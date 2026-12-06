@@ -22,7 +22,7 @@ import { callableNumber, callMeLimit, inCallCountry } from "./numbers.ts";
 import { checkTalkCall, talkCalls } from "./talk-calls.ts";
 import { resetAt, VOICES, hold, callPlaced, otherSideAnswered, tasks, billing, prices, calls, documents, dashboardLink, dashboardOwner, openLink, profile, redirects, switches, testLockReady, otherSideEnded, account, isWeb, keyOf, openWebChat, callEnded, webCallEnded, turns, changeAccount, digits, disconnectGoogle, googleOn, googleToken, pickerToken, reviewPicked, meta, memoryOf, phoneOf, start, voiceAct, voiceContext, voiceTools, type Phone } from "./agent.ts";
 import { deployStatus, version } from "./deploy.ts";
-import { emailIn, googleConnectUrl, googleFinish, googleStartUrl, graph, linkOwner, metaCallReplies, metaFailures, metaMessages, metaSend, metaSigned, token, transcribe, whatsapp } from "./whatsapp.ts";
+import { emailIn, googleConnectUrl, googleFinish, googleStartUrl, graph, linkOwner, metaFailures, metaMessages, metaSend, metaSigned, token, transcribe, whatsapp } from "./whatsapp.ts";
 
 recordErrors(); // keeps the last error lines for /admin/pulse
 const env = (k: string, d = "") => process.env[k] || d;
@@ -128,7 +128,6 @@ const OUTCOME = {
 type Placed = { report: (text: string, outcome?: any) => void; customer?: boolean }; // outcome: report_outcome's arguments
 const placed = new Map<string, Placed>();
 const reported = new Set<string>(); // negotiation calls whose outcome was already reported
-const asked = new Map<string, { brief: Brief; p: Placed }>(); // WhatsApp: their number -> the call waiting for their yes
 const summaries = new Map<string, string>(); // a customer call's report_outcome summary, until the call ends
 const outcomes = new Map<string, any>(); // every call's report_outcome arguments, until the call ends (kept with its record)
 
@@ -167,7 +166,6 @@ async function ring(brief: Brief, via: "phone" | "whatsapp" | "mock", p: Placed,
   }
 }
 
-const lastRung = new Map<string, number>(); // when each person was last called on WhatsApp
 // WhatsApp lets a business call only people who agreed to it: ring them if they did, otherwise ask them.
 async function viaWhatsapp(_brief: Brief, _p: Placed): Promise<string> {
   // A permission request is itself an outbound contact and must also remain disabled.
@@ -305,16 +303,6 @@ app.post("/meta", async (c) => {
     const ok = await fetch(`${env("DEV_URL")}/meta`, { method: "POST", body: raw, headers: { "content-type": "application/json", "x-hub-signature-256": c.req.header("x-hub-signature-256") ?? "" }, signal: AbortSignal.timeout(8000) })
       .then((r) => r.ok || (console.error(`dev forward: ${r.status}; Meta will send it again`), false), (e) => (console.error(`dev forward: ${e.message}; Meta will send it again`), false));
     return c.body(null, ok ? 200 : 503);
-  }
-  // The other side answered "may Pariti call you?".
-  for (const r of metaCallReplies(b)) {
-    const o = asked.get(r.from);
-    if (!o) continue;
-    asked.delete(r.from);
-    if (r.yes && Date.now() - (lastRung.get(r.from) ?? 0) < 90_000) continue; // already called them meanwhile
-    if (r.yes) lastRung.set(r.from, Date.now());
-    if (r.yes) ring(o.brief, "whatsapp", o.p).catch((e) => o.p.report(e instanceof Error ? e.message : "The call could not start."));
-    else o.p.report("They declined the call on WhatsApp.");
   }
   metaFailures(b); // a message Meta could not deliver, e.g. outside the 24-hour window
   // WhatsApp's own word on each call (ringing, accepted, rejected, why it ended): the only way to see why a call failed.
