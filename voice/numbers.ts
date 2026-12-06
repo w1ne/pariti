@@ -79,11 +79,17 @@ export function defaultGoal(amount?: number, income = false): { target: number; 
   return { target: Math.round(amount * (1 + g.target / 100)), limit: Math.round(amount * (1 + g.limit / 100)) };
 }
 
-// The test lock (NEGOTIATION_TEST_NUMBERS): on unless it is "off". While it is on, calls ring the team's test phones
-// (voice/server.ts), and every call of a price run rings the person who started it (voice/path.ts target).
-export const testLockOn = (env: Record<string, string | undefined> = process.env) => env.NEGOTIATION_TEST_NUMBERS !== "off";
-export const testPhones = (env: Record<string, string | undefined> = process.env) =>
-  testLockOn(env) ? (env.NEGOTIATION_TEST_NUMBERS ?? "").split(",").map((n) => n.replace(/\D/g, "")).filter(Boolean) : [];
+// The test lock: while it is on, calls ring the team's test phones (voice/server.ts), and every call of a price run
+// rings the person who started it (voice/path.ts target). NEGOTIATION_TEST_NUMBERS lists the team's phones; "off" there
+// makes it off by default. The owner switches it on /admin (switches.ts), which outlasts restarts and overrides that default.
+let lockSwitch: boolean | null = null;
+export const setTestLock = (on: boolean | null) => void (lockSwitch = on);
+export const testLockOn = (env: Record<string, string | undefined> = process.env) => lockSwitch ?? env.NEGOTIATION_TEST_NUMBERS !== "off";
+// The team's own phones, whether or not the lock is on: their deals are test deals.
+export const teamPhones = (env: Record<string, string | undefined> = process.env) =>
+  (env.NEGOTIATION_TEST_NUMBERS ?? "").split(",").map((n) => n.replace(/\D/g, "")).filter(Boolean);
+// The numbers a negotiation call may ring while the lock is on; none when it is off.
+export const testPhones = (env: Record<string, string | undefined> = process.env) => (testLockOn(env) ? teamPhones(env) : []);
 
 // The opening language of a call to the other side: the language of the dialed number's country (Hungarian for +36,
 // else English). Never the chat's language or the person's setting: those are for calls with the person.
