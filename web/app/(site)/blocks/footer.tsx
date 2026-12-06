@@ -29,9 +29,14 @@ export function Footer({ site = en }: { site?: Site }) {
           <Year />
           {after}
         </p>
-        <a href={footer.link.href} className="text-xs font-medium">
-          {footer.link.label} <Icon name="arrow-up-right" className="size-3 inline" />
-        </a>
+        <div className="flex gap-5">
+          <a href={footer.signIn.href} className="text-xs font-medium">
+            {footer.signIn.label}
+          </a>
+          <a href={footer.link.href} className="text-xs font-medium">
+            {footer.link.label} <Icon name="arrow-up-right" className="size-3 inline" />
+          </a>
+        </div>
       </footer>
     </div>
   );

@@ -23,6 +23,7 @@ const pl: Site = {
     logo: { label: "pariti", href: "/pl", ariaLabel: "Pariti, strona główna" },
     copyright: "© {year} Pariti. Lepsza oferta zaczyna się od rozmowy.",
     link: { label: "Oparte na zaufaniu", href: "/pl#why-pariti" },
+    signIn: { label: "Zaloguj się", href: "/app" },
     /** Published research, with its source. */
     research: {
       title: "Co mówią badania",

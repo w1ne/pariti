@@ -25,6 +25,7 @@ const hu: Site = {
     logo,
     copyright: "© {year} Pariti. A jobb ajánlat egy beszélgetéssel indul.",
     link: { label: "Bizalomra építünk", href: "/hu#why-pariti" },
+    signIn: { label: "Bejelentkezés", href: "/app" },
     /** Published research, with its source. */
     research: {
       title: "Mit mondanak a kutatások",

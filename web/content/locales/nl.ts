@@ -25,6 +25,7 @@ const nl: Site = {
     logo,
     copyright: "© {year} Pariti. Een betere deal begint met een gesprek.",
     link: { label: "Gebouwd op vertrouwen", href: "/nl#why-pariti" },
+    signIn: { label: "Inloggen", href: "/app" },
     /** Published research, with its source. */
     research: {
       title: "Wat onderzoek zegt",
