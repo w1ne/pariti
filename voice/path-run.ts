@@ -96,6 +96,8 @@ async function keepOnDeal(owner: string, deal: number, offers: Offer[]) {
   if (!d) return;
   d.offers = offers.map((o) => ({
     label: o.plan ? `${o.company}: ${o.plan}` : o.company,
+    company: o.company, // the company that made the offer: the price table files it there (prices.ts dealRows)
+    ...(runMode() !== "real" && { test: true }), // a test or mock call: kept on the deal, never a price in the table
     amount: o.monthly,
     lockInMonths: o.loyaltyMonths ? o.loyaltyMonths : null,
     permanent: !(o.discountMonths && o.afterDiscount !== undefined && o.afterDiscount !== o.monthly),
