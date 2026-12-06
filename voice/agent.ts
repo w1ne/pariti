@@ -25,6 +25,7 @@ import * as R from "./rich.ts";
 import { money, termValue, won, type Audit, type Extraction, type ReplyReview } from "../web/lib/schema.ts";
 import { offerNumbers, type Acceptance, type Negotiation } from "../web/lib/negotiator.ts";
 import { priceStore, lines as priceLines } from "./prices.ts";
+import { testPhones } from "./numbers.ts";
 import type { Lang } from "./language.ts";
 import { mayFindPrice, startsCalls, type PathState } from "./path.ts";
 import * as P from "./path-run.ts";
@@ -134,7 +135,9 @@ export async function profile(from: string): Promise<Profile> {
 async function saveProfile(from: string, p: Profile) {
   await thread(from);
   await memory.updateWorkingMemory({ ...where(from), workingMemory: JSON.stringify(p) });
-  for (const d of p.deals ?? []) await prices.recordDeal(d).catch((e) => console.error("prices:", e.message)); // each price once (prices.ts dedupes)
+  // Each price once (prices.ts dedupes). The team's test phones make test deals: their prices are not real.
+  if (!testPhones().includes(from.replace(/\D/g, "")))
+    for (const d of p.deals ?? []) await prices.recordDeal(d).catch((e) => console.error("prices:", e.message));
 }
 // Their deals, and saving them back (voice/rich.ts: taps, approvals, the demo command).
 export const dealsOf = async (from: string) => (await profile(from)).deals ?? [];
