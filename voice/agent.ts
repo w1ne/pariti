@@ -13,7 +13,7 @@ import { createStep, createWorkflow } from "@mastra/core/workflows";
 import { LibSQLStore, LibSQLVector } from "@mastra/libsql";
 import { linkStore } from "./links.ts";
 import { callStore } from "./calls.ts";
-import { taskStore, taskLines, taskFlow, kick, stopRuns, checkTurn, checkAsk, TASK_STATUSES, type TurnSeen } from "./tasks.ts";
+import { taskStore, taskLines, taskFlow, kick, stopRuns, checkTurn, checkAsk, RECOVERY, TASK_STATUSES, type TurnSeen } from "./tasks.ts";
 import { documentStore, renderPdf } from "./documents.ts";
 import { billingStore, feeTerms, plan as feePlan, roundMoney } from "./billing.ts";
 import { checkoutLink, deleteCustomer } from "./stripe.ts";
@@ -1046,7 +1046,7 @@ const followUp = createWorkflow({ id: "follow-up", inputSchema: FollowUp, output
 
 // A run per task (tasks.ts): it wakes the agent about the task until it is done. A wake keeps the trust of the turn that opened it.
 const taskRuns = taskFlow(tasks, { turn: (o, text, trust) => turn(o, text, io!.send, io?.phone, trust) });
-export const mastra = new Mastra({ storage, agents: { pariti: agent }, workflows: { followUp, taskRuns }, logger: false, recovery: { workflowScanIntervalMs: 20_000 } });
+export const mastra = new Mastra({ storage, agents: { pariti: agent }, workflows: { followUp, taskRuns }, logger: false, recovery: RECOVERY });
 const flow = (): typeof followUp => mastra.getWorkflow("followUp");
 
 // Follow-ups not yet due, newest first.
@@ -1112,7 +1112,8 @@ export async function start(send: Send, phone?: Phone) {
   // A price run that waits on a deferred job gets a step soon after a start: a call placed before the restart is lost
   // and is dialed again (path.ts LOST_AFTER_MS), without waiting for the job's own time.
   // Every unfinished task has its run: sleeping ones were restarted above; a task without one (made before runs) gets one.
-  void tasks.owners().then(async (all) => { for (const o of all) await kickTasks(o); }).catch((e) => console.error("tasks:", e instanceof Error ? e.message : e));
+  // After the old process's leases ran out (15 s), so a run it left behind can be restarted.
+  setTimeout(() => void tasks.owners().then(async (all) => { for (const o of all) await kickTasks(o); }).catch((e) => console.error("tasks:", e instanceof Error ? e.message : e)), 30_000).unref();
   setTimeout(() => void wakePaths().catch((e) => console.error("wake price runs:", e instanceof Error ? e.message : e)), 100_000);
 }
 
@@ -1126,7 +1127,13 @@ const taskFlowOf = () => mastra.getWorkflow("taskRuns") as typeof taskRuns;
 export const kickTasks = (from: string) => kick(tasks, taskFlowOf, digits(from)).catch((e) => console.error("tasks:", e instanceof Error ? e.message : e));
 // After a turn the person started, the completion check (tasks.ts checkTurn), with Gemini as in the chat. TASK_CHECK=0 skips it.
 const askCheck = checkAsk(google(env("GEMINI_TEXT_MODEL", "gemini-flash-latest")), THINKING);
-const checking = new Set<Promise<unknown>>();
+// Work that deploys wait for besides turns (server.ts /busy): the check after a turn, a call's result on its way to a turn.
+const held = new Set<Promise<unknown>>();
+export function hold<T>(p: Promise<T>) {
+  held.add(p);
+  void p.then(() => held.delete(p), () => held.delete(p));
+  return p;
+}
 async function afterTurn(seen: TurnSeen) {
   await checkTurn(tasks, askCheck, seen).catch((e) => console.error("task check:", e instanceof Error ? e.message : e));
   await kickTasks(seen.owner);
@@ -1136,15 +1143,13 @@ async function afterTurn(seen: TurnSeen) {
 // person: the person started it (their own message, a caption with their files, a call with them): it gets the check.
 const queue = new Map<string, Promise<unknown>>();
 export const busy = (from: string) => queue.has(digits(from));
-export const turns = () => queue.size + checking.size; // turns running or waiting, and checks after them, for deploys (server.ts /busy)
+export const turns = () => queue.size + held.size; // turns running or waiting, and work held after them, for deploys (server.ts /busy)
 export function turn(from: string, text: string, send = io!.send, phone = io?.phone, trust: Trust = "user", person = false) {
   const k = digits(from);
   const run = (queue.get(k) ?? Promise.resolve()).catch(() => {}).then(() => think(from, text, send, phone, trust));
   queue.set(k, run);
   // Off the reply path: the check runs after the turn, while their next message may already be in the queue.
-  const after = run.then((r) => afterTurn({ owner: k, person, trust, said: text, did: r.did, replies: r.replies }), () => kickTasks(k));
-  checking.add(after);
-  void after.finally(() => checking.delete(after));
+  hold(run.then((r) => afterTurn({ owner: k, person, trust, said: text, did: r.did, replies: r.replies }), () => kickTasks(k)));
   return run.finally(() => queue.get(k) === run && queue.delete(k));
 }
 async function think(from: string, text: string, send: Send, phone?: Phone, trust: Trust = "user"): Promise<{ did: string[]; replies: string[] }> {
@@ -1396,7 +1401,9 @@ export async function voiceContext(from: string) {
 // A voice call with the customer ended: the transcript goes into their chat thread as a turn of the chat agent,
 // which saves what it learned (working memory, track_deal) and writes them the next step. The chat goes on from there.
 // A negotiation call we placed for them is over: the agent follows up in their chat (deal, message, next step).
-export async function otherSideEnded(from: string, text: string, outcome?: any) {
+// Held from its start, so a deploy never cuts a call's result off before its turn is queued.
+export const otherSideEnded = (from: string, text: string, outcome?: any) => hold(otherSideResult(from, text, outcome));
+async function otherSideResult(from: string, text: string, outcome?: any) {
   console.log(`negotiation call result for …${digits(from).slice(-4)}`);
   const list = offerNumbers(outcome);
   await tasks.answered(from); // what waited for the other side is open again; this turn decides anew
@@ -1411,7 +1418,8 @@ export async function otherSideEnded(from: string, text: string, outcome?: any) 
 
 // The call back to accept the offer that the person picked is over. They already chose: the chat reports how to take
 // the offer, and does not ask them to choose again. After a server restart the result comes through otherSideEnded.
-export async function acceptCallEnded(from: string, provider: string, offer: string, text: string, outcome?: any) {
+export const acceptCallEnded = (from: string, provider: string, offer: string, text: string, outcome?: any) => hold(acceptResult(from, provider, offer, text, outcome));
+async function acceptResult(from: string, provider: string, offer: string, text: string, outcome?: any) {
   console.log(`accept call result for …${digits(from).slice(-4)}`);
   await tasks.answered(from);
   await turn(

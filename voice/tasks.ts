@@ -87,6 +87,11 @@ export function taskStore(dir: string) {
       const { rows } = await db.execute({ sql: `SELECT * FROM tasks WHERE owner = ?${all ? "" : " AND status IN ('open', 'waiting_customer', 'waiting_other_side')"} ORDER BY id`, args: [digits(owner)] });
       return rows.map(row);
     },
+    // When its run wakes it next (the run's own sleep), for the list and for kick to see a run that stalled.
+    async wakeAt(id: number, at: number) {
+      await ready;
+      await db.execute({ sql: "UPDATE tasks SET next_at = ? WHERE id = ?", args: [at, id] });
+    },
     // Whose tasks are not finished: at a start, each gets its runs checked (kick).
     async owners() {
       await ready;
@@ -133,7 +138,12 @@ export function wakeText(t: Task) {
 const Round = z.object({ owner: z.string(), id: z.number(), at: z.number(), end: z.boolean() });
 type Round = z.infer<typeof Round>;
 export type TaskTurn = (owner: string, text: string, trust: TaskTrust) => Promise<unknown>;
-export const TASK_FLOW = "taskFlow";
+// Mastra's recovery restarts stopped runs a few at a time, and a restarted run holds its slot until it ends: runs that
+// sleep for days (follow-ups, tasks in backoff) filled every slot, and the rest were never restarted after a deploy.
+// A restarted run that sleeps costs a timer, so there is no limit.
+export const RECOVERY = { workflowScanIntervalMs: 20_000, workflowConcurrency: Infinity };
+// An open task whose run should have woken it this long ago has a run that stopped: kick restarts it.
+export const STALLED_MS = 10 * 60_000;
 
 // backoff and leaseTtlMs (how soon a run of a stopped process is taken over) are for tests.
 export function taskFlow(store: TaskStore, d: { turn: TaskTurn; backoff?: (attempts: number) => number; leaseTtlMs?: number }) {
@@ -150,7 +160,9 @@ export function taskFlow(store: TaskStore, d: { turn: TaskTurn; backoff?: (attem
         const t = await store.get(owner, id);
         if (!t || !LIVE.includes(t.status)) return { owner, id, at: 0, end: true };
         if (t.status !== "open") return (await suspend({ status: t.status })) as never;
-        return { owner, id, at: Date.now() + wait(t.attempts), end: false };
+        const at = Date.now() + wait(t.attempts);
+        await store.wakeAt(id, at);
+        return { owner, id, at, end: false };
       };
       const t = await store.get(owner, id);
       // Resumed after an event (its own turn already ran): no turn now; open goes on after the backoff.
@@ -194,6 +206,14 @@ export function kick(store: TaskStore, flow: () => TaskFlow, owner: string, now 
           continue;
         }
         if (t.status !== "open") continue; // still waiting: the suspended run stays suspended
+        // A run of a stopped process that recovery did not take over: restart it. Mastra refuses a run that a live
+        // process still holds (its lease), so this never makes a second run of one that goes on.
+        if (now > t.next_at + STALLED_MS)
+          for (const r of mine.filter((x) => x.snap.status === "running" || x.snap.status === "waiting")) {
+            console.log(`task #${t.id}: its run stopped; restarting it`);
+            const run = await flow().createRun({ runId: r.runId, resourceId: k });
+            void run.restart().catch((e: unknown) => console.error(`task #${t.id} restart:`, e instanceof Error ? e.message : e));
+          }
         for (const r of mine.filter((x) => x.snap.status === "suspended")) {
           const run = await flow().createRun({ runId: r.runId, resourceId: k });
           // Not awaited: a resumed run goes on to its next sleep (hours) before it settles.

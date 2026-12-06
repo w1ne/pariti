@@ -184,7 +184,7 @@ const deps: Deps = {
     if (!phone) throw new Error("No phone line.");
     return phone.callOtherSide(
       { to: d.to, customer: d.customer, job: "", asks: [], for: owner, deal: d.deal, negotiation: d.negotiation, acceptance: d.acceptance, anyNumber: d.anyNumber, tag: d.tag },
-      (_text, outcome) => void pathEnded(owner, d.tag, outcome).catch((e) => console.error("path result:", e)),
+      (_text, outcome) => void A.hold(pathEnded(owner, d.tag, outcome)).catch((e) => console.error("path result:", e)),
     );
   },
   schedule: (owner, deal, at) => A.schedulePath(owner, deal, at),

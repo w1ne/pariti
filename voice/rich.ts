@@ -998,7 +998,7 @@ export async function tap(id: string, c: TapCtx): Promise<boolean | string> {
       // Its result comes back later: with several offers, as the offers card and a choice.
       // The result comes much later: it works on fresh state from storage, not on this tap's.
       result = await c.call({ to, customer: p.customer, job: brief.job, asks: brief.asks, for: c.from.replace(/\D/g, ""), deal: d.id, anyNumber: true }, (text, outcome) =>
-        void reportedCall(c.from, d.id, text, outcome, c.send, c.phone).catch((e) => console.error("call result:", e)),
+        void A.hold(reportedCall(c.from, d.id, text, outcome, c.send, c.phone)).catch((e) => console.error("call result:", e)),
       );
     } catch (e) {
       await c.send(c.from, t.callFailed(e instanceof Error ? e.message : "unknown error"));

@@ -20,7 +20,7 @@ import { runBilling, stripeEvent, stripeOn, verifyStripe } from "./stripe.ts";
 import { mockPersona, mockTarget } from "./mock.ts";
 import { callableNumber, callMeLimit, inCallCountry } from "./numbers.ts";
 import { checkTalkCall, talkCalls } from "./talk-calls.ts";
-import { VOICES, billing, prices, calls, documents, dashboardLink, dashboardOwner, openLink, profile, otherSideEnded, account, isWeb, keyOf, openWebChat, callEnded, webCallEnded, turns, changeAccount, digits, disconnectGoogle, googleOn, googleToken, pickerToken, reviewPicked, meta, memoryOf, phoneOf, start, voiceAct, voiceContext, voiceTools, type Phone } from "./agent.ts";
+import { VOICES, hold, billing, prices, calls, documents, dashboardLink, dashboardOwner, openLink, profile, otherSideEnded, account, isWeb, keyOf, openWebChat, callEnded, webCallEnded, turns, changeAccount, digits, disconnectGoogle, googleOn, googleToken, pickerToken, reviewPicked, meta, memoryOf, phoneOf, start, voiceAct, voiceContext, voiceTools, type Phone } from "./agent.ts";
 import { deployStatus, version } from "./deploy.ts";
 import { emailIn, googleConnectUrl, googleFinish, googleStartUrl, graph, linkOwner, metaCallReplies, metaFailures, metaMessages, metaSend, metaSigned, token, transcribe, whatsapp } from "./whatsapp.ts";
 
@@ -496,7 +496,7 @@ async function voiceTool(from: string, name: string, args: any, ref: string): Pr
   const owner = ref.includes("~") ? ref.split("~")[1] : "";
   // A call of a price run (voice/path.ts) goes back to its run, by its tag.
   const tag = ref.split("~").slice(2).find((x) => x.startsWith("p"))?.slice(1);
-  const lost = tag ? (_t: string, o?: any) => void pathEnded(owner, tag, o).catch((e) => console.error("path result:", e)) : (t: string, o?: any) => void otherSideEnded(owner, t, o).catch((e) => console.error("call result:", e));
+  const lost = tag ? (_t: string, o?: any) => void hold(pathEnded(owner, tag, o)).catch((e) => console.error("path result:", e)) : (t: string, o?: any) => void otherSideEnded(owner, t, o).catch((e) => console.error("call result:", e));
   const p = ref ? (placed.get(ref) ?? (owner ? { report: lost } : undefined)) : undefined;
   const key = ref || `in-${digits(from)}`;
   // The call is over (sent by the voice agent at hang-up, whoever hung up). A call with the customer
@@ -513,12 +513,13 @@ async function voiceTool(from: string, name: string, args: any, ref: string): Pr
         .save({ id: c.id, owner: customer, counterpart: String(c.counterpart ?? ""), direction: c.direction, kind: ref.includes("~") ? "negotiation" : c.kind, deal_id: dealOf(ref), started_at: Number(c.started_at) || undefined, duration_s: Number(c.duration_s) || 0, transcript: String(args.transcript ?? ""), summary: String(outcome?.summary ?? ""), outcome })
         .catch((e) => console.error("call record:", e));
     // A negotiation call that ended before report_outcome (they hung up): report it from the transcript.
-    if (p && !p.customer && (placed.has(ref) || owner) && !reported.has(ref)) void reportHungUp(p, String(args.transcript ?? ""));
+    // Held: deploys wait for it (it reads the transcript with the model before the result's turn is queued).
+    if (p && !p.customer && (placed.has(ref) || owner) && !reported.has(ref)) void hold(reportHungUp(p, String(args.transcript ?? "")));
     reported.delete(ref);
     if (ref) placed.delete(ref);
     const summary = summaries.get(key);
     summaries.delete(key);
-    if (from && (!ref || p?.customer)) callEnded(from, String(args.transcript ?? ""), summary).catch((e) => console.error("call ended:", e));
+    if (from && (!ref || p?.customer)) hold(callEnded(from, String(args.transcript ?? ""), summary)).catch((e) => console.error("call ended:", e));
     return { result: "ok" };
   }
   if (name === "call_failed") {

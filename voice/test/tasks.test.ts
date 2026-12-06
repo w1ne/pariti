@@ -4,7 +4,9 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 process.env.DATA_DIR ??= mkdtempSync(join(tmpdir(), "pariti-tasks-data-"));
-const { taskStore, taskFlow, kick, stopRuns, checkTurn, backoff, MAX_ATTEMPTS } = await import("../tasks.ts");
+const { taskStore, taskFlow, kick, stopRuns, checkTurn, backoff, MAX_ATTEMPTS, RECOVERY } = await import("../tasks.ts");
+const { createStep, createWorkflow } = await import("@mastra/core/workflows");
+const { z } = await import("zod");
 const { Mastra } = await import("@mastra/core");
 const { LibSQLStore } = await import("@mastra/libsql");
 
@@ -15,6 +17,12 @@ const MIN = 60_000;
 type Store = ReturnType<typeof store>;
 type Seen = { owner: string; text: string; trust: string };
 // The task runs on Mastra with LibSQL in `dir`, like the server; `turn` stands in for a turn of the agent.
+// Other runs that sleep for a day, as follow-ups do.
+const naps = () =>
+  createWorkflow({ id: "nap", inputSchema: z.object({ at: z.number() }), outputSchema: z.any(), options: { leaseTtlMs: 600 } })
+    .sleepUntil(async ({ inputData }) => new Date(inputData.at))
+    .then(createStep({ id: "up", inputSchema: z.any(), outputSchema: z.any(), execute: async () => ({}) }))
+    .commit();
 function runs(dir: string, s: Store, turn: (t: Seen, n: number) => unknown, o: { backoff?: number; leaseTtlMs?: number } = {}) {
   const seen: Seen[] = [];
   const flow = taskFlow(s, {
@@ -26,7 +34,8 @@ function runs(dir: string, s: Store, turn: (t: Seen, n: number) => unknown, o: {
     backoff: () => o.backoff ?? 30,
     leaseTtlMs: o.leaseTtlMs,
   });
-  const mastra = new Mastra({ storage: new LibSQLStore({ id: "t", url: `file:${dir}/pariti.db` }), workflows: { taskRuns: flow }, logger: false, recovery: { workflowScanIntervalMs: 300, workflowGraceMs: 100 } });
+  // The server's recovery settings, with shorter waits.
+  const mastra = new Mastra({ storage: new LibSQLStore({ id: "t", url: `file:${dir}/pariti.db` }), workflows: { nap: naps(), taskRuns: flow }, logger: false, recovery: { ...RECOVERY, workflowScanIntervalMs: 300, workflowGraceMs: 100 } });
   const get = () => mastra.getWorkflow("taskRuns") as typeof flow;
   const status = async () => {
     const { runs } = await get().listWorkflowRuns({});
@@ -144,30 +153,64 @@ test("a suspended run is resumed after a restart, from storage", async () => {
   assert.equal(after.seen.length, 1);
 });
 
-test("a run sleeping when its process stopped is taken over and goes on at the next round", async () => {
-  const d = dir();
-  const s = store(d);
-  const task = await s.add(A, { what: "Find a cheaper phone plan" }, past());
-  // The first process acts once, starts the sleep, and dies.
+// A process that starts `napping` day-long runs, acts once on the task, starts its sleep, and dies.
+async function crashAfterFirstWake(d: string, napping = 0) {
   const child = `
     const { taskStore, taskFlow, kick } = await import(${JSON.stringify(new URL("../tasks.ts", import.meta.url).pathname)});
     const { Mastra } = await import("@mastra/core");
     const { LibSQLStore } = await import("@mastra/libsql");
+    const { createStep, createWorkflow } = await import("@mastra/core/workflows");
+    const { z } = await import("zod");
+    const nap = (${naps.toString()})();
     const s = taskStore(${JSON.stringify(d)});
     const flow = taskFlow(s, { turn: async () => { setTimeout(() => process.exit(0), 300); }, backoff: () => 2000, leaseTtlMs: 600 });
-    const m = new Mastra({ storage: new LibSQLStore({ id: "t", url: "file:${d}/pariti.db" }), workflows: { taskRuns: flow }, logger: false });
+    const m = new Mastra({ storage: new LibSQLStore({ id: "t", url: "file:${d}/pariti.db" }), workflows: { nap, taskRuns: flow }, logger: false });
+    for (let i = 0; i < ${napping}; i++) await (await m.getWorkflow("nap").createRun()).startAsync({ inputData: { at: Date.now() + 86400000 } });
     await kick(s, () => m.getWorkflow("taskRuns"), "${A}");
     setTimeout(() => process.exit(1), 10000);`;
   const { execFileSync } = await import("node:child_process");
   execFileSync(process.execPath, ["--input-type=module", "-e", child], { cwd: new URL("..", import.meta.url).pathname, stdio: "inherit" });
-  assert.equal((await s.get(A, task.id))!.attempts, 1);
+}
+
+test("a run sleeping when its process stopped is taken over and goes on at the next round, also among many sleeping runs", async () => {
+  // Many: more than Mastra restarts at once by default (5); each sleeping run held its slot, and the task's run was never
+  // restarted after a deploy (dev, 2026-12-06).
+  for (const napping of [0, 8]) {
+    const d = dir();
+    const s = store(d);
+    const task = await s.add(A, { what: "Find a cheaper phone plan" }, past());
+    await crashAfterFirstWake(d, napping);
+    assert.equal((await s.get(A, task.id))!.attempts, 1);
+    const after = runs(d, s, async () => void (await s.update(A, task.id, { status: "done" })), { leaseTtlMs: 600 });
+    await after.mastra.startWorkers();
+    void after.mastra.restartAllActiveWorkflowRuns();
+    await until(`the run ends (${napping} other runs sleep)`, async () => (await after.status()).includes("success"), 20_000);
+    assert.equal(after.seen.length, 1);
+    assert.equal((await s.get(A, task.id))!.attempts, 2);
+    await after.mastra.stopWorkers();
+    const nap = after.mastra.getWorkflow("nap");
+    for (const r of (await nap.listWorkflowRuns({})).runs) await (await nap.createRun({ runId: r.runId })).cancel(); // their day-long sleeps
+  }
+});
+
+test("a run that stopped and that recovery did not take over is restarted by the next kick, never twice", async () => {
+  const d = dir();
+  const s = store(d);
+  const task = await s.add(A, { what: "Take the DK Hosting offer" }, past());
+  await crashAfterFirstWake(d);
   const after = runs(d, s, async () => void (await s.update(A, task.id, { status: "done" })), { leaseTtlMs: 600 });
-  await after.mastra.startWorkers();
-  void after.mastra.restartAllActiveWorkflowRuns();
-  await until("the run ends", async () => (await after.status()).includes("success"), 20_000);
+  // No recovery here (no workers, no restart at start). Its wake time has not passed: kick leaves it alone.
+  await new Promise((x) => setTimeout(x, 1000)); // the dead process's lease runs out
+  await after.kick(A);
+  await new Promise((x) => setTimeout(x, 300));
+  assert.equal(after.seen.length, 0);
+  // Long past its wake time: the run stopped, and kick restarts it, once, however often it is called.
+  const { createClient } = await import("@libsql/client");
+  await createClient({ url: `file:${d}/pariti.db` }).execute("UPDATE tasks SET next_at = 0");
+  await Promise.all([after.kick(A), after.kick(A)]);
+  await until("the run ends", async () => (await after.status()).includes("success"));
   assert.equal(after.seen.length, 1);
-  assert.equal((await s.get(A, task.id))!.attempts, 2);
-  await after.mastra.stopWorkers();
+  assert.equal((await after.status()).length, 1);
 });
 
 test("a task made before runs existed gets one; a task never gets two", async () => {
