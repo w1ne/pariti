@@ -80,7 +80,8 @@ export const otherNegotiation = (facts: ContractFacts, company: string): Negotia
   company,
   service: facts.service,
   now: nowOf(facts),
-  address: facts.address,
+  // The address only for a service at a place: an availability check makes no sense for a mobile plan.
+  address: facts.atAddress === true ? facts.address : undefined,
   need: facts.service,
 });
 

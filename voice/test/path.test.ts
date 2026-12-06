@@ -2,6 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { offerLine, offersOf, offerToTake, type Offer } from "../../web/lib/offer.ts";
 import type { ContractFacts } from "../../web/lib/schema.ts";
+import { callInstructions } from "../../web/lib/negotiator.ts";
+import { openingLanguage } from "../numbers.ts";
 import { LOST_AFTER_MS, MAX_TRIES, MOCK_NUMBER, RETRY_MS, STUCK_MS, TEST_RETRY_MS, isStartTitle, offersView, otherPickText, modeOf, startsCalls, statusText, emptyState, engine, introText, mayFindPrice, nextProposal, prepare, target, when, type Deps, type Dial, type PathState, type Search } from "../path.ts";
 
 const OWNER = "12025550100"; // +1 202 555 0100: a number reserved for fiction, so the starter of a test run has a phone
@@ -20,6 +22,7 @@ const facts = (provider = "Yettel", monthly = 9990): ContractFacts => ({
   loyalty: "ended on 1 March 2026",
   customerNumber: "000000000",
   address: "1000 Budapest, Test utca 1",
+  atAddress: true,
   offers: [],
 });
 const SEARCH: Search = {
@@ -628,4 +631,34 @@ test("the sample offers message and the message for a pick of another company, a
   ].join("\n\n"));
   assert.deepEqual(v.rows.map((r) => r.title), ["A: Telekom 8 500 HUF", "B: One 9 500 HUF", "C: Yettel 7 490 HUF", "Keep what you have"]);
   assert.ok(otherPickText(run(x.h), x.h.shown[0].offers[1], run(x.h).calls[1], "English", TZ).startsWith("To take this offer, call One at +36 1 000 0002 and say:"));
+});
+
+test("the address goes into a call to another provider only for a service at a place", async () => {
+  const mobile: ContractFacts = { ...facts(), service: "mobile internet", atAddress: false };
+  const old: ContractFacts = { ...facts() };
+  delete old.atAddress; // a run saved before the flag
+  for (const f of [mobile, old]) {
+    const { h, e } = harness();
+    await e.offer(OWNER, prepare(OWNER, 1, f, SEARCH, false, MON_10, "Yettel"));
+    await e.start(OWNER, 1, () => true);
+    const n = h.dialed[0].negotiation!;
+    assert.equal(n.kind, "other");
+    assert.equal(n.address, undefined);
+    const p = callInstructions({ customer: "x", job: "", language: "Hungarian", negotiation: n });
+    assert.ok(!p.includes("1000 Budapest") && !p.includes("Is it available at this address?"));
+  }
+  const { h, e } = harness();
+  await e.offer(OWNER, sentDoc());
+  await e.start(OWNER, 1, () => true);
+  const home = callInstructions({ customer: "x", job: "", language: "Hungarian", negotiation: h.dialed[0].negotiation! });
+  assert.ok(home.includes("1000 Budapest, Test utca 1") && home.includes("Is it available at this address?"));
+});
+
+test("a call to the other side opens in the language of the dialed number, whatever the chat language", async () => {
+  assert.equal(openingLanguage("+36 1 000 0001"), "Hungarian");
+  assert.equal(openingLanguage("+12025550100"), "English");
+  const { h, e } = harness();
+  await e.offer(OWNER, sentDoc());
+  await e.start(OWNER, 1, () => true);
+  assert.ok(!("language" in h.dialed[0]), "the path gives no language: the server takes it from the number");
 });

@@ -123,7 +123,11 @@ async def converse(transport, caller: str, brief: dict, http: aiohttp.ClientSess
             logger.error(f"recording: {e}")
 
     llm = gemini_for(brief)
-    context = LLMContext([{"role": "user", "content": "The call has just been answered. Start speaking now."}])
+    # The speech language code is left to the model (_connect_with_model_voice), so the first words follow this message:
+    # it names the opening language that the server chose (the dialed number's country, or the person's setting).
+    opening = {"hu-HU": "Hungarian", "en-US": "English"}.get(brief.get("language") or "", "")
+    start = "The call has just been answered. Start speaking now" + (f", in {opening}." if opening else ".")
+    context = LLMContext([{"role": "user", "content": start}])
     pair = LLMContextAggregatorPair(context)
     task = PipelineTask(Pipeline([transport.input(), pair.user(), llm, transport.output(), audio, pair.assistant()]))
 
