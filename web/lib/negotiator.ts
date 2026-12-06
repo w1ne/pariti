@@ -89,7 +89,7 @@ const BEHAVE = [
   `How you behave:`,
   `- The person on the phone is not your opponent. They work inside rules. Be warm with the person and firm about the request.`,
   `- Speak calmly. Never show anger. Never hurry them.`,
-  `- A no is normal and not personal. When they say no or explain a limit, first accept it calmly and say their reason back in a few of their own words, then ask one question. Use their reason, not a ready sentence. Never argue with it.`,
+  `- A no is normal and not personal. Start your answer to every no with a short "I understand", also when they gave no reason. When they gave a reason, then say it back in a few of their own words. Then ask one question. Use their reason, not a ready sentence. Never argue with it.`,
   `- Match their pace and tone: brief with a brisk person, slower with a slow one. Friendly and light is good.`,
   `- Ask one question in each turn, then wait.`,
   `- Start each turn from what they just said. Never go on to your next question as if they said nothing.`,
@@ -663,7 +663,29 @@ export const ProviderOutcome = z.object({
   recording_id: z.string().optional().describe("The recording ID that the provider announced"),
 });
 export type ProviderOutcome = z.infer<typeof ProviderOutcome>;
-type Said = { who: "agent" | "them"; text: string };
+export type Said = { who: "agent" | "them"; text: string };
+
+// The voice agent's transcript ("Pariti: …" and "Them: …" lines) as lines for readOutcome. A line with neither name
+// continues the one before.
+export function saidLines(transcript: string): Said[] {
+  const out: Said[] = [];
+  for (const raw of transcript.split("\n")) {
+    const m = raw.match(/^\s*(Pariti|Them)\s*:\s*(.*)$/i);
+    if (m) out.push({ who: m[1].toLowerCase() === "them" ? "them" : "agent", text: m[2].trim() });
+    else if (raw.trim() && out.length) out[out.length - 1].text += " " + raw.trim();
+  }
+  return out.filter((l) => l.text);
+}
+
+// A call that ended before report_outcome (they hung up): the report_outcome arguments read from its transcript.
+// Offers whose price is not in the provider's own words are left out.
+export function hungUpOutcome(read: { outcome: ProviderOutcome; warnings: string[] }, lines: Said[]) {
+  const bad = new Set(read.warnings.map((w) => Number(w.match(/^offer (\d+)/)?.[1]) - 1));
+  const offers = read.outcome.offers.filter((_, i) => !bad.has(i));
+  const blocker = offers.length ? "none" : read.outcome.blocker && read.outcome.blocker !== "none" ? read.outcome.blocker : "call_dropped";
+  const what = offers.length ? `${offers.length === 1 ? "One offer" : `${offers.length} offers`}: ${offers.map((o) => `${o.plan}, ${o.monthly_price} ${o.currency} a month`).join("; ")}.` : blocker === "no_offer" ? "They made no offer." : "No offer.";
+  return { ...read.outcome, offers, blocker, reached_person: lines.some((l) => l.who === "them"), summary: `The call ended before Pariti finished (the other side hung up). ${what}` };
+}
 
 // kind is not used in the prompt yet: the same reading fits a call to the current provider and to another one.
 export function outcomeInstructions(lines: Said[], kind: "current" | "other"): string {
@@ -697,13 +719,13 @@ export function checkOutcome(outcome: ProviderOutcome, lines: Said[]): { outcome
   return { outcome, warnings };
 }
 
-// The server still uses the live model's own report; wiring this reader in comes with the chat tools.
+// The server uses the live model's own report, and this reader for a call that ended before it (server.ts reportHungUp).
 export async function readOutcome(lines: Said[], kind: "current" | "other"): Promise<{ outcome: ProviderOutcome; warnings: string[] }> {
   const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY, httpOptions: { apiVersion: "v1beta" } });
   const res = await ai.models.generateContent({
     model: process.env.GEMINI_TEXT_MODEL ?? "gemini-flash-latest",
     contents: [{ role: "user", parts: [{ text: outcomeInstructions(lines, kind) }] }],
-    config: { responseMimeType: "application/json", responseJsonSchema: z.toJSONSchema(ProviderOutcome) },
+    config: { responseMimeType: "application/json", responseJsonSchema: z.toJSONSchema(ProviderOutcome), abortSignal: AbortSignal.timeout(60_000) },
   });
   if (!res.text) throw new Error("The model wrote no report.");
   return checkOutcome(ProviderOutcome.parse(JSON.parse(res.text)), lines);

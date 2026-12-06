@@ -9,7 +9,7 @@ import { Hono, type MiddlewareHandler } from "hono";
 import { serve } from "@hono/node-server";
 import { PLAIN } from "./plain.ts";
 import { dailySigned, dialinSecret } from "./daily.ts";
-import { NEGOTIATION_OUTCOME, callInstructions, type Acceptance, type Negotiation } from "../web/lib/negotiator.ts";
+import { NEGOTIATION_OUTCOME, callInstructions, hungUpOutcome, readOutcome, saidLines, type Acceptance, type Negotiation } from "../web/lib/negotiator.ts";
 import { testLockOn, testPhones } from "./numbers.ts";
 import { pathEnded } from "./path-run.ts";
 import { dealOf, ownerOf, safeId, type Call } from "./calls.ts";
@@ -500,7 +500,7 @@ async function voiceTool(from: string, name: string, args: any, ref: string): Pr
         .save({ id: c.id, owner: customer, counterpart: String(c.counterpart ?? ""), direction: c.direction, kind: ref.includes("~") ? "negotiation" : c.kind, deal_id: dealOf(ref), started_at: Number(c.started_at) || undefined, duration_s: Number(c.duration_s) || 0, transcript: String(args.transcript ?? ""), summary: String(outcome?.summary ?? ""), outcome })
         .catch((e) => console.error("call record:", e));
     // A negotiation call that ended before report_outcome (they hung up): report it from the transcript.
-    if (p && !p.customer && (placed.has(ref) || owner) && !reported.has(ref)) p.report(`No outcome was recorded. Transcript:\n${String(args.transcript ?? "").slice(-8000)}`);
+    if (p && !p.customer && (placed.has(ref) || owner) && !reported.has(ref)) void reportHungUp(p, String(args.transcript ?? ""));
     reported.delete(ref);
     if (ref) placed.delete(ref);
     const summary = summaries.get(key);
@@ -524,6 +524,19 @@ async function voiceTool(from: string, name: string, args: any, ref: string): Pr
     return { result: "Recorded. Say nothing more: the line closes by itself.", hangup: true };
   }
   return { result: String(await voiceAct(from, name, args, metaSend).catch((e) => `Failed: ${e instanceof Error ? e.message : e}`)) };
+}
+
+// A call to the other side that ended before report_outcome: the text model reads the offers and the reason from the
+// transcript, so the customer gets a result as from any call. If that fails, the transcript itself.
+async function reportHungUp(p: Placed, transcript: string) {
+  const lines = saidLines(transcript);
+  try {
+    const out = hungUpOutcome(await readOutcome(lines, "current"), lines);
+    p.report(`The call ended. ${out.summary}\n\nTranscript:\n${transcript.slice(-8000)}`, out);
+  } catch (e) {
+    console.error("hung-up call report:", e);
+    p.report(`No outcome was recorded. Transcript:\n${transcript.slice(-8000)}`);
+  }
 }
 
 // The audio of a call (agent/bot.py sends it after call_ended): the body is the file, ogg or wav.
