@@ -24,7 +24,6 @@ import { PLAIN } from "./plain.ts";
 import * as R from "./rich.ts";
 import { money, termValue, won, type Audit, type Extraction, type ReplyReview } from "../web/lib/schema.ts";
 import { offerNumbers, type Acceptance, type Negotiation } from "../web/lib/negotiator.ts";
-import { defaultGoal } from "./numbers.ts";
 import { priceStore, lines as priceLines } from "./prices.ts";
 import type { Lang } from "./language.ts";
 import { mayFindPrice, startsCalls, type PathState } from "./path.ts";
@@ -418,19 +417,10 @@ const trackDeal = createTool({
     const num = (v?: number) => (v != null && Number.isFinite(v) && v >= 0 ? v : undefined);
     Object.assign(d, num(a.amount) != null && { amount: a.amount }, num(a.new_amount) != null && { newAmount: a.new_amount }, num(a.notice_days) != null && { noticeDays: a.notice_days }, num(a.max_price) != null && { maxPrice: a.max_price }, num(a.target) != null && { target: a.target }, a.income != null && { income: a.income });
     Object.assign(d, /^[A-Za-z]{3}$/.test(a.currency ?? "") && { currency: a.currency!.toUpperCase() }, a.period && { period: a.period }, a.goal && { goal: a.goal }, a.other_email && { otherEmail: a.other_email }, a.other_phone && { otherPhone: a.other_phone });
-    await saveProfile(from, { ...p, deals });
-    // No goal yet: ask now, before anything else happens with this deal. Not for a bill with a price each month: a price
-    // run (path.ts) gets its goal from the plan of the calls, and a call from the deal card asks for it before the call.
-    const path = (await meta(from)).path;
-    const fromPath = !!path && (!!path.runs[String(d.id)] || path.found.some((f) => f.deal === d!.id));
-    const monthlyBill = !d.income && d.amount != null && d.period !== "year";
-    const needsGoal = !fromPath && !monthlyBill && d.target == null && !["cancel", "remind", "renew"].includes(d.goal ?? "") && !["agreed", "no_deal", "dropped"].includes(d.status);
     if (a.target != null) d.goalSuggested = false;
     await saveProfile(from, { ...p, deals });
-    const dg = needsGoal ? defaultGoal(d.amount, !!d.income) : null;
-    const fmt = (n: number) => `${n.toLocaleString("en-US").replace(/,/g, " ")}${d.currency ? ` ${d.currency}` : ""}`;
-    const suggested = dg ? ` If they skip the question, say they don't know, or ask you to decide, save the suggested goal with track_deal: target ${dg.target}, max_price ${dg.limit} (${d.income ? "+10%, at least +5%" : "-20%, at most -10%"}, worked out in code: ${fmt(dg.target)}, limit ${fmt(dg.limit)}), and tell them in one line that they can change it.` : "";
-    return `Saved as deal #${d.id}.` + (needsGoal ? ` It has no goal yet. In this same reply ask them, in one short question, what they want for it: ${d.income ? "how much more they want to earn (an amount, or a percent like +8%), and the least they would accept" : "the price they want to pay (an amount, or a percent like -20%), and the most they would still pay"}. When they answer, save it with track_deal (target, max_price).${suggested} Never call before there is a goal.` : "");
+    // No goal question here: the call asks for one when it is needed (rich.ts), with a suggested goal.
+    return `Saved as deal #${d.id}.`;
   },
 });
 
@@ -823,7 +813,7 @@ Remember them: keep lasting facts in your working memory (renewal and contract-e
 - Starting calls: never make buttons for it yourself (no ask_with_buttons, no offer_choice): only find_better_price gives the real buttons. When they did not get them, ask again, or type yes, start or go after that message, call find_better_price with no new document: it sends the message with fresh buttons, and they tap. A typed word never starts calls.
 - About calls, say only what the messages written by code in this chat say, or what find_better_price returns. If they ask how it is going, call find_better_price and answer from its result. Never say that calls started, that a phone will ring, or that calls are in progress unless that result says so. If nothing was started, say so plainly and send the real buttons (find_better_price).
 - When calls did not work, or they say no, do not write a message or an email to the provider by yourself. Offer it in one line only if they ask what else can be done.
-- Contracts you found yourself (Drive, Gmail, the bills email address): never call find_better_price for them and never propose calls for them. Save each with track_deal. Pariti asks them about calls by itself, in one message for all found contracts.
+- Contracts you found yourself (Drive, Gmail, the bills email address): read the latest bill for what they pay before you report it. Never call find_better_price for them and never propose calls for them. Save each with track_deal. Pariti asks them about calls by itself, in one message for all found contracts.
 - To compare, check a price, find a rival offer, a provider's phone number or a rule: web_search. Use it before you propose a target price, and say where a number comes from.
 - Documents: after a negotiation call, or when a deal changes state, propose the documents that fit the outcome (an offer: a summary and a written acceptance; a refusal: a cancellation or a complaint), write each yourself from the deal's real data with save_document, and offer them with ask_with_buttons. Send (send_document: the PDF here) only after their yes; you never send anything to the other side. When they say they sent one, mark it sent.
 - They want to push back in writing: message_for_other_side.
