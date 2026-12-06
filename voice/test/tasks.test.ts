@@ -4,7 +4,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 process.env.DATA_DIR ??= mkdtempSync(join(tmpdir(), "pariti-tasks-data-"));
-const { taskStore, taskFlow, kick, stopRuns, checkTurn, backoff, MAX_ATTEMPTS, RECOVERY } = await import("../tasks.ts");
+const { taskStore, taskFlow, kick, stopRuns, checkTurn, wakeText, backoff, MAX_ATTEMPTS, RECOVERY } = await import("../tasks.ts");
 const { createStep, createWorkflow } = await import("@mastra/core/workflows");
 const { z } = await import("zod");
 const { Mastra } = await import("@mastra/core");
@@ -23,7 +23,7 @@ const naps = () =>
     .sleepUntil(async ({ inputData }) => new Date(inputData.at))
     .then(createStep({ id: "up", inputSchema: z.any(), outputSchema: z.any(), execute: async () => ({}) }))
     .commit();
-function runs(dir: string, s: Store, turn: (t: Seen, n: number) => unknown, o: { backoff?: number; leaseTtlMs?: number } = {}) {
+function runs(dir: string, s: Store, turn: (t: Seen, n: number) => unknown, o: { backoff?: number; leaseTtlMs?: number; state?: (t: { deal_id: number | null }) => Promise<string> } = {}) {
   const seen: Seen[] = [];
   const flow = taskFlow(s, {
     turn: async (owner, text, trust) => {
@@ -32,6 +32,7 @@ function runs(dir: string, s: Store, turn: (t: Seen, n: number) => unknown, o: {
       await turn(t, seen.length);
     },
     backoff: () => o.backoff ?? 30,
+    state: o.state,
     leaseTtlMs: o.leaseTtlMs,
   });
   // The server's recovery settings, with shorter waits.
@@ -237,47 +238,83 @@ test("erasing their account stops their task runs", async () => {
 });
 
 // --- The completion check after a turn the person started. ---
-const seenTurn = (o: Partial<Parameters<typeof checkTurn>[2]> = {}) => ({ owner: A, person: true, trust: "user", said: "Take over DK Hosting, why are you waiting?", did: ['track_deal({"id":3}) -> "Saved."'], replies: ["Updated your DK Hosting deal."], ...o });
-function asker(answer: { missed: string[]; reopen: number[] }) {
+const seenTurn = (o: Partial<Parameters<typeof checkTurn>[2]> = {}) => ({ owner: A, person: true, trust: "user", said: "Take over DK Hosting, why are you waiting?", did: ['track_deal({"id":3}) -> "Saved."'], replies: ["Updated your DK Hosting deal."], deals: "#3 web hosting with DK Hosting: negotiating", ...o });
+type Answer = { missed: { what: string; deal_id: number | null }[]; changes: { id: number; status: "open" | "waiting_customer" | "dropped" | null; deal_id: number | null }[] };
+function asker(answer: Partial<Answer>) {
   const prompts: string[] = [];
-  return { prompts, ask: async (p: string) => (prompts.push(p), answer) };
+  return { prompts, ask: async (p: string) => (prompts.push(p), { missed: [], changes: [], ...answer }) };
 }
 
-test("the check opens a task for a request the turn left behind, in their words", async () => {
+test("the check opens a task for a request the turn left behind, in their words, with its deal", async () => {
   const s = store();
-  const a = asker({ missed: ["Take over DK Hosting"], reopen: [] });
+  const a = asker({ missed: [{ what: "Take over DK Hosting", deal_id: 3 }] });
   const r = await checkTurn(s, a.ask, seenTurn());
   assert.equal(r.opened.length, 1);
   const [t] = await s.list(A);
   assert.equal(t.what, "Take over DK Hosting");
   assert.equal(t.status, "open");
+  assert.equal(t.deal_id, 3);
   assert.match(a.prompts[0], /Take over DK Hosting, why are you waiting\?/);
   assert.match(a.prompts[0], /track_deal/);
   assert.match(a.prompts[0], /Updated your DK Hosting deal/);
+  assert.match(a.prompts[0], /#3 web hosting with DK Hosting: negotiating/); // it sees their deals
 });
 
 test("the check opens nothing when the model finds nothing left, and sees the open tasks", async () => {
   const s = store();
   await s.add(A, { what: "Cancel the gym" });
-  const a = asker({ missed: [], reopen: [] });
+  const a = asker({});
   const r = await checkTurn(s, a.ask, seenTurn());
   assert.equal(r.opened.length, 0);
   assert.equal((await s.list(A)).length, 1);
   assert.match(a.prompts[0], /Cancel the gym/);
 });
 
-test("the check opens again a waiting task their message lets go on, and only theirs", async () => {
+test("the check changes their unfinished tasks as they said: go on, wait for them, drop; links a deal; only theirs", async () => {
   const s = store();
   const w = await s.add(A, { what: "Take the DK Hosting offer", status: "waiting_customer" });
+  const later = await s.add(A, { what: "Find a cheaper phone plan" });
+  const gone = await s.add(A, { what: "Cancel the gym", deal_id: 2 });
   const other = await s.add(B, { what: "Not theirs", status: "waiting_customer" });
-  await checkTurn(s, asker({ missed: [], reopen: [w.id, other.id, 999] }).ask, seenTurn());
+  const r = await checkTurn(
+    s,
+    asker({
+      changes: [
+        { id: w.id, status: "open", deal_id: 3 },
+        { id: later.id, status: "waiting_customer", deal_id: null },
+        { id: gone.id, status: "dropped", deal_id: 7 }, // a task that has a deal keeps it
+        { id: other.id, status: "open", deal_id: null },
+        { id: 999, status: "dropped", deal_id: null },
+      ],
+    }).ask,
+    seenTurn(),
+  );
+  assert.deepEqual(r.changed, [w.id, later.id, gone.id]);
   assert.equal((await s.get(A, w.id))!.status, "open");
+  assert.equal((await s.get(A, w.id))!.deal_id, 3);
+  assert.equal((await s.get(A, later.id))!.status, "waiting_customer");
+  assert.equal((await s.get(A, gone.id))!.status, "dropped");
+  assert.equal((await s.get(A, gone.id))!.deal_id, 2);
   assert.equal((await s.get(B, other.id))!.status, "waiting_customer");
+});
+
+test("a tap answered by code counts as their own turn: 'Not now' on a card lets the check put the task to wait for them", async () => {
+  const s = store();
+  const t = await s.add(A, { what: "Take over DK Hosting", deal_id: 3 });
+  const { tapSaid } = await import("../whatsapp.ts");
+  const said = tapSaid({ Body: "Not now", Reply: "a:7:no" }, { pending: { "7": { kind: "path", deal: 3 } } });
+  assert.equal(said, "[They tapped “Not now” (a button of Pariti's \"path\" message about deal #3)]");
+  assert.match(tapSaid({ Body: "See offers", Reply: "o:3" }), /about deal #3/);
+  const a = asker({ changes: [{ id: t.id, status: "waiting_customer", deal_id: null }] });
+  await checkTurn(s, a.ask, seenTurn({ said, did: [], replies: ["OK. I'll leave it for now."] }));
+  assert.match(a.prompts[0], /Not now/);
+  assert.match(a.prompts[0], /I'll leave it for now/);
+  assert.equal((await s.get(A, t.id))!.status, "waiting_customer");
 });
 
 test("the check never runs for turns of outside content, Pariti's own wakes, or with TASK_CHECK=0", async () => {
   const s = store();
-  const a = asker({ missed: ["Something"], reopen: [] });
+  const a = asker({ missed: [{ what: "Something", deal_id: null }] });
   await checkTurn(s, a.ask, seenTurn({ trust: "untrusted" })); // an email, a Drive file, the other side's call
   await checkTurn(s, a.ask, seenTurn({ trust: "memory" }));
   await checkTurn(s, a.ask, seenTurn({ person: false })); // a follow-up or a task wake
@@ -289,4 +326,45 @@ test("the check never runs for turns of outside content, Pariti's own wakes, or 
   }
   assert.equal(a.prompts.length, 0);
   assert.equal((await s.list(A)).length, 0);
+});
+
+// --- Calls that code places for a deal. ---
+test("a call placed for a deal puts its tasks to wait; its result opens them again; a result that never came opens them saying so", async () => {
+  const s = store();
+  const t = await s.add(A, { what: "Take the 23 920 HUF offer", deal_id: 3 }, 0);
+  const other = await s.add(A, { what: "Cancel the gym", deal_id: 2 }, 0);
+  await s.calling(A, 3, "A call to DK Hosting for deal #3 was placed at 01:43 UTC; waiting for its result.", 1000);
+  assert.equal((await s.get(A, t.id))!.status, "waiting_other_side");
+  assert.match((await s.get(A, t.id))!.note, /placed at 01:43/);
+  assert.equal((await s.get(A, other.id))!.status, "open");
+  // The result of a call for another deal does not touch it.
+  await s.answered(A, 2, 2000);
+  assert.equal((await s.get(A, t.id))!.status, "waiting_other_side");
+  await s.answered(A, 3, 2000);
+  assert.equal((await s.get(A, t.id))!.status, "open");
+  // Placed again; the result is lost. The check after the call opens it with what is known.
+  await s.calling(A, 3, "placed again", 3000);
+  await s.lostCall(A, 3, 3000, "The call to DK Hosting placed at 01:43 UTC gave no result.", 4000);
+  assert.equal((await s.get(A, t.id))!.status, "open");
+  assert.match((await s.get(A, t.id))!.note, /gave no result/);
+  // A task that moved on after the call (its result came and the agent set it again) is left alone.
+  await s.calling(A, 3, "placed", 5000);
+  await s.update(A, t.id, { status: "waiting_other_side", note: "emailed them" }, 6000);
+  await s.lostCall(A, 3, 5000, "no result", 7000);
+  assert.equal((await s.get(A, t.id))!.note, "emailed them");
+});
+
+test("a task's wake says where it stands now (its deal, a picked offer, a call), so it goes on and does not start over", async () => {
+  const d = dir();
+  const s = store(d);
+  const task = await s.add(A, { what: "Take over DK Hosting", deal_id: 3 }, past());
+  const r = runs(d, s, async () => void (await s.update(A, task.id, { status: "done" })), {
+    state: async (t) => `Deal: #${t.deal_id} hosting with DK Hosting: negotiating\nThey picked the offer A 23 920 HUF for deal #3 at 01:43 UTC.`,
+  });
+  await r.kick(A);
+  await until("woken", () => r.seen.length === 1);
+  assert.match(r.seen[0].text, /Where it stands now \(from code\):\nDeal: #3 hosting with DK Hosting/);
+  assert.match(r.seen[0].text, /They picked the offer A 23 920 HUF/);
+  assert.match(r.seen[0].text, /do not start over/);
+  assert.match(wakeText({ ...task, attempts: MAX_ATTEMPTS }, "x"), /Where it stands now[\s\S]*waiting_customer/);
 });

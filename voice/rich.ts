@@ -1241,7 +1241,7 @@ export async function reportedCall(from: string, dealId: number, text: string, o
   const { ctx, save, ran } = await context(from, send, phone);
   const d = ctx.deals.find((x) => x.id === dealId);
   if (!d) return void (await send(from, text));
-  await A.tasks.answered(from); // what waited for the other side is open again
+  await A.tasks.answered(from, dealId); // what waited for the other side is open again
   await callResult(d, text, outcome, ctx);
   if (!ran()) await save();
   await A.kickTasks(from);

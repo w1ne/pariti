@@ -12,7 +12,7 @@ import { dailySigned, dialinSecret } from "./daily.ts";
 import { NEGOTIATION_OUTCOME, callInstructions, hungUpOutcome, readOutcome, saidLines, type Acceptance, type Negotiation } from "../web/lib/negotiator.ts";
 import { openingLanguage, testLockOn, testPhones } from "./numbers.ts";
 import { isRunCall, pathEnded } from "./path-run.ts";
-import { dealOf, ownerOf, safeId, type Call } from "./calls.ts";
+import { counterpartName, dealOf, ownerOf, safeId, type Call } from "./calls.ts";
 import { docId, renderPdf } from "./documents.ts";
 import { cachedPulse, recordErrors } from "./pulse.ts";
 import { health } from "./health.ts";
@@ -20,7 +20,7 @@ import { runBilling, stripeEvent, stripeOn, verifyStripe } from "./stripe.ts";
 import { mockPersona, mockTarget } from "./mock.ts";
 import { callableNumber, callMeLimit, inCallCountry } from "./numbers.ts";
 import { checkTalkCall, talkCalls } from "./talk-calls.ts";
-import { VOICES, hold, billing, prices, calls, documents, dashboardLink, dashboardOwner, openLink, profile, otherSideEnded, account, isWeb, keyOf, openWebChat, callEnded, webCallEnded, turns, changeAccount, digits, disconnectGoogle, googleOn, googleToken, pickerToken, reviewPicked, meta, memoryOf, phoneOf, start, voiceAct, voiceContext, voiceTools, type Phone } from "./agent.ts";
+import { VOICES, hold, callPlaced, otherSideAnswered, billing, prices, calls, documents, dashboardLink, dashboardOwner, openLink, profile, otherSideEnded, account, isWeb, keyOf, openWebChat, callEnded, webCallEnded, turns, changeAccount, digits, disconnectGoogle, googleOn, googleToken, pickerToken, reviewPicked, meta, memoryOf, phoneOf, start, voiceAct, voiceContext, voiceTools, type Phone } from "./agent.ts";
 import { deployStatus, version } from "./deploy.ts";
 import { emailIn, googleConnectUrl, googleFinish, googleStartUrl, graph, linkOwner, metaCallReplies, metaFailures, metaMessages, metaSend, metaSigned, token, transcribe, whatsapp } from "./whatsapp.ts";
 
@@ -138,6 +138,9 @@ async function ring(brief: Brief, via: "phone" | "whatsapp" | "mock", p: Placed,
   // A call of a price run also carries its tag, so its result reaches the run after a restart (voiceTool).
   const ref = owner ? `${randomUUID()}~${digits(owner)}${deal != null && Number.isInteger(deal) ? `~${deal}` : ""}${brief.tag && /^[\d.]+$/.test(brief.tag) ? `~p${brief.tag}` : ""}` : randomUUID();
   placed.set(ref, p);
+  // A call for a deal: its tasks wait for the result (agent.ts callPlaced), and a lost result is noticed.
+  const forDeal = owner && deal != null && Number.isInteger(deal) && !brief.inbound ? deal : undefined;
+  if (forDeal != null) await callPlaced(owner, forDeal).catch((e) => console.error("call placed:", e));
   const language = brief.language ?? (hungarian(brief.to) ? "Hungarian" : "English");
   const res = await fetch(`${AGENT}/dial`, {
     method: "POST",
@@ -155,6 +158,7 @@ async function ring(brief: Brief, via: "phone" | "whatsapp" | "mock", p: Placed,
   }).catch(() => null);
   if (!res?.ok) {
     placed.delete(ref);
+    if (forDeal != null) await otherSideAnswered(owner, forDeal).catch(() => {}); // no call: nothing to wait for
     throw new Error(`The call could not start: ${res ? (await res.text()).slice(0, 200) : "the voice agent is not reachable"}`);
   }
 }
@@ -612,7 +616,7 @@ async function sendCallFiles(c: Call) {
   if (c.kind !== "negotiation" || isWeb(c.owner) || c.duration_s < 3) return;
   // A call of a price run sends nothing by itself: its offers message names where the recordings are (voice/path.ts).
   if (await isRunCall(c.owner, c.deal_id, c.started_at)) return;
-  const who = ((await profile(c.owner)).deals ?? []).find((d) => d.otherPhone && digits(d.otherPhone) === c.counterpart)?.other ?? `+${c.counterpart}`;
+  const who = counterpartName((await profile(c.owner)).deals ?? [], c);
   await metaSend(c.owner, `Recording and transcript of the call with ${who}: ${await dashboardLink(c.owner)}`);
 }
 // A call's audio, for its owner only (the website's route has checked the Clerk sign-in).

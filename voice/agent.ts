@@ -1010,7 +1010,7 @@ const agent = new Agent({
 // --- Follow-ups: a workflow run per follow-up that sleeps until it is due, then wakes the agent. ---
 // A run with `weekly` is the person's weekly check-in: while they have open deals, one is always planned.
 // path: the deal of a price run (path.ts) to go on with, in code, with no turn of the model.
-const FollowUp = z.object({ from: z.string(), at: z.number(), why: z.string(), dealId: z.number().optional(), weekly: z.boolean().optional(), scan: z.boolean().optional(), daily: z.boolean().optional(), path: z.number().optional() }); // daily: look through Gmail for new bills // scan: old runs that looked through Gmail; they end quietly
+const FollowUp = z.object({ from: z.string(), at: z.number(), why: z.string(), dealId: z.number().optional(), weekly: z.boolean().optional(), scan: z.boolean().optional(), daily: z.boolean().optional(), path: z.number().optional(), call: z.number().optional(), placedAt: z.number().optional(), provider: z.string().optional() }); // call: the deal of a call code placed, to check its result came (callPlaced) // daily: look through Gmail for new bills // scan: old runs that looked through Gmail; they end quietly
 const WEEKLY_HOURS = Number(env("WEEKLY_HOURS", "168"));
 const SCAN_HOURS = Number(env("SCAN_HOURS", "24")); // how often Gmail is checked for new bills
 let io: { send: Send; phone?: Phone } | undefined; // how a woken agent reaches people; set by start()
@@ -1021,6 +1021,7 @@ const wake = createStep({
   execute: async ({ getInitData }) => {
     const f = getInitData() as z.infer<typeof FollowUp>;
     if (f.scan) return { done: true };
+    if (f.call != null) return await callChecked({ ...f, call: f.call }), { done: true };
     if (f.path != null) {
       await P.pathWake(f.from, f.path).catch((e) => console.error("price run:", e instanceof Error ? e.message : e));
       return { done: true };
@@ -1057,7 +1058,7 @@ const followUp = createWorkflow({ id: "follow-up", inputSchema: FollowUp, output
   .commit();
 
 // A run per task (tasks.ts): it wakes the agent about the task until it is done. A wake keeps the trust of the turn that opened it.
-const taskRuns = taskFlow(tasks, { turn: (o, text, trust) => turn(o, text, io!.send, io?.phone, trust) });
+const taskRuns = taskFlow(tasks, { turn: (o, text, trust) => turn(o, text, io!.send, io?.phone, trust), state: taskState });
 export const mastra = new Mastra({ storage, agents: { pariti: agent }, workflows: { followUp, taskRuns }, logger: false, recovery: RECOVERY });
 const flow = (): typeof followUp => mastra.getWorkflow("followUp");
 
@@ -1134,6 +1135,53 @@ export const channel = () => io;
 
 // Gemini thinks less on chat turns: about 2 s a model call instead of 6, and a turn is several calls.
 const THINKING = { google: { thinkingConfig: { thinkingLevel: env("GEMINI_THINKING", "low") } } } as any;
+// One deal in a line, for the task check and the wakes of tasks.
+export function dealLine(d: Deal) {
+  const offers = d.offers?.length ? `; offers: ${d.offers.map((o) => o.label).join("; ")}` : "";
+  return `#${d.id} ${d.what}${d.other ? ` with ${d.other}` : ""}: ${d.status}${d.cost ? `, pays ${d.cost}` : ""}${d.newAmount != null ? `, new price ${d.newAmount}${d.currency ? ` ${d.currency}` : ""}` : ""}${offers}${d.agreedAt ? `, accepted ${new Date(d.agreedAt).toISOString().slice(0, 16)} UTC` : ""}`;
+}
+const dealLines = async (from: string) => ((await profile(from)).deals ?? []).map(dealLine).join("\n");
+// Where a task stands now, from code, for its wake (tasks.ts wakeText): its deal (or their open deals), an offer they
+// picked, their price runs and the calls of the last two days with their results.
+export async function taskState(t: { owner: string; deal_id: number | null }) {
+  const deals = (await profile(t.owner)).deals ?? [];
+  const mine = t.deal_id != null ? deals.filter((d) => d.id === t.deal_id) : deals.filter((d) => !DONE.includes(d.status));
+  const picked = (await meta(t.owner)).rich?.accepting;
+  const runs = await P.runStatus(t.owner).catch(() => "");
+  const recent = (await calls.list(t.owner))
+    .filter((c) => c.kind === "negotiation" && c.started_at > Date.now() - 2 * 86400_000 && (t.deal_id == null || c.deal_id === t.deal_id))
+    .slice(0, 3)
+    .map((c) => `A call ${c.direction === "out" ? "to" : "from"} ${deals.find((d) => d.id === c.deal_id)?.other ?? "the other side"} at ${new Date(c.started_at).toISOString().slice(0, 16)} UTC${c.deal_id != null ? ` for deal #${c.deal_id}` : ""}: ${c.summary || "no result was recorded"}`);
+  return [
+    ...(mine.length ? [`Deal${mine.length > 1 ? "s" : ""}: ${mine.map(dealLine).join("\n")}`] : []),
+    ...(picked ? [`They picked the offer ${picked.label} for deal #${picked.deal} at ${new Date(picked.at).toISOString().slice(0, 16)} UTC.`] : []),
+    ...(runs ? [`Their price runs: ${runs}`] : []),
+    ...recent,
+  ].join("\n");
+}
+// Code placed a call for a deal (server.ts callOtherSide): the deal's tasks wait for its result, and a check comes
+// back after CALL_RESULT_MIN: a result that never arrived (lost in a restart) opens them again, saying so.
+const CALL_RESULT_MIN = 20;
+export async function callPlaced(from: string, deal: number, at = Date.now()) {
+  const d = ((await profile(from)).deals ?? []).find((x) => x.id === deal);
+  const provider = d?.other ?? d?.what ?? "the other side";
+  const when = new Date(at).toISOString().slice(0, 16);
+  await tasks.calling(from, deal, `A call to ${provider} for deal #${deal} was placed at ${when} UTC; waiting for its result.`, at);
+  const run = await flow().createRun({ resourceId: digits(from) });
+  await run.startAsync({ inputData: { from, at: at + CALL_RESULT_MIN * 60_000, why: `The result of the call to ${provider} placed at ${when} UTC`, call: deal, placedAt: at, provider } });
+  await kickTasks(from);
+}
+// The other side answered or no call happened: what waited for it goes on.
+export async function otherSideAnswered(from: string, deal?: number) {
+  await tasks.answered(from, deal);
+  await kickTasks(from);
+}
+async function callChecked(f: { from: string; call: number; placedAt?: number; provider?: string }) {
+  const when = new Date(f.placedAt ?? 0).toISOString().slice(0, 16);
+  await tasks.lostCall(f.from, f.call, f.placedAt ?? 0, `The call to ${f.provider ?? "the other side"} for deal #${f.call} placed at ${when} UTC gave no result (it may have been lost in a restart). Tell them plainly and offer to place it again.`);
+  await kickTasks(f.from);
+}
+
 // The task runs of this person follow the tasks table (tasks.ts kick): after every turn, and after events.
 const taskFlowOf = () => mastra.getWorkflow("taskRuns") as typeof taskRuns;
 export const kickTasks = (from: string) => kick(tasks, taskFlowOf, digits(from)).catch((e) => console.error("tasks:", e instanceof Error ? e.message : e));
@@ -1147,9 +1195,14 @@ export function hold<T>(p: Promise<T>) {
   return p;
 }
 async function afterTurn(seen: TurnSeen) {
+  if (seen.person) seen.deals = await dealLines(seen.owner).catch(() => "");
   await checkTurn(tasks, askCheck, seen).catch((e) => console.error("task check:", e instanceof Error ? e.message : e));
   await kickTasks(seen.owner);
 }
+
+// A tap on a button or a list that code answered without a turn of the agent (rich.ts first): their own act all the
+// same, so it gets the check. said: what they tapped and on what; replies: what code answered.
+export const tapped = (from: string, said: string, replies: string[]) => hold(afterTurn({ owner: digits(from), person: true, trust: "user", said, did: [], replies }));
 
 // --- One turn of the agent for one person: what they wrote, or a follow-up that fell due. ---
 // person: the person started it (their own message, a caption with their files, a call with them): it gets the check.

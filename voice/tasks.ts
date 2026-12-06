@@ -92,6 +92,15 @@ export function taskStore(dir: string) {
       await ready;
       await db.execute({ sql: "UPDATE tasks SET next_at = ? WHERE id = ?", args: [at, id] });
     },
+    // Code placed a call for a deal (a price run, an accept call, an approved call): its tasks wait for the result,
+    // which opens them again (answered); a result that never comes opens them with lostCall.
+    async calling(owner: string, deal: number, note: string, now = Date.now()) {
+      for (const t of await s.list(owner)) if (t.deal_id === deal && t.status !== "waiting_other_side") await s.update(owner, t.id, { status: "waiting_other_side", note }, now);
+    },
+    // The call placed at `since` gave no result: what still waits for it since then is open again, with what is known.
+    async lostCall(owner: string, deal: number, since: number, note: string, now = Date.now()) {
+      for (const t of await s.list(owner)) if (t.deal_id === deal && t.status === "waiting_other_side" && t.updated_at <= since) await s.update(owner, t.id, { status: "open", note }, now);
+    },
     // Whose tasks are not finished: at a start, each gets its runs checked (kick).
     async owners() {
       await ready;
@@ -100,8 +109,9 @@ export function taskStore(dir: string) {
     },
     // The other side answered (a call with them ended, they wrote back): what waited for them is open again, and the
     // turn that handles the answer decides anew where each one stands.
-    async answered(owner: string, now = Date.now()) {
-      for (const t of await s.list(owner)) if (t.status === "waiting_other_side") await s.update(owner, t.id, { status: "open" }, now);
+    // With deal: only that deal's tasks and those about no deal.
+    async answered(owner: string, deal?: number, now = Date.now()) {
+      for (const t of await s.list(owner)) if (t.status === "waiting_other_side" && (deal == null || t.deal_id == null || t.deal_id === deal)) await s.update(owner, t.id, { status: "open" }, now);
     },
     async dropDeal(owner: string, dealId: number, now = Date.now()) {
       await ready;
@@ -121,12 +131,14 @@ export function taskLines(tasks: Task[]) {
   return tasks.map((t) => `#${t.id} [${t.status}]${t.deal_id != null ? ` deal #${t.deal_id}` : ""}: ${t.what}${t.note ? ` (note: ${t.note})` : ""}`).join("\n");
 }
 
-// The note that wakes the agent for a task.
-export function wakeText(t: Task) {
+// The note that wakes the agent for a task, with where things stand now (its deal, a picked offer, recent calls):
+// the wake goes on from there and never starts over what is done or under way.
+export function wakeText(t: Task, state = "") {
   const note = t.note ? ` Note: ${t.note}.` : "";
+  const now = state.trim() ? `\nWhere it stands now (from code):\n${state.trim()}` : "";
   if (t.attempts >= MAX_ATTEMPTS)
-    return `[Task #${t.id} is still not done after ${t.attempts} tries: ${t.what}.${note} Its status is now waiting_customer. Tell them plainly, in one short message, what is stuck and what you need from them to go on. Do not pretend it is done.]`;
-  return `[Task #${t.id} is still open: ${t.what}.${note} Nobody wrote; this is their own earlier request. Do the next step now with your tools, then tell them briefly what you did. If it is finished, set it done with the task tool; if someone else must act first, set waiting_customer or waiting_other_side with a note.]`;
+    return `[Task #${t.id} is still not done after ${t.attempts} tries: ${t.what}.${note}${now}\nIts status is now waiting_customer. Tell them plainly, in one short message, what is stuck and what you need from them to go on. Do not pretend it is done.]`;
+  return `[Task #${t.id} is still open: ${t.what}.${note}${now}\nNobody wrote; this is their own earlier request. Go on from where it stands: do not start over a step that is done or under way (an offer they picked, a call placed). If a result that was expected never came, tell them plainly what is known and offer to try that step again. Do the next step now with your tools, then tell them briefly what you did. If it is finished, set it done with the task tool; if someone else must act first, set waiting_customer or waiting_other_side with a note.]`;
 }
 
 // --- The run of one task: wait, act, and again while it is open. ---
@@ -146,7 +158,8 @@ export const RECOVERY = { workflowScanIntervalMs: 20_000, workflowConcurrency: I
 export const STALLED_MS = 10 * 60_000;
 
 // backoff and leaseTtlMs (how soon a run of a stopped process is taken over) are for tests.
-export function taskFlow(store: TaskStore, d: { turn: TaskTurn; backoff?: (attempts: number) => number; leaseTtlMs?: number }) {
+// state: where the task stands now, for its wake (agent.ts taskState).
+export function taskFlow(store: TaskStore, d: { turn: TaskTurn; state?: (t: Task) => Promise<string>; backoff?: (attempts: number) => number; leaseTtlMs?: number }) {
   const wait = d.backoff ?? backoff;
   const act = createStep({
     id: "act",
@@ -170,7 +183,8 @@ export function taskFlow(store: TaskStore, d: { turn: TaskTurn; backoff?: (attem
       if (t.attempts >= MAX_ATTEMPTS) await store.update(owner, id, { status: "waiting_customer" });
       else await store.attempted(id);
       console.log(`task #${id} for …${owner.slice(-4)} ${t.attempts >= MAX_ATTEMPTS ? "goes to them after" : "woken, attempt"} ${Math.min(t.attempts + 1, MAX_ATTEMPTS)}`);
-      await d.turn(owner, wakeText(t), t.trust).catch((e) => console.error(`task #${id}:`, e instanceof Error ? e.message : e));
+      const state = await (d.state?.(t) ?? Promise.resolve("")).catch(() => "");
+      await d.turn(owner, wakeText(t, state), t.trust).catch((e) => console.error(`task #${id}:`, e instanceof Error ? e.message : e));
       return settle();
     },
   });
@@ -232,39 +246,59 @@ export async function stopRuns(flow: () => TaskFlow, owner: string) {
 }
 
 // --- After a turn the person started: did they ask for something that is neither done nor a task? ---
-// One cheap model call, after the reply was sent. It sees what they said, what the agent did (tool calls and replies)
-// and their unfinished tasks, and names the requests left behind (opened as tasks, in their words) and the waiting
-// tasks their message lets go on (opened again). Not for turns of outside content or of Pariti's own wakes.
+// One cheap model call, after the reply was sent. A turn the person started is their message, their call, or their tap
+// on a button or list (answered by code or by the agent). It sees what they said or tapped, what was done (tool calls
+// and replies), their deals and their unfinished tasks; it names the requests left behind (opened as tasks, in their
+// words, with their deal) and the changes to unfinished tasks that what they said means: go on (open), wait for them
+// (waiting_customer: they postponed or said not now), dropped (they gave it up), and the deal a task is about.
+// Not for turns of outside content or of Pariti's own wakes.
+const STATUS_BY_CHECK = ["open", "waiting_customer", "dropped"] as const;
 export const Check = z.object({
-  missed: z.array(z.string()).describe("Each request of theirs that this turn did not finish and that is not among their unfinished tasks, in their words. Empty when none."),
-  reopen: z.array(z.number()).describe("Numbers of their waiting tasks that their message lets go on now (they answered, or asked to go on). Empty when none."),
+  missed: z
+    .array(z.object({ what: z.string().describe("Their request, in their words"), deal_id: z.number().nullable().describe("The deal it is about, or null") }))
+    .describe("Each request of theirs that this turn did not finish and that is not among their unfinished tasks. Empty when none."),
+  changes: z
+    .array(
+      z.object({
+        id: z.number().describe("The task's number"),
+        status: z.enum(STATUS_BY_CHECK).nullable().describe("open: they let it go on or asked to go on. waiting_customer: they postponed it or said not now. dropped: they gave it up. null: no change"),
+        deal_id: z.number().nullable().describe("The deal it is about, when the task has none yet and it is clear; else null"),
+      }),
+    )
+    .describe("Changes to their unfinished tasks that what they said or tapped means. Empty when none."),
 });
 export type CheckAnswer = z.infer<typeof Check>;
 export type CheckAsk = (prompt: string) => Promise<CheckAnswer>;
-export type TurnSeen = { owner: string; person: boolean; trust: string; said: string; did: string[]; replies: string[] };
+export type TurnSeen = { owner: string; person: boolean; trust: string; said: string; did: string[]; replies: string[]; deals?: string };
 
 export function checkPrompt(t: TurnSeen, open: Task[]) {
   return [
     "You check the work of a personal agent that negotiates bills and contracts for a person. A turn just ended.",
-    `What the person said (a message, or the transcript of a call with them):\n${t.said.slice(-8000)}`,
-    `What the agent did in the turn (tool calls with their results):\n${t.did.join("\n").slice(-6000) || "nothing"}`,
-    `What the agent answered:\n${t.replies.join("\n").slice(-3000) || "nothing"}`,
+    `What the person said or tapped (a message, the transcript of a call with them, or a button they tapped):\n${t.said.slice(-8000)}`,
+    `What the agent and code did in the turn (tool calls with their results):\n${t.did.join("\n").slice(-6000) || "nothing"}`,
+    `What they were answered:\n${t.replies.join("\n").slice(-3000) || "nothing"}`,
+    `Their deals:\n${t.deals?.trim() || "none"}`,
     `Their unfinished tasks:\n${taskLines(open) || "none"}`,
     "A request is finished only when the outcome they asked for is reached; sending a link, saving a deal or saying it will be done is not the outcome. A greeting, a question that was answered, or a piece of information is not a request.",
-    "missed: each request of theirs in what they said that is neither finished in this turn nor already among their unfinished tasks. reopen: their waiting tasks (waiting_customer or waiting_other_side) that what they said lets go on now.",
+    "missed: each request of theirs in what they said that is neither finished in this turn nor already among their unfinished tasks, with the deal it is about. changes: for their unfinished tasks, what they said or tapped means: go on (open), wait until they come back to it (waiting_customer), given up (dropped); and the deal of a task that has none, when it is clear.",
   ].join("\n\n");
 }
 
 export async function checkTurn(store: TaskStore, ask: CheckAsk, t: TurnSeen) {
-  if (!t.person || t.trust !== "user" || process.env.TASK_CHECK === "0" || !t.said.trim()) return { opened: [] as Task[], reopened: [] as number[] };
+  const none = { opened: [] as Task[], changed: [] as number[] };
+  if (!t.person || t.trust !== "user" || process.env.TASK_CHECK === "0" || !t.said.trim()) return none;
   const open = await store.list(t.owner);
   const a = await ask(checkPrompt(t, open));
-  const opened: Task[] = [];
-  for (const what of a.missed.filter((w) => w.trim()).slice(0, 3)) opened.push(await store.add(t.owner, { what, note: "Opened by the check after their turn." }));
-  const reopened: number[] = [];
-  for (const id of a.reopen) if (open.some((x) => x.id === id && x.status !== "open") && (await store.update(t.owner, id, { status: "open" }))) reopened.push(id);
-  if (opened.length || reopened.length) console.log(`task check for …${t.owner.replace(/\D/g, "").slice(-4)}: opened ${opened.map((x) => `#${x.id}`).join(", ") || "none"}, reopened ${reopened.map((x) => `#${x}`).join(", ") || "none"}`);
-  return { opened, reopened };
+  for (const m of a.missed.filter((x) => x.what.trim()).slice(0, 3)) none.opened.push(await store.add(t.owner, { what: m.what, deal_id: m.deal_id, note: "Opened by the check after their turn." }));
+  for (const c of a.changes) {
+    const was = open.find((x) => x.id === c.id);
+    if (!was) continue; // only their own unfinished tasks
+    const status = c.status && c.status !== was.status ? c.status : undefined;
+    const deal_id = was.deal_id == null && c.deal_id != null ? c.deal_id : undefined;
+    if ((status || deal_id !== undefined) && (await store.update(t.owner, c.id, { status, deal_id }))) none.changed.push(c.id);
+  }
+  if (none.opened.length || none.changed.length) console.log(`task check for …${t.owner.replace(/\D/g, "").slice(-4)}: opened ${none.opened.map((x) => `#${x.id}`).join(", ") || "none"}, changed ${none.changed.map((x) => `#${x}`).join(", ") || "none"}`);
+  return none;
 }
 
 // The check's model call, through a Mastra agent with structured output.

@@ -184,7 +184,8 @@ const deps: Deps = {
     if (!phone) throw new Error("No phone line.");
     return phone.callOtherSide(
       { to: d.to, customer: d.customer, job: "", asks: [], for: owner, deal: d.deal, negotiation: d.negotiation, acceptance: d.acceptance, anyNumber: d.anyNumber, tag: d.tag },
-      (_text, outcome) => void A.hold(pathEnded(owner, d.tag, outcome)).catch((e) => console.error("path result:", e)),
+      // The result first opens the deal's tasks again (they waited for this call), then the run goes on in code.
+      (_text, outcome) => void A.hold(A.tasks.answered(owner, d.deal).then(() => pathEnded(owner, d.tag, outcome)).then(() => A.kickTasks(owner))).catch((e) => console.error("path result:", e)),
     );
   },
   schedule: (owner, deal, at) => A.schedulePath(owner, deal, at),
@@ -260,6 +261,8 @@ export async function startAgain(owner: string, send: A.Send): Promise<{ text: s
 }
 
 // A typed status question (rich.ts first): the status message of the running run, sent by code. false: no run goes on.
+// Where their price runs stand (the calls, an offer being taken), as the status message says it; "" when none.
+export const runStatus = async (owner: string) => (await E.status(owner)) || "";
 export async function sayStatus(owner: string, by: A.Send) {
   const text = await E.status(owner);
   if (!text) return false;
