@@ -153,6 +153,8 @@ export async function saveDeals(from: string, deals: Deal[]) {
 type Waiting = { files?: { data: Buffer; type: string }[]; pasted?: string; found?: boolean };
 const waiting = new Map<string, Waiting>();
 export const setDocument = (from: string, d: Waiting) => waiting.set(digits(from), d);
+// The people whose turn a follow-up or a check-in started (wake step): such a turn sends no buttons or lists.
+const waking = new Set<string>();
 // While Pariti reads several found documents in a row, the proposal of calls waits until the last one (proposeFound).
 const collecting = new Set<string>();
 
@@ -628,12 +630,17 @@ const findBetterPrice = createTool({
     const { from, send, trust } = who(c);
     const doc = waiting.get(digits(from));
     // No document: the newest run that waits for its tap, or the open proposal, comes again with fresh buttons.
-    if (!doc?.files?.length && !doc?.pasted)
+    if (!doc?.files?.length && !doc?.pasted) {
+      // A follow-up or a check-in that woke the agent is no new action of the person: it sends no buttons or lists.
+      if (waking.has(digits(from))) return "Not done: this turn was started by a follow-up, not by them. Do not send buttons or lists now. If calls or offers matter, say it in words from the messages that code sent.";
       return P.startAgain(from, send)
         .then((r) => (r.sent && who(c).spoke?.(), r.text))
         .catch((e) => `FAILED: ${e instanceof Error ? e.message : e}`);
+    }
     if (!mayFindPrice((trust ?? "user") === "user", !!doc.found)) return "Not started: this document was not sent by them in this chat. Pariti asks them about calls for found contracts by itself. Do not propose calls.";
-    return P.findBetterPrice(from, doc, send).catch((e) => `FAILED: ${e instanceof Error ? e.message : e}`);
+    return P.findBetterPrice(from, doc, send)
+      .then((text) => (text.startsWith("Code already answered") && who(c).spoke?.(), text))
+      .catch((e) => `FAILED: ${e instanceof Error ? e.message : e}`);
   },
 });
 
@@ -1035,7 +1042,12 @@ const wake = createStep({
     const text = f.weekly
       ? `[Your weekly check-in is due. Nobody wrote; you are reaching out first, like a personal agent who knows them. Their open deals: ${open.map((x) => `#${x.id} ${x.what}${x.other ? ` with ${x.other}` : ""} (${x.status})`).join("; ") || "none"}. Use what you remember about them (your working memory and earlier chats): renewal or contract-end dates coming up, prices that went up, plans or worries they mentioned, a better offer you can find now with web_search. Do the useful work first with your tools, then send one short WhatsApp message with the one thing that moves the most money, as a question they can answer with yes or no. If there is truly nothing worth their time, answer exactly SKIP.]`
       : `[Your own follow-up is due${about}: ${f.why} Nobody wrote; you are reaching out first. Write to them now, briefly, or use your tools.]`;
-    await turn(f.from, text);
+    waking.add(digits(f.from));
+    try {
+      await turn(f.from, text);
+    } finally {
+      waking.delete(digits(f.from));
+    }
     return { done: true };
   },
 });

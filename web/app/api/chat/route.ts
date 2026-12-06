@@ -2,9 +2,11 @@
 // Only the newest message goes to the agent server: Pariti keeps the conversation itself (Mastra memory).
 // The server's answer is an AI SDK UI message stream, passed through unchanged.
 import type { UIMessage } from "ai";
+import { webChat } from "@/lib/flags";
 import { signedOut, who } from "@/lib/who";
 
 export async function POST(req: Request) {
+  if (!webChat) return new Response("Not found", { status: 404 }); // the web chat is off (lib/flags.ts)
   const w = await who(req);
   if (!w) return signedOut();
   const base = process.env.VOICE_URL;

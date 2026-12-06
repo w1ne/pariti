@@ -65,6 +65,8 @@ GitHub never shows a secret value, so keep a copy of the `SERVER_ENV` file in th
 
 Clerk: `CLERK_LIVE_*` secrets are the production instance (used on `main`), `CLERK_SECRET_KEY` and `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` the development instance. Google: redirect addresses `<APP_URL>/api/google/callback` are registered for pariti.co, dev.pariti.co and localhost:3000.
 
+Web chat: the chat with Pariti on the website is a feature flag (`web/lib/flags.ts`), off by default. A site build with `NEXT_PUBLIC_WEB_CHAT=1` turns it on. Off, "Talk to Pariti" on the dashboard opens WhatsApp, and `/api/chat` and `/api/push` answer 404.
+
 ## Server layout
 
 Production and dev run side by side on one server:
