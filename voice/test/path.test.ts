@@ -4,7 +4,7 @@ import { offerLine, offersOf, offerToTake, type Offer } from "../../web/lib/offe
 import type { ContractFacts } from "../../web/lib/schema.ts";
 import { callInstructions } from "../../web/lib/negotiator.ts";
 import { openingLanguage } from "../numbers.ts";
-import { higherOffers, shownNumber, LOST_AFTER_MS, MAX_TRIES, MOCK_NUMBER, RETRY_MS, STUCK_MS, TEST_RETRY_MS, isStartTitle, offersView, otherPickText, modeOf, startsCalls, statusText, emptyState, engine, introText, mayFindPrice, nextProposal, prepare, target, when, type Deps, type Dial, type PathState, type Search } from "../path.ts";
+import { recentRun, higherOffers, shownNumber, LOST_AFTER_MS, MAX_TRIES, MOCK_NUMBER, RETRY_MS, STUCK_MS, TEST_RETRY_MS, isStartTitle, offersView, otherPickText, modeOf, startsCalls, statusText, emptyState, engine, introText, mayFindPrice, nextProposal, prepare, target, when, type Deps, type Dial, type PathState, type Search } from "../path.ts";
 
 const OWNER = "12025550100"; // +1 202 555 0100: a number reserved for fiction, so the starter of a test run has a phone
 const TZ = "Europe/Budapest";
@@ -699,4 +699,58 @@ test("a phone text of the search shows only its number, and one month is singula
   assert.ok(otherPickText(r, o, r.calls[0], "English", TZ).startsWith("To take this offer, call Telekom at 1414 and say:\n- Price: 8 000 HUF each month\n- 1 month loyalty"));
   assert.equal(offerLine(o), "Telekom: 8 000 HUF each month, 1 month loyalty.");
   assert.equal(offerToTake(o), "8 000 HUF each month, 1 month loyalty");
+});
+
+// --- After a restart: no question about contracts that were already negotiated
+
+const endedRun = (deal: number, f: ContractFacts, at: number, doneAt?: number) => {
+  const r = prepare(OWNER, deal, f, SEARCH, false, at, spokenName(f));
+  Object.assign(r, { stage: "done", answered: true, ...(doneAt ? { doneAt } : {}) });
+  return r;
+};
+const spokenName = (f: ContractFacts) => f.provider.replace(/\([^)]*\)/g, "").trim();
+
+test("a start with an old waiting job of an ended run sends nothing", async () => {
+  const { h, e } = harness();
+  const s = emptyState();
+  s.runs["1"] = endedRun(1, facts(), MON_10 - 86400_000, MON_10 - 3600_000);
+  s.found.push({ deal: 2, facts: facts("MVM", 14200), state: "new", at: MON_10 - 86400_000, source: "sent", batch: 1, search: SEARCH });
+  s.found.push({ deal: 3, facts: facts("One", 7990), state: "new", at: MON_10 - 86400_000 });
+  h.store.set(OWNER, s);
+  await e.wake(OWNER, 1); // the job that wakePaths runs after a start
+  await e.propose(OWNER); // the call after every turn: nothing new was found
+  assert.equal(h.proposals.length, 0);
+  assert.equal(h.sent.length, 0);
+  assert.equal(h.dialed.length, 0);
+});
+
+test("a run with no end time counts as recent by its start time, for 30 days", () => {
+  const s = emptyState();
+  s.runs["1"] = endedRun(1, facts(), MON_10 - 5 * 86400_000);
+  assert.ok(recentRun(s, { facts: facts() }, MON_10));
+  s.runs["1"].at = MON_10 - 40 * 86400_000;
+  assert.equal(recentRun(s, { facts: facts() }, MON_10), undefined);
+});
+
+test("the same contract read again, with another provider text and a new deal id, is not proposed", async () => {
+  const { h, e } = harness();
+  const s = emptyState();
+  s.runs["1"] = endedRun(1, { ...facts("Telekom (sample)", 7990), service: "mobile" }, MON_10 - 86400_000, MON_10 - 86000_000);
+  h.store.set(OWNER, s);
+  await e.addFound(OWNER, 7, { ...facts("Magyar Telekom Nyrt.", 7990), service: "mobile phone service", currency: "Ft" });
+  await e.propose(OWNER);
+  assert.equal(h.proposals.length, 0);
+});
+
+test("a file of an already negotiated contract sent again gets one line; open offers come again", async () => {
+  const { h, e } = harness();
+  const s = emptyState();
+  s.runs["1"] = endedRun(1, facts(), MON_10 - 2 * 86400_000, MON_10 - 86400_000);
+  h.store.set(OWNER, s);
+  assert.equal(await e.resent(OWNER, { ...facts("Yettel (sample)"), service: "internet" }), true);
+  assert.deepEqual(h.sent, ["Yettel: I made the calls for this contract on Sunday 6 December. The offers are on your dashboard: https://pariti.co/l/abc"]);
+  assert.equal(await e.resent(OWNER, facts("MVM", 14200)), false, "another contract goes on");
+  const open = await withOffers();
+  assert.equal(await open.e.resent(OWNER, facts()), true);
+  assert.equal(open.h.shown.length, 2, "the open offers again");
 });

@@ -210,16 +210,19 @@ const E = engine(deps);
 
 // A document the person sent: read it, search, save the deal, and ask with [Start the calls] [Not now].
 // web: calls are in test mode and the person has no phone. busy: the calls for this contract go on.
-type Offered = { status: "intro" | "no-price" | "web" | "busy"; text: string; deal?: number };
+type Offered = { status: "intro" | "no-price" | "web" | "busy" | "known"; text: string; deal?: number };
 async function offerDocument(owner: string, doc: Doc, send: A.Send): Promise<Offered> {
   const mode = runMode();
   const l = await lang(owner);
   const t = pathText(l);
   if (mode === "test" && A.isWeb(owner)) return { status: "web", text: t.needPhone };
-  const found = await read(doc, true);
-  const facts = found.facts;
+  // The facts first: a contract with a recent run gets its one answer, and no search.
+  const facts = (await read(doc, false)).facts;
   if (!facts) return { status: "no-price", text: "" };
-  const search: Search = { rivals: found.rivals ?? [], own: found.own ?? {}, searchFailed: found.searchFailed ?? true };
+  const known = await E.resent(owner, facts);
+  if (known === true) return { status: "known", text: "" };
+  if (known) return { status: "intro", text: await sendIntro(owner, known, send), deal: known.deal };
+  const search = await deps.search(facts).catch((): Search => ({ rivals: [], own: {}, searchFailed: true }));
   const deal = await saveDeal(owner, facts, mode === "real" ? target("real", owner, search.own.phone) : undefined);
   const run = prepare(owner, deal, facts, search, mode, Date.now(), spokenName(facts));
   if (!(await E.offer(owner, run))) return { status: "busy", text: t.busy(run.provider), deal };
@@ -273,6 +276,7 @@ export async function findBetterPrice(owner: string, doc: Doc, send: A.Send): Pr
   if (r.status === "no-price")
     return "This document has no provider with a price each month (for example a rental contract or a quote), so there is nothing to call around for. Tell them so in one line, and offer to check the terms of the contract (check_document).";
   if (r.status === "busy") return `The calls for deal #${r.deal} are in progress. Tell them in one line that the offers come when the calls end.`;
+  if (r.status === "known") return "Code already answered them about this contract: its calls were made lately. Say nothing more.";
   return `Saved as deal #${r.deal}. Sent to the customer, written by code:\n${r.text}\nNothing is dialed until they tap Start the calls. Do not repeat it and do not ask for a goal: the plan of the calls sets it.`;
 }
 
@@ -282,6 +286,7 @@ const batchDeps = (send: A.Send): BatchDeps => ({
     try {
       const r = await offerDocument(owner, { files: doc.files }, send);
       if (r.status === "no-price") return "no-price";
+      if (r.status === "known") return "intro";
       if (r.status !== "intro") await send(owner, r.text);
       await A.told(owner, r.text, r.status === "intro");
       return "intro";

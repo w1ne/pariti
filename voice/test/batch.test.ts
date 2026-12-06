@@ -171,6 +171,7 @@ test("a contract whose run ended yesterday is not in the list", async () => {
   await handleDocuments(OWNER, [doc("a"), doc("b")], w.b);
   assert.deepEqual(w.proposals[0].buttons, ["MVM 14 200 HUF", "Not now"]);
   assert.deepEqual(w.searched, ["MVM"], "no search for it either");
+  assert.ok(w.proposals[0].text.includes("Yettel: I made the calls for this contract on Sunday 6 December. The offers are on your dashboard: https://pariti.co/l/abc"), w.proposals[0].text);
 });
 
 test("after the first run is answered, the list comes again with the contracts that are left", async () => {
