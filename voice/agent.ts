@@ -125,7 +125,8 @@ const where = (from: string) => ({ threadId: threadOf(from), resourceId: digits(
 
 // Per-person data that is not for the model: settings, the document being negotiated, Google email, bills address id.
 // path: the price runs (path.ts). lastLang: the language of their last message that could be told (language.ts).
-type Meta = { push?: object[]; mailed?: number; emailsSent?: number[]; trustedTo?: string[]; rich?: R.RichState; settings?: Settings; doc?: { extraction: Extraction; audit: Audit; sent?: string; review?: ReplyReview }; google?: string; lastHeard?: number; voice?: boolean; mail?: string; path?: PathState; lastLang?: Lang };
+// dealBase: the highest deal id before a reset ("Clear everything"), so new deals never reuse an id of the fee plans.
+type Meta = { push?: object[]; mailed?: number; emailsSent?: number[]; trustedTo?: string[]; rich?: R.RichState; settings?: Settings; doc?: { extraction: Extraction; audit: Audit; sent?: string; review?: ReplyReview }; google?: string; lastHeard?: number; voice?: boolean; mail?: string; path?: PathState; lastLang?: Lang; dealBase?: number };
 async function thread(from: string) {
   return (await memory.getThreadById({ threadId: threadOf(from) })) ?? (await memory.createThread({ ...where(from), title: digits(from) }));
 }
@@ -148,6 +149,8 @@ async function saveProfile(from: string, p: Profile) {
   if (!teamPhones().includes(from.replace(/\D/g, "")) && !(await redirects.of(from)))
     for (const d of p.deals ?? []) await prices.recordDeal(d).catch((e) => console.error("prices:", e.message));
 }
+// The id of a new deal: above every deal they have, and above every deal before a reset (meta.dealBase).
+export const newDealId = async (from: string, deals: { id: number }[]) => Math.max((await meta(from)).dealBase ?? 0, ...deals.map((x) => x.id)) + 1;
 // Their deals, and saving them back (voice/rich.ts: taps, approvals, the demo command).
 export const dealsOf = async (from: string) => (await profile(from)).deals ?? [];
 export async function saveDeals(from: string, deals: Deal[]) {
@@ -428,7 +431,7 @@ const trackDeal = createTool({
     const p = await profile(from);
     const deals = p.deals ?? [];
     let d = deals.find((x) => x.id === a.id);
-    if (!d) deals.push((d = { id: Math.max(0, ...deals.map((x) => x.id)) + 1, what: a.what ?? "contract", status: "found" }));
+    if (!d) deals.push((d = { id: await newDealId(from, deals), what: a.what ?? "contract", status: "found" }));
     Object.assign(d, { status: a.status }, a.what && { what: a.what }, a.other_side && { other: a.other_side }, a.cost && { cost: a.cost }, a.renews_on && { renews: a.renews_on }, a.evidence && { evidence: a.evidence });
     // The numbers voice/rich.ts and the cards calculate with.
     const num = (v?: number) => (v != null && Number.isFinite(v) && v >= 0 ? v : undefined);
@@ -1385,22 +1388,51 @@ export async function account(from: string) {
     document: m.doc ? `${m.doc.extraction.title} from ${m.doc.extraction.vendor.name}` : null,
   };
 }
-export async function changeAccount(from: string, a: { settings?: Settings; forget?: number; forgetDeal?: number; deleteCall?: string; erase?: boolean }) {
+// The data of a person besides the account and its connections: follow-ups and check-ins, deals and memory, calls
+// with their recordings, documents, tasks and their runs, the document waiting in memory. "erase" removes it with the
+// account; "reset" (Clear everything) removes it and keeps the account.
+async function removeData(from: string) {
+  for (const p of await pending(from)) await cancel(p.runId);
+  await saveProfile(from, {});
+  await calls.removeAll(from);
+  await documents.removeAll(from);
+  await tasks.removeOwner(from);
+  await stopRuns(taskFlowOf, from).catch(() => {});
+  waiting.delete(digits(from));
+}
+// When each person last cleared everything (in memory): a call placed before it reports nothing (server.ts voiceTool).
+const resets = new Map<string, number>();
+export const resetAt = (from: string) => resets.get(digits(from));
+// The thread metadata that a reset keeps: the account's connections and settings, and limits that must not restart.
+// Gone with the thread: rich (buttons and lists), doc (the current document), path (price runs and found contracts).
+const KEPT: (keyof Meta)[] = ["push", "mailed", "emailsSent", "trustedTo", "settings", "google", "lastHeard", "voice", "mail", "lastLang"];
+
+export async function changeAccount(from: string, a: { settings?: Settings; forget?: number; forgetDeal?: number; deleteCall?: string; erase?: boolean; reset?: boolean }) {
   if (a.erase) {
     await deleteClerkUser(from);
     const mail = (await meta(from)).mail;
     if (mail) await memory.deleteThread(mailThread(mail)).catch(() => {});
-    for (const p of await pending(from)) await cancel(p.runId);
-    await saveProfile(from, {});
+    await removeData(from);
     await memory.deleteThread(threadOf(from));
-    await calls.removeAll(from);
-    await documents.removeAll(from);
     // Billing ends: no more charges, the card and the Stripe customer go (paid charges stay, for the accounts).
     const customer = await billing.forget(digits(from));
     if (customer) await deleteCustomer(customer).catch((e) => console.error("stripe delete customer:", e.message));
     await links.removeOwner(digits(from));
-    await tasks.removeOwner(from);
-    await stopRuns(taskFlowOf, from).catch(() => {});
+    return;
+  }
+  if (a.reset) {
+    // Clear everything: a clean start with the same account, sign-in, settings, Google, mail address and card.
+    resets.set(digits(from), Date.now());
+    const m = await meta(from);
+    const deals = (await profile(from)).deals ?? [];
+    for (const d of deals) await billing.endPlan(digits(from), d.id); // no more monthly charges; what was charged stays on record
+    const plans = await billing.plans(digits(from));
+    const dealBase = Math.max(m.dealBase ?? 0, ...deals.map((d) => d.id), ...plans.map((p) => p.dealId));
+    await removeData(from);
+    await memory.deleteThread(threadOf(from)); // the conversation, and the metadata that is not kept below
+    const kept = Object.fromEntries(KEPT.filter((k) => m[k] !== undefined).map((k) => [k, m[k]])) as Partial<Meta>;
+    await setMeta(from, { ...kept, dealBase });
+    await closeLoop(from).catch((e) => console.error("follow-up check:", e)); // the daily Gmail scan again, when Gmail is connected
     return;
   }
   if (a.settings) {

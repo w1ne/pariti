@@ -20,7 +20,7 @@ import { runBilling, stripeEvent, stripeOn, verifyStripe } from "./stripe.ts";
 import { mockPersona, mockTarget } from "./mock.ts";
 import { callableNumber, callMeLimit, inCallCountry } from "./numbers.ts";
 import { checkTalkCall, talkCalls } from "./talk-calls.ts";
-import { VOICES, hold, callPlaced, otherSideAnswered, tasks, billing, prices, calls, documents, dashboardLink, dashboardOwner, openLink, profile, redirects, switches, testLockReady, otherSideEnded, account, isWeb, keyOf, openWebChat, callEnded, webCallEnded, turns, changeAccount, digits, disconnectGoogle, googleOn, googleToken, pickerToken, reviewPicked, meta, memoryOf, phoneOf, start, voiceAct, voiceContext, voiceTools, type Phone } from "./agent.ts";
+import { resetAt, VOICES, hold, callPlaced, otherSideAnswered, tasks, billing, prices, calls, documents, dashboardLink, dashboardOwner, openLink, profile, redirects, switches, testLockReady, otherSideEnded, account, isWeb, keyOf, openWebChat, callEnded, webCallEnded, turns, changeAccount, digits, disconnectGoogle, googleOn, googleToken, pickerToken, reviewPicked, meta, memoryOf, phoneOf, start, voiceAct, voiceContext, voiceTools, type Phone } from "./agent.ts";
 import { deployStatus, version } from "./deploy.ts";
 import { emailIn, googleConnectUrl, googleFinish, googleStartUrl, graph, linkOwner, metaCallReplies, metaFailures, metaMessages, metaSend, metaSigned, token, transcribe, whatsapp } from "./whatsapp.ts";
 
@@ -138,6 +138,7 @@ async function ring(brief: Brief, via: "phone" | "whatsapp" | "mock", p: Placed,
   // A call of a price run also carries its tag, so its result reaches the run after a restart (voiceTool).
   const ref = owner ? `${randomUUID()}~${digits(owner)}${deal != null && Number.isInteger(deal) ? `~${deal}` : ""}${brief.tag && /^[\d.]+$/.test(brief.tag) ? `~p${brief.tag}` : ""}` : randomUUID();
   placed.set(ref, p);
+  placedAt.set(ref, Date.now());
   // A call for a deal: its tasks wait for the result (agent.ts callPlaced), and a lost result is noticed.
   const forDeal = owner && deal != null && Number.isInteger(deal) && !brief.inbound ? deal : undefined;
   if (forDeal != null) await callPlaced(owner, forDeal, Date.now(), ref).catch((e) => console.error("call placed:", e));
@@ -499,9 +500,18 @@ app.post("/voice/tool", async (c) => {
   // A call someone made to us has no ref: the voice agent sends null, which must not reach the string code below.
   return c.json(await voiceTool(String(b.from ?? ""), String(b.name ?? ""), b.args ?? {}, String(b.ref ?? "")));
 });
+// When each call we placed started (until it ends): a call placed before the person cleared everything keeps nothing.
+const placedAt = new Map<string, number>();
 async function voiceTool(from: string, name: string, args: any, ref: string): Promise<{ result: string; hangup?: boolean }> {
   // After a restart the map is empty: a negotiation call's ref still names its customer.
   const owner = ref.includes("~") ? ref.split("~")[1] : "";
+  // The person cleared everything while this call ran (agent.ts reset): the call ends by itself, and its record,
+  // its result and its messages are dropped.
+  if (owner && (resetAt(owner) ?? 0) > (placedAt.get(ref) ?? Infinity)) {
+    if (name === "call_ended" || name === "call_failed") [placed, placedAt, outcomes].forEach((m) => m.delete(ref)), reported.delete(ref);
+    return name === OUTCOME.name ? { result: "Recorded. Say nothing more: the line closes by itself.", hangup: true } : { result: "ok", ...(name === "call_failed" ? { hangup: true } : {}) };
+  }
+  if (name === "call_ended" || name === "call_failed") placedAt.delete(ref);
   // A call of a price run (voice/path.ts) goes back to its run, by its tag.
   const tag = ref.split("~").slice(2).find((x) => x.startsWith("p"))?.slice(1);
   const lost = tag ? (_t: string, o?: any) => void hold(pathEnded(owner, tag, o)).catch((e) => console.error("path result:", e)) : (t: string, o?: any) => void otherSideEnded(owner, t, o).catch((e) => console.error("call result:", e));
