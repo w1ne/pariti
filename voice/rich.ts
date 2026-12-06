@@ -27,6 +27,10 @@ import * as A from "./agent.ts"; // used inside functions only: agent.ts imports
 import type { Deal, Phone, Send } from "./agent.ts";
 import { cardUrl, type Card, type Offer as CardOffer } from "../web/lib/cards.ts";
 import { chatLanguage } from "./language.ts";
+import { startsCalls } from "./path.ts";
+
+// The answer of a tool that was asked for a button to start calls.
+export const CODE_STARTS_CALLS = "FAILED: only code starts calls. Call find_better_price.";
 
 export type Lang = "Hungarian" | "English";
 export type Button = { id: string; title: string };
@@ -956,7 +960,7 @@ export async function tap(id: string, c: TapCtx): Promise<boolean | string> {
   if (p.kind === "path" || p.kind === "found") {
     const P = await import("./path-run.ts");
     const no = b === "no";
-    if (!no && b !== "pick" && !c.phone) return void (await c.send(c.from, t.noPhoneLine)), true;
+    if (!no && b !== "pick" && !c.phone) return void (await P.say(c.from, t.noPhoneLine, c.send)), true;
     if (p.kind === "found" && b === "pick") {
       const rows = await P.foundRows(c.from, p.deals);
       await bindChoice(c.from, c.send, { kind: "list", body: (await import("./path.ts")).pathText(c.lang).which, button: cut(T[c.lang].dealsButton, LIMITS.listButton), sections: [] }, p, rows.map((r) => ({ choice: String(r.deal), title: r.title, description: r.description })), c.state);
@@ -964,16 +968,16 @@ export async function tap(id: string, c: TapCtx): Promise<boolean | string> {
     }
     await c.handOff?.();
     if (p.kind === "path") {
-      if (no) return void (await P.stopPath(c.from, p.deal), await c.send(c.from, t.ok)), true;
+      if (no) return void (await P.stopPath(c.from, p.deal), await P.say(c.from, t.ok, c.send)), true;
       // The whole run (every other provider, then the own provider) counts as one call against the limit.
       const r = await P.startPath(c.from, p.deal, () => callAllowed(c.from));
-      if (r === "limit") await c.send(c.from, t.tooManyCalls);
+      if (r === "limit") await P.say(c.from, t.tooManyCalls, c.send);
       return true;
     }
-    if (no) return void (await P.declineFound(c.from), await c.send(c.from, t.ok)), true;
+    if (no) return void (await P.declineFound(c.from), await P.say(c.from, t.ok, c.send)), true;
     const deals = b === "all" ? p.deals : p.deals.filter((x) => String(x) === b);
     // Each approved contract is a run of calls; the yes counts as one approval against the limit.
-    if ((await P.approveFound(c.from, deals, () => callAllowed(c.from))) === "limit") await c.send(c.from, t.tooManyCalls);
+    if ((await P.approveFound(c.from, deals, () => callAllowed(c.from))) === "limit") await P.say(c.from, t.tooManyCalls, c.send);
     return true;
   }
   if (p.kind === "call") {
@@ -1165,6 +1169,7 @@ export async function richAct(name: string, a: any, c: { from: string; lang: Lan
       }))
       .filter((o: OfferIn) => o.label);
     if (!offers.length) return "FAILED: give at least one offer.";
+    if (offers.some((o) => startsCalls(o.label))) return CODE_STARTS_CALLS;
     const deal = c.deals.find((d) => d.id === Number(a.deal_id));
     await showOffers(c, deal, String(a.question ?? ""), offers);
     return "Shown with buttons. Wait for their tap. Their tap is a choice, not an acceptance.";
@@ -1256,6 +1261,19 @@ export async function first(p: Record<string, string>, send: Send, phone?: Phone
   const peek: RichState = (await A.meta(from)).rich ?? {};
   const reply = p.Reply ?? (media ? undefined : numbered(peek, body));
   const demo = process.env.DEMO_COMMAND !== "0" && DEMO_COMMAND.test(body);
+  if (!reply && !media && !demo && body) {
+    // Old buttons that the model made ("Start the calls") are still in people's chats, bound to nothing: a tap on one
+    // arrives as typed text with its title. Text that is exactly that title, while exactly one run waits for its tap,
+    // counts as the tap on the real button: the same start, with the same checks and limit.
+    const P = await import("./path-run.ts");
+    const deal = await P.typedStart(from, body);
+    if (deal != null) {
+      const t = T[await langFor(from)];
+      if (!phone) return void (await P.say(from, t.noPhoneLine, send)), true;
+      if ((await P.startPath(from, deal, () => callAllowed(from))) === "limit") await P.say(from, t.tooManyCalls, send);
+      return true;
+    }
+  }
   if (!reply && !demo && !DEALS_COMMAND.test(body) && !peek.editing && !peek.awaiting) return undefined; // nothing for us
   await A.setMeta(from, { lastHeard: Date.now() });
   const { ctx, lang, save, ran } = await context(from, send, phone, p.ProfileName);

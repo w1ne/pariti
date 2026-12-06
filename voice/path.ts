@@ -12,7 +12,7 @@ import { num } from "../web/lib/negotiator.ts";
 import { offerLine, offerParts, offerToTake, offersOf, type Offer } from "../web/lib/offer.ts";
 import type { ContractFacts } from "../web/lib/schema.ts";
 import type { Lang } from "./language.ts";
-import { callableNumber, inCallCountry } from "./numbers.ts";
+import { callableNumber, inCallCountry, phoneNumber } from "./numbers.ts";
 
 export const MAX_OTHERS = 3; // other providers in one run
 export const MAX_TRIES = 2; // a call that reaches nobody is tried one more time
@@ -29,7 +29,8 @@ export type Run = {
   deal: number;
   facts: ContractFacts;
   provider: string; // the name as said on a call
-  test: boolean; // the test lock was on: every call rings the phone of the person (see target)
+  mode?: Mode; // where the calls ring (see target). Runs stored before it have only `test`.
+  test?: boolean;
   stage: "asked" | "running" | "done" | "stopped";
   calls: PathCall[]; // the other providers first, then the own provider
   searchFailed: boolean;
@@ -39,7 +40,8 @@ export type Run = {
   answered?: boolean; // the person picked an offer or declined
 };
 export type Found = { deal: number; facts: ContractFacts; state: "new" | "proposed" | "approved" | "started" | "declined"; at: number };
-export type PathState = { runs: Record<string, Run>; found: Found[]; proposal?: { deals: number[]; at: number }; queue: number[]; paused?: boolean };
+// proposal.text and buttons: kept so find_better_price can send the same proposal again with fresh buttons.
+export type PathState = { runs: Record<string, Run>; found: Found[]; proposal?: { deals: number[]; at: number; text?: string; buttons?: { choice: string; title: string }[] }; queue: number[]; paused?: boolean };
 export type Contact = { phone?: string; hours?: OpeningHours };
 export type Search = { rivals: (Contact & { company: string })[]; own: Contact; searchFailed: boolean };
 export type Dial = { to: string; customer: string; negotiation: Negotiation; tag: string; deal: number; anyNumber: boolean };
@@ -51,7 +53,7 @@ export type Deps = {
   load(owner: string): Promise<PathState>;
   save(owner: string, s: PathState): Promise<void>;
   lang(owner: string): Promise<Lang>;
-  testLock(): boolean; // the server's test lock is on (NEGOTIATION_TEST_NUMBERS is not "off")
+  mode(): Mode; // MOCK_PROVIDERS=1: "mock"; else the test lock (NEGOTIATION_TEST_NUMBERS not "off"): "test"; else "real"
   send(owner: string, text: string): Promise<unknown>;
   propose(owner: string, text: string, deals: number[], buttons: { choice: string; title: string }[]): Promise<unknown>;
   showOffers(owner: string, run: Run, question: string, offers: Offer[]): Promise<unknown>;
@@ -65,12 +67,19 @@ export type Deps = {
 
 export const emptyState = (): PathState => ({ runs: {}, found: [], queue: [] });
 
+// mock: a pretend provider answers every call (voice/mock.ts), no phone rings. test: every call rings the person who
+// started the run. real: the providers' own numbers, in their opening hours.
+export type Mode = "mock" | "test" | "real";
+export const modeOf = (r: { mode?: Mode; test?: boolean }): Mode => r.mode ?? (r.test ? "test" : "real");
+
 // --- Texts. English and Hungarian, as the templates of rich.ts.
 const T = {
   English: {
     each: "each month",
     loyalty: (l: string) => `Loyalty period: ${l}`,
     test: "Test run: every call rings your own phone. You play each provider.",
+    mock: "Test run: a pretend provider answers each call. You get the offers when the calls end.",
+    modeChanged: "The calls stopped: the test settings of the server changed. Send the contract again to start over.",
     found: (n: number, names: string) => `I found ${n === 1 ? "1 other provider" : `${n} other providers`}: ${names}.`,
     foundNone: "I found no other provider.",
     searchFailed: "The web search for other providers failed this time.",
@@ -116,6 +125,8 @@ const T = {
     each: "havonta",
     loyalty: (l: string) => `Hűségidő: ${l}`,
     test: "Teszthívás: minden hívás a te telefonodat csörgeti. Te játszod a szolgáltatókat.",
+    mock: "Teszthívás: minden hívást egy kitalált szolgáltató vesz fel. Az ajánlatokat a hívások végén kapod meg.",
+    modeChanged: "A hívások leálltak: a szerver tesztbeállításai megváltoztak. Küldd el újra a szerződést, és kezdjük elölről.",
     found: (n: number, names: string) => `${n} másik szolgáltatót találtam: ${names}.`,
     foundNone: "Nem találtam másik szolgáltatót.",
     searchFailed: "A másik szolgáltatók keresése most nem sikerült.",
@@ -160,6 +171,16 @@ const T = {
 };
 export const pathText = (l: Lang) => T[l];
 
+// The titles of the real button that starts a run, in both languages.
+export const START_TITLES = [T.English.start, T.Hungarian.start];
+// A typed text that is exactly a start title: an old button made by the model (not bound to a run) was tapped.
+export const isStartTitle = (text: string) => START_TITLES.some((t) => t.toLowerCase() === text.trim().toLowerCase());
+// A button title that asks to start calls. Only code may show such a button (rich.ts bindChoice).
+export const startsCalls = (title: string) =>
+  isStartTitle(title) || /\b(start|begin|go ahead|launch)\b.*\bcall/i.test(title) || /hív[áa]s.*ind[íi]t|ind[íi]t.*hív[áa]s/i.test(title);
+
+// The first line of a test run: who answers the calls.
+const modeLine = (r: Run, l: Lang) => ({ mock: T[l].mock, test: T[l].test, real: "" })[modeOf(r)];
 const names = (xs: string[], l: Lang) => (xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} ${T[l].and} ${xs.at(-1)}`);
 const nowText = (f: ContractFacts, l: Lang) => `${num(f.monthly)} ${f.currency} ${T[l].each}`;
 const iso = (c: string) => (/^(ft|huf|forints?)$/i.test(c.trim()) ? "HUF" : c.trim().toUpperCase());
@@ -172,20 +193,27 @@ export function when(at: number, tz: string, l: Lang) {
   return l === "Hungarian" ? `${get("month")} ${get("day")}. (${get("weekday")}) ${time}` : `${get("weekday")} ${get("day")} ${get("month")}, ${time}`;
 }
 
-// Where a call of a run rings: the one place that decides it. While the server's test lock is on (dev and prod today),
-// every call of a run rings the phone of the person who started it, whether or not the search found a number for the
-// provider, and they play each provider. With the lock off, the provider's own number; no number found: no call.
-// undefined: no number that Pariti may call (a website account has no phone).
-export function target(test: boolean, owner: string, providerPhone: string | undefined) {
-  if (!test && !providerPhone) return undefined;
-  const n = callableNumber(test ? `+${owner.replace(/\D/g, "")}` : (providerPhone ?? ""));
+// Where a call of a run rings: the one place that decides it. undefined: no number that Pariti may call.
+// - mock (MOCK_PROVIDERS=1): a pretend provider answers in a room and no phone rings (server.ts callOtherSide). The
+//   number only picks the opening language, as on a real call: the provider's number when the search found one, else
+//   a placeholder that is never dialed. The person needs no phone, so a website account can run it.
+// - test (the server's test lock is on): every call rings the phone of the person who started the run, whether or not
+//   the search found a number for the provider, and they play each provider.
+// - real: the provider's own number; no number found: no call.
+export const MOCK_NUMBER = "+36000000000";
+export function target(mode: Mode | boolean, owner: string, providerPhone: string | undefined) {
+  const m: Mode = typeof mode === "boolean" ? (mode ? "test" : "real") : mode;
+  if (m === "mock") return (providerPhone && phoneNumber(providerPhone)) || MOCK_NUMBER;
+  if (m === "real" && !providerPhone) return undefined;
+  const n = callableNumber(m === "test" ? `+${owner.replace(/\D/g, "")}` : (providerPhone ?? ""));
   return n && inCallCountry(n) ? n : undefined;
 }
 
 // A new run from the facts and the search. The other providers first (at most three), the own provider last.
-export function prepare(owner: string, deal: number, facts: ContractFacts, found: Search, test: boolean, now: number, provider: string): Run {
+export function prepare(owner: string, deal: number, facts: ContractFacts, found: Search, mode: Mode | boolean, now: number, provider: string): Run {
+  const m: Mode = typeof mode === "boolean" ? (mode ? "test" : "real") : mode;
   const call = (company: string, c: Contact, own: boolean): PathCall => {
-    const phone = target(test, owner, c.phone);
+    const phone = target(m, owner, c.phone);
     return { company, own, ...(phone ? { phone } : {}), ...(c.hours?.length ? { hours: c.hours } : {}), state: phone ? "waiting" : "none", tries: 0, offers: [] };
   };
   const others = found.rivals.filter((r) => r.company.trim().toLowerCase() !== provider.toLowerCase()).slice(0, MAX_OTHERS);
@@ -193,7 +221,7 @@ export function prepare(owner: string, deal: number, facts: ContractFacts, found
     deal,
     facts,
     provider,
-    test,
+    mode: m,
     stage: "asked",
     calls: [...others.map((r) => call(r.company, r, false)), call(provider, found.own, true)],
     searchFailed: found.searchFailed,
@@ -215,7 +243,7 @@ export function introText(r: Run, l: Lang): { text: string; canStart: boolean } 
   const unreachable = r.calls.filter((c) => c.state === "none").map((c) => c.company);
   const own = ownOf(r);
   const head = [`*${r.provider}*`, f.plan, nowText(f, l)].filter(Boolean).join(" · ");
-  const lines = [head, f.loyalty ? t.loyalty(f.loyalty) : "", r.test ? t.test : ""];
+  const lines = [head, f.loyalty ? t.loyalty(f.loyalty) : "", modeLine(r, l)];
   if (r.searchFailed) lines.push(t.searchFailed);
   else lines.push(others.length ? t.found(others.length, others.map((c) => c.company).join(", ")) : t.foundNone);
   if (unreachable.length) lines.push(t.noPhone(names(unreachable, l)));
@@ -304,7 +332,7 @@ export function engine(deps: Deps) {
   // The time from which a call may start: its retry time, and in a real run the next opening time. null: never.
   function from(r: Run, c: PathCall, now: number) {
     const t = Math.max(now, c.at ?? 0);
-    return r.test ? t : nextOpen(c.hours ?? WORKDAYS, t, deps.tz, MARGIN_MS);
+    return modeOf(r) !== "real" ? t : nextOpen(c.hours ?? WORKDAYS, t, deps.tz, MARGIN_MS);
   }
 
   async function tell(owner: string, r: Run, key: string, text: string) {
@@ -356,6 +384,12 @@ export function engine(deps: Deps) {
     if (!r || r.stage !== "running") return;
     const now = deps.now();
     const l = await deps.lang(owner);
+    // A run never rings where its mode did not say: a mock or test run stops when the server's settings changed.
+    if (modeOf(r) !== deps.mode()) {
+      r.stage = "stopped";
+      await deps.save(owner, s);
+      return void (await deps.send(owner, T[l].modeChanged));
+    }
     for (const c of r.calls) if (c.state === "calling" && now - (c.since ?? 0) > STUCK_MS) await failed(owner, r, c, now, l);
     const busy = r.calls.find((c) => c.state === "calling");
     if (busy) {
@@ -418,9 +452,9 @@ export function engine(deps: Deps) {
     const l = await deps.lang(owner);
     const found = await deps.search(f.facts).catch((): Search => ({ rivals: [], own: {}, searchFailed: true }));
     const provider = spokenName(f.facts);
-    const r = prepare(owner, deal, f.facts, found, deps.testLock(), deps.now(), provider);
+    const r = prepare(owner, deal, f.facts, found, deps.mode(), deps.now(), provider);
     s.runs[String(deal)] = r;
-    await deps.send(owner, [r.test ? T[l].test : "", runLine(r, l)].filter(Boolean).join("\n"));
+    await deps.send(owner, [modeLine(r, l), runLine(r, l)].filter(Boolean).join("\n"));
     if (!callable(r).length) {
       r.stage = "stopped";
       return next(owner, s);
@@ -443,9 +477,9 @@ export function engine(deps: Deps) {
     const t = T[l];
     for (const f of picked) f.state = "proposed";
     const deals = picked.map((f) => f.deal);
-    s.proposal = { deals, at: deps.now() };
-    await deps.save(owner, s);
     const buttons = [{ choice: "all", title: t.yes(deals.length) }, ...(deals.length > 1 ? [{ choice: "pick", title: t.choose }] : []), { choice: "no", title: t.notNow }];
+    s.proposal = { deals, at: deps.now(), text, buttons };
+    await deps.save(owner, s);
     await deps.propose(owner, text, deals, buttons);
     return text;
   }
@@ -467,10 +501,10 @@ export function engine(deps: Deps) {
         const s = await deps.load(owner);
         const r = s.runs[String(deal)];
         const t = T[await deps.lang(owner)];
-        if (!r || r.stage !== "asked") return void (await deps.send(owner, t.expired)), "expired";
+        if (!r || r.stage !== "asked" || modeOf(r) !== deps.mode()) return void (await deps.send(owner, t.expired)), "expired";
         const other = running(s);
         if (other) return void (await deps.send(owner, t.busy(other.provider))), "busy";
-        for (const c of r.calls) if (c.state === "waiting" && !(c.phone && callableNumber(c.phone) && inCallCountry(c.phone))) c.state = "none";
+        for (const c of r.calls) if (c.state === "waiting" && modeOf(r) !== "mock" && !(c.phone && callableNumber(c.phone) && inCallCountry(c.phone))) c.state = "none";
         if (!callable(r).length) return void (await deps.send(owner, t.nothing)), "nothing";
         if (!allowed()) return "limit";
         r.stage = "running";
@@ -479,6 +513,40 @@ export function engine(deps: Deps) {
         await deps.send(owner, t.starting);
         await step(owner, deal);
         return "started";
+      }),
+    // The one run that waits for its tap (under 24 hours), for a typed start title; null when there is none or more than one.
+    oneAsked: (owner: string) =>
+      serial(owner, async () => {
+        const now = deps.now();
+        const asked = Object.values((await deps.load(owner)).runs).filter((r) => r.stage === "asked" && now - r.at < 24 * 3600_000);
+        return asked.length === 1 ? asked[0].deal : null;
+      }),
+    // The true state of the calls, for find_better_price: the running run in words, or the offers of a finished run
+    // that wait for an answer (sent again here). null: no run goes on and no offers wait.
+    state: (owner: string) =>
+      serial(owner, async (): Promise<{ kind: "running"; text: string } | { kind: "offers"; text: string } | null> => {
+        const s = await deps.load(owner);
+        const run = Object.values(s.runs).find((r) => r.stage === "running");
+        if (run) return { kind: "running", text: stateText(run, s, deps.now(), deps.tz) };
+        const waiting = Object.values(s.runs).filter((r) => r.stage === "done" && r.offered && !r.answered).sort((a, b) => b.at - a.at)[0];
+        if (!waiting) return null;
+        const l = await deps.lang(owner);
+        await deps.showOffers(owner, waiting, T[l].question(waiting.provider, nowText(waiting.facts, l)), finalOffers(waiting));
+        return { kind: "offers", text: `The calls for ${waiting.provider} (deal #${waiting.deal}) have ended. The real offers message was sent to them again, with its buttons, written by code. Do not repeat it.` };
+      }),
+    // The person did not get the buttons, or asks again: the newest open question comes again with fresh buttons.
+    // A run that waits for its tap (under 24 hours) is returned for its intro; an open proposal is sent again here.
+    again: (owner: string) =>
+      serial(owner, async (): Promise<Run | "proposal" | null> => {
+        const s = await deps.load(owner);
+        const now = deps.now();
+        const asked = Object.values(s.runs).filter((r) => r.stage === "asked" && now - r.at < 24 * 3600_000).sort((a, b) => b.at - a.at)[0];
+        const p = s.proposal;
+        if (p?.text && p.buttons && (!asked || p.at > asked.at)) {
+          await deps.propose(owner, p.text, p.deals, p.buttons);
+          return "proposal";
+        }
+        return asked ?? null;
       }),
     stop: (owner: string, deal: number) =>
       serial(owner, async () => {
@@ -592,6 +660,22 @@ export function engine(deps: Deps) {
         await propose(owner, s);
       }),
   };
+}
+
+// The true state of a running run in plain words, for the model (English). It says only what the state says.
+export function stateText(r: Run, s: PathState, now: number, tz: string) {
+  const time = (at: number) => when(at, tz, "English");
+  const line = (c: PathCall) => {
+    const who = c.own ? `${c.company} (their own provider)` : c.company;
+    if (c.state === "done") return `${who}: the call ended. ${c.offers.length ? c.offers.map((o) => offerLine(o)).join(" ") : "No offer."}`;
+    if (c.state === "failed") return `${who}: nobody could be reached; given up.`;
+    if (c.state === "none") return `${who}: not called, no phone number.`;
+    if (c.state === "calling") return `${who}: a call is in progress since ${time(c.since ?? now)}.`;
+    if (c.own && r.calls.some((x) => !x.own && (x.state === "waiting" || x.state === "calling"))) return `${who}: waits until the calls to the other providers end.`;
+    return c.at && c.at > now ? `${who}: waits; the next try is on ${time(c.at)} or later.` : `${who}: waits for its turn${modeOf(r) === "real" ? " (only while it is open)" : ""}.`;
+  };
+  const queued = s.queue.length ? ` After this run, ${s.queue.length} more approved contract(s) wait for their calls.` : "";
+  return [`The calls for ${r.provider} (deal #${r.deal}) are going on. ${({ mock: "A pretend provider answers each call.", test: "Every call rings the person's own phone (test mode).", real: "The calls go to the providers." })[modeOf(r)]}`, ...r.calls.map((c) => `- ${line(c)}`), `All offers come in one message, written by code, when every call has ended.${queued} Tell them only this, in a few words. Do not invent anything.`].join("\n");
 }
 
 // The name as said on a call: "Yettel (sample)" -> "Yettel". The same rule as spokenName in web/lib/path.ts.
