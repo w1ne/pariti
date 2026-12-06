@@ -133,6 +133,9 @@ const summaries = new Map<string, string>(); // a customer call's report_outcome
 const outcomes = new Map<string, any>(); // every call's report_outcome arguments, until the call ends (kept with its record)
 
 async function ring(brief: Brief, via: "phone" | "whatsapp" | "mock", p: Placed, owner = "", mock?: { provider: string; instructions: string }, deal?: number) {
+  // P0 containment: no real outbound call until a durable authorization gateway exists.
+  // Mock calls use an isolated simulation; never allow a user approval or redirect to bypass this.
+  if (via !== "mock" || !mock || !mockTarget(brief.to)) throw new Error("Outbound calling is temporarily disabled for safety. Use the chat or mock simulation.");
   // A negotiation call carries its customer (and its deal, when known) in the ref, so its result still reaches them
   // after a restart and its record is stored with the deal (calls.ts dealOf).
   // A call of a price run also carries its tag, so its result reaches the run after a restart (voiceTool).
@@ -167,6 +170,8 @@ async function ring(brief: Brief, via: "phone" | "whatsapp" | "mock", p: Placed,
 const lastRung = new Map<string, number>(); // when each person was last called on WhatsApp
 // WhatsApp lets a business call only people who agreed to it: ring them if they did, otherwise ask them.
 async function viaWhatsapp(brief: Brief, p: Placed): Promise<string> {
+  // A permission request is itself an outbound contact and must also remain disabled.
+  throw new Error("Outbound WhatsApp calling and permission requests are temporarily disabled for safety.");
   if (!env("META_PHONE_ID")) throw new Error("Calls are not set up on this server: no phone line and no WhatsApp number.");
   const to = digits(brief.to);
   // One call at a time: a second call while the first rings makes WhatsApp drop both.
