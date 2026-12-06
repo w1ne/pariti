@@ -27,7 +27,7 @@ import { offerNumbers, type Acceptance, type Negotiation } from "../web/lib/nego
 import { defaultGoal } from "./numbers.ts";
 import { priceStore, lines as priceLines } from "./prices.ts";
 import type { Lang } from "./language.ts";
-import { mayFindPrice, type PathState } from "./path.ts";
+import { mayFindPrice, startsCalls, type PathState } from "./path.ts";
 import * as P from "./path-run.ts";
 import { withVoice } from "./speak.ts";
 
@@ -601,7 +601,7 @@ const webSearchTool = createTool({
 const findBetterPrice = createTool({
   id: "find_better_price",
   description:
-    "For a contract or bill that they pasted, or a document that waits from before: reads the facts (provider, plan, price each month, loyalty), finds other providers with one web search, saves the deal, and sends them one message written by code with the buttons Start the calls and Not now. Nothing is dialed until they tap. With no document waiting, it sends the newest message that waits for their yes again (the start of the calls, or the proposal of contracts) with fresh buttons: use it when they did not get the buttons, ask again, or type yes, start or go. The only way to give them buttons for starting calls. Never for a document that you found yourself in Drive, Gmail or the bills email address: Pariti asks about those by itself. Takes up to a minute.",
+    "For a contract or bill that they pasted, or a document that waits from before: reads the facts (provider, plan, price each month, loyalty), finds other providers with one web search, saves the deal, and sends them one message written by code with the buttons Start the calls and Not now. Nothing is dialed until they tap. With no document waiting, it sends the newest message that waits for their yes again (the start of the calls, or the proposal of contracts) with fresh buttons: use it when they did not get the buttons, ask again, or type yes, start or go. The only way to give them buttons for starting calls. It is also the way to learn how the calls are going: while calls run, it returns their true state in words and sends nothing; when calls ended and their offers wait for an answer, it sends the offers message again. Never for a document that you found yourself in Drive, Gmail or the bills email address: Pariti asks about those by itself. Takes up to a minute.",
   inputSchema: none,
   execute: async (_, c) => {
     const { from, send, trust } = who(c);
@@ -632,6 +632,8 @@ const askWithButtons = createTool({
   inputSchema: z.object({ text: z.string(), buttons: z.array(z.string().max(20)).min(1).max(3) }),
   execute: async (a, c) => {
     const { from, send } = who(c);
+    // Buttons that start calls come only from code (path.ts): a model-made one is bound to nothing.
+    if (a.buttons.some(startsCalls)) return R.CODE_STARTS_CALLS;
     await send(from, a.text, a.buttons);
     return "Sent. Do not repeat it.";
   },
@@ -819,6 +821,8 @@ Remember them: keep lasting facts in your working memory (renewal and contract-e
 - When they have connected Google, you can read the Drive files they chose (drive_files, drive_read). No need to ask before looking. If Google is not connected and it would help, connect_google.
 - A file they send in this chat (a PDF or a picture) is handled by code before you see it: code reads it, finds other providers and asks them with buttons, or puts several contracts in one proposal with buttons. You see what code sent in the chat, or a note. Do not call check_document or find_better_price for such a file, and do not ask them for a goal or a target price: the calls set it. Call check_document only when they ask you to check the terms of a contract, or when a note says that the document has no provider with a price each month (then offer the check in one line). When they paste the text of a contract or bill: tell them in one line that you read it, then call find_better_price.
 - Starting calls: never make buttons for it yourself (no ask_with_buttons, no offer_choice): only find_better_price gives the real buttons. When they did not get them, ask again, or type yes, start or go after that message, call find_better_price with no new document: it sends the message with fresh buttons, and they tap. A typed word never starts calls.
+- About calls, say only what the messages written by code in this chat say, or what find_better_price returns. If they ask how it is going, call find_better_price and answer from its result. Never say that calls started, that a phone will ring, or that calls are in progress unless that result says so. If nothing was started, say so plainly and send the real buttons (find_better_price).
+- When calls did not work, or they say no, do not write a message or an email to the provider by yourself. Offer it in one line only if they ask what else can be done.
 - Contracts you found yourself (Drive, Gmail, the bills email address): never call find_better_price for them and never propose calls for them. Save each with track_deal. Pariti asks them about calls by itself, in one message for all found contracts.
 - To compare, check a price, find a rival offer, a provider's phone number or a rule: web_search. Use it before you propose a target price, and say where a number comes from.
 - Documents: after a negotiation call, or when a deal changes state, propose the documents that fit the outcome (an offer: a summary and a written acceptance; a refusal: a cancellation or a complaint), write each yourself from the deal's real data with save_document, and offer them with ask_with_buttons. Send (send_document: the PDF here) only after their yes; you never send anything to the other side. When they say they sent one, mark it sent.

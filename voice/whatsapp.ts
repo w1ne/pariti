@@ -258,7 +258,7 @@ const isDocument = (t: string) => t === "application/pdf" || t.startsWith("image
 const documents = batcher<{ doc: SentDoc; send: Send }>({
   setTimer: (fn, ms) => setTimeout(fn, ms),
   clearTimer: (t) => clearTimeout(t as ReturnType<typeof setTimeout>),
-  started: async (owner, i) => i.send(owner, await P.readingLine(owner)),
+  started: (owner, i) => P.sayReading(owner, i.send),
   flush: (owner, items) => P.sentDocuments(owner, items.map((x) => x.doc), items[0].send),
 });
 // true: the message carried documents and code took them.
@@ -275,12 +275,12 @@ async function sentFiles(p: Record<string, string>, send: Send, attached?: { dat
     const docs = files.map((f, i) => ({ files: [f], caption: i ? "" : caption }));
     if (attached) {
       // The website chat sends the files of one message together, and its answer goes into the open response: no wait.
-      await send(from, await P.readingLine(from));
+      await P.sayReading(from, send);
       await P.sentDocuments(from, docs, send);
     } else for (const doc of docs) documents.add(from, { doc, send });
   } catch (e) {
     console.error("sent file:", e instanceof Error ? e.message : e);
-    await send(from, await P.readFailedLine(from));
+    await P.sayReadFailed(from, send);
   }
   return true;
 }

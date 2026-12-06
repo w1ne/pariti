@@ -171,6 +171,14 @@ const T = {
 };
 export const pathText = (l: Lang) => T[l];
 
+// The titles of the real button that starts a run, in both languages.
+export const START_TITLES = [T.English.start, T.Hungarian.start];
+// A typed text that is exactly a start title: an old button made by the model (not bound to a run) was tapped.
+export const isStartTitle = (text: string) => START_TITLES.some((t) => t.toLowerCase() === text.trim().toLowerCase());
+// A button title that asks to start calls. Only code may show such a button (rich.ts bindChoice).
+export const startsCalls = (title: string) =>
+  isStartTitle(title) || /\b(start|begin|go ahead|launch)\b.*\bcall/i.test(title) || /hív[áa]s.*ind[íi]t|ind[íi]t.*hív[áa]s/i.test(title);
+
 // The first line of a test run: who answers the calls.
 const modeLine = (r: Run, l: Lang) => ({ mock: T[l].mock, test: T[l].test, real: "" })[modeOf(r)];
 const names = (xs: string[], l: Lang) => (xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} ${T[l].and} ${xs.at(-1)}`);
@@ -506,6 +514,26 @@ export function engine(deps: Deps) {
         await step(owner, deal);
         return "started";
       }),
+    // The one run that waits for its tap (under 24 hours), for a typed start title; null when there is none or more than one.
+    oneAsked: (owner: string) =>
+      serial(owner, async () => {
+        const now = deps.now();
+        const asked = Object.values((await deps.load(owner)).runs).filter((r) => r.stage === "asked" && now - r.at < 24 * 3600_000);
+        return asked.length === 1 ? asked[0].deal : null;
+      }),
+    // The true state of the calls, for find_better_price: the running run in words, or the offers of a finished run
+    // that wait for an answer (sent again here). null: no run goes on and no offers wait.
+    state: (owner: string) =>
+      serial(owner, async (): Promise<{ kind: "running"; text: string } | { kind: "offers"; text: string } | null> => {
+        const s = await deps.load(owner);
+        const run = Object.values(s.runs).find((r) => r.stage === "running");
+        if (run) return { kind: "running", text: stateText(run, s, deps.now(), deps.tz) };
+        const waiting = Object.values(s.runs).filter((r) => r.stage === "done" && r.offered && !r.answered).sort((a, b) => b.at - a.at)[0];
+        if (!waiting) return null;
+        const l = await deps.lang(owner);
+        await deps.showOffers(owner, waiting, T[l].question(waiting.provider, nowText(waiting.facts, l)), finalOffers(waiting));
+        return { kind: "offers", text: `The calls for ${waiting.provider} (deal #${waiting.deal}) have ended. The real offers message was sent to them again, with its buttons, written by code. Do not repeat it.` };
+      }),
     // The person did not get the buttons, or asks again: the newest open question comes again with fresh buttons.
     // A run that waits for its tap (under 24 hours) is returned for its intro; an open proposal is sent again here.
     again: (owner: string) =>
@@ -632,6 +660,22 @@ export function engine(deps: Deps) {
         await propose(owner, s);
       }),
   };
+}
+
+// The true state of a running run in plain words, for the model (English). It says only what the state says.
+export function stateText(r: Run, s: PathState, now: number, tz: string) {
+  const time = (at: number) => when(at, tz, "English");
+  const line = (c: PathCall) => {
+    const who = c.own ? `${c.company} (their own provider)` : c.company;
+    if (c.state === "done") return `${who}: the call ended. ${c.offers.length ? c.offers.map((o) => offerLine(o)).join(" ") : "No offer."}`;
+    if (c.state === "failed") return `${who}: nobody could be reached; given up.`;
+    if (c.state === "none") return `${who}: not called, no phone number.`;
+    if (c.state === "calling") return `${who}: a call is in progress since ${time(c.since ?? now)}.`;
+    if (c.own && r.calls.some((x) => !x.own && (x.state === "waiting" || x.state === "calling"))) return `${who}: waits until the calls to the other providers end.`;
+    return c.at && c.at > now ? `${who}: waits; the next try is on ${time(c.at)} or later.` : `${who}: waits for its turn${modeOf(r) === "real" ? " (only while it is open)" : ""}.`;
+  };
+  const queued = s.queue.length ? ` After this run, ${s.queue.length} more approved contract(s) wait for their calls.` : "";
+  return [`The calls for ${r.provider} (deal #${r.deal}) are going on. ${({ mock: "A pretend provider answers each call.", test: "Every call rings the person's own phone (test mode).", real: "The calls go to the providers." })[modeOf(r)]}`, ...r.calls.map((c) => `- ${line(c)}`), `All offers come in one message, written by code, when every call has ended.${queued} Tell them only this, in a few words. Do not invent anything.`].join("\n");
 }
 
 // The name as said on a call: "Yettel (sample)" -> "Yettel". The same rule as spokenName in web/lib/path.ts.

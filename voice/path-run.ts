@@ -5,14 +5,14 @@
 import { z } from "zod";
 import { OpeningHours } from "../web/lib/hours.ts";
 import { Plan, num } from "../web/lib/negotiator.ts";
-import type { Offer } from "../web/lib/offer.ts";
+import { offerLine, type Offer } from "../web/lib/offer.ts";
 import { ContractFacts } from "../web/lib/schema.ts";
 import * as A from "./agent.ts";
 import { chatLanguage } from "./language.ts";
 import { testLockOn } from "./numbers.ts";
 import { mockTarget } from "./mock.ts";
 import { handleDocuments, type BatchDeps, type SentDoc } from "./batch.ts";
-import { cardOffer, emptyState, engine, type Mode, finalOffers, introText, pathText, prepare, spokenName, target, type Deps, type PathState, type Run, type Search } from "./path.ts";
+import { cardOffer, emptyState, engine, isStartTitle, type Mode, finalOffers, introText, pathText, prepare, spokenName, target, type Deps, type PathState, type Run, type Search } from "./path.ts";
 import * as R from "./rich.ts";
 
 const env = (k: string, d = "") => process.env[k] || d;
@@ -91,11 +91,19 @@ const lang = async (owner: string) => {
   const m = await A.meta(owner);
   return chatLanguage(owner, m.settings?.language, m.lastLang);
 };
+// Every message of the path goes to the person and into their thread (agent.ts told), so the model knows the true
+// state of the calls and does not invent one.
 const send = async (owner: string, text: string) => {
   const io = A.channel();
   if (!io) throw new Error("The chat is not started.");
   await io.send(owner, text);
+  await A.told(owner, text);
 };
+// The same for a send that is not the channel's (a turn's send, a tap's send).
+export async function say(owner: string, text: string, by: A.Send) {
+  await by(owner, text);
+  await A.told(owner, text);
+}
 const deps: Deps = {
   now: () => Date.now(),
   tz: env("GOOGLE_TZ", "Europe/Budapest"),
@@ -112,12 +120,14 @@ const deps: Deps = {
     const io = A.channel();
     if (!io) return;
     await R.bindChoice(owner, io.send, { kind: "buttons", body: text, buttons: [] }, { kind: "found", deals }, buttons);
+    await A.told(owner, text, true);
   },
   async showOffers(owner, run, question, offers) {
     const io = A.channel();
     if (!io) return;
     const l = await lang(owner);
     await R.showPathOffers(owner, io.send, run.deal, question, offers.map((o) => cardOffer(o, l)), pathText(l).keep);
+    await A.told(owner, [question, ...offers.map((o) => offerLine(o, l))].join("\n"), true);
   },
   async search(facts) {
     const form = new FormData();
@@ -185,10 +195,14 @@ async function sendIntro(owner: string, run: Run, send: A.Send) {
 }
 
 // find_better_price with no document: the newest open question again, with fresh buttons. Returns the text for the agent.
+// Also the way to learn how the calls are going: a running run comes back as its true state, in words, with no buttons;
+// the offers of a finished run that wait for an answer are sent again.
 export async function startAgain(owner: string, send: A.Send): Promise<string> {
+  const now = await E.state(owner);
+  if (now) return now.text;
   const r = await E.again(owner);
   if (r === "proposal") return "The open proposal of contracts was sent to them again, with fresh buttons, written by code. Do not repeat it.";
-  if (!r) return "There is no contract waiting for their yes. Ask them to send the contract or a bill again here.";
+  if (!r) return "No calls were started and none wait for their yes. Say so plainly, and ask them to send the contract or a bill again here.";
   await sendIntro(owner, r, send);
   return `The message about deal #${r.deal} was sent to them again, with fresh buttons Start the calls and Not now, written by code. Do not repeat it. Nothing is dialed until they tap.`;
 }
@@ -216,7 +230,7 @@ const batchDeps = (send: A.Send): BatchDeps => ({
       return "intro";
     } catch (e) {
       console.error(`sent document for …${owner.slice(-4)}:`, e instanceof Error ? e.message.slice(0, 200) : e);
-      await send(owner, pathText(await lang(owner)).readFailed);
+      await say(owner, pathText(await lang(owner)).readFailed, send);
       return "failed";
     }
   },
@@ -245,8 +259,14 @@ const batchDeps = (send: A.Send): BatchDeps => ({
     A.turn(owner, `[They wrote this together with the file(s) they sent. Code already read the file(s) and sent them the result with buttons: do not call check_document or find_better_price for them.]\n${caption}`, send),
 });
 export const sentDocuments = (owner: string, docs: SentDoc[], send: A.Send) => handleDocuments(owner, docs, batchDeps(send));
-export const readingLine = async (owner: string) => pathText(await lang(owner)).reading;
-export const readFailedLine = async (owner: string) => pathText(await lang(owner)).readFailed;
+export const sayReading = async (owner: string, by: A.Send) => say(owner, pathText(await lang(owner)).reading, by);
+export const sayReadFailed = async (owner: string, by: A.Send) => say(owner, pathText(await lang(owner)).readFailed, by);
+
+// A typed text that is exactly the title of the start button (an old button of the model, bound to nothing): the tap on
+// the real button, when exactly one run waits for it. null: not such a text, or no single run waits.
+export async function typedStart(owner: string, text: string) {
+  return isStartTitle(text) ? E.oneAsked(owner) : null;
+}
 
 // A document that Pariti found itself (Drive, Gmail, the bills address): its facts and its deal, for the next proposal.
 // No search and no call. Nothing is sent to the person here.

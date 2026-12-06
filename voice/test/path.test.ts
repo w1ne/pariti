@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { offerLine, offersOf, offerToTake, type Offer } from "../../web/lib/offer.ts";
 import type { ContractFacts } from "../../web/lib/schema.ts";
-import { MAX_TRIES, MOCK_NUMBER, RETRY_MS, STUCK_MS, cardOffer, modeOf, emptyState, engine, introText, mayFindPrice, nextProposal, prepare, target, when, type Deps, type Dial, type PathState, type Search } from "../path.ts";
+import { MAX_TRIES, MOCK_NUMBER, RETRY_MS, STUCK_MS, cardOffer, isStartTitle, modeOf, startsCalls, emptyState, engine, introText, mayFindPrice, nextProposal, prepare, target, when, type Deps, type Dial, type PathState, type Search } from "../path.ts";
 
 const OWNER = "12025550100"; // +1 202 555 0100: a number reserved for fiction, so the starter of a test run has a phone
 const TZ = "Europe/Budapest";
@@ -387,4 +387,46 @@ test("a run whose mode no longer matches the server never dials", async () => {
   await e.offer(OWNER, prepare(OWNER, 1, facts(), SEARCH, "mock", MON_10, "Yettel"));
   assert.equal(await e.start(OWNER, 1, () => true), "expired");
   assert.equal(h.dialed.length, 0);
+});
+
+test("the true state of the calls: in words while they run, the real offers again when they ended", async () => {
+  const { h, e } = harness();
+  assert.equal(await e.state(OWNER), null, "nothing started");
+  await e.offer(OWNER, sentDoc());
+  assert.equal(await e.state(OWNER), null, "a run that waits for its tap is not going on");
+  await e.start(OWNER, 1, () => true);
+  await e.ended(OWNER, lastTag(h), outcome(8000));
+  const running = await e.state(OWNER);
+  assert.equal(running?.kind, "running");
+  assert.ok(running!.text.includes("- Telekom: the call ended. Telekom: 8 000 HUF each month, 12 months loyalty."), running!.text);
+  assert.ok(running!.text.includes("- One: a call is in progress since Monday 7 December, 10:00."));
+  assert.ok(running!.text.includes("- Flip: not called, no phone number."));
+  assert.ok(running!.text.includes("- Yettel (their own provider): waits until the calls to the other providers end."));
+  assert.ok(running!.text.includes("Do not invent anything."));
+  const sentBefore = h.sent.length;
+  assert.equal(h.sent.length, sentBefore, "asking sends nothing");
+  await e.ended(OWNER, lastTag(h), outcome(8500));
+  await e.ended(OWNER, lastTag(h), outcome(8200));
+  assert.equal(h.shown.length, 1);
+  const done = await e.state(OWNER);
+  assert.equal(done?.kind, "offers");
+  assert.equal(h.shown.length, 2, "the real offers message again");
+  await e.answered(OWNER, 1);
+  assert.equal(await e.state(OWNER), null);
+});
+
+test("only code shows a button that starts calls", () => {
+  for (const t of ["Start the calls", "start the calls", "Indítsd a hívásokat", "Start calls now", "Go ahead and call them", "Begin the calls", "Hívások indítása", "Indítsam a hívást?"]) assert.ok(startsCalls(t), t);
+  for (const t of ["Not now", "Most nem", "Call me", "📞 Call them", "📞 Call back", "Write to them", "Yes, negotiate", "Choose"]) assert.ok(!startsCalls(t), t);
+  assert.ok(isStartTitle(" Start the calls "));
+  assert.ok(!isStartTitle("Start the calls please"), "only the exact title");
+});
+
+test("a typed start title starts the one run that waits; with two waiting, nothing", async () => {
+  const { e } = harness();
+  assert.equal(await e.oneAsked(OWNER), null);
+  await e.offer(OWNER, sentDoc());
+  assert.equal(await e.oneAsked(OWNER), 1);
+  await e.offer(OWNER, prepare(OWNER, 2, facts("Telekom"), SEARCH, false, MON_10, "Telekom"));
+  assert.equal(await e.oneAsked(OWNER), null);
 });
