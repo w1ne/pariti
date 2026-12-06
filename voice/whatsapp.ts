@@ -12,6 +12,7 @@ import { languageOf } from "./language.ts";
 import { batcher, type SentDoc } from "./batch.ts";
 import * as P from "./path-run.ts";
 import type { Phone, Send } from "./agent.ts";
+import { laterQueue } from "./later.ts";
 
 const env = (k: string, d = "") => process.env[k] || d;
 const WEB = env("WEB_URL", "https://pariti.co");
@@ -296,6 +297,15 @@ export function tapSaid(p: Record<string, string>, rich?: { pending?: Record<str
   return `[They tapped “${(p.Body ?? "").trim()}”${on}]`;
 }
 
+// Messages that arrive while a turn runs for the same person (voice/later.ts), with the send and phone of the last one.
+const sends = new Map<string, { send: Send; phone?: Phone }>();
+const hold = laterQueue((from, text) => {
+  const io = sends.get(from);
+  sends.delete(from);
+  return A.turn(from, text, io!.send, io?.phone, "user", true);
+}, A.running);
+const later = (from: string, text: string, send: Send, phone?: Phone) => (sends.set(from, { send, phone }), hold(from, text));
+
 // One incoming WhatsApp message. The agent answers through `send`, possibly several times.
 // The website chat sends its messages here too, with attached files already downloaded in `attached`.
 export async function whatsapp(p: Record<string, string>, send: Send, phone?: Phone, attached?: { data: Buffer; type: string }[]) {
@@ -319,7 +329,6 @@ export async function whatsapp(p: Record<string, string>, send: Send, phone?: Ph
   }
   if (typeof quick === "string") p = { ...p, Body: quick };
   if (await sentFiles(p, send, attached)) return; // also while a turn runs: files are never turned away
-  if (A.busy(from)) return send(from, "Still working on the last one. One moment.");
   try {
     // The WhatsApp number is the account: on first contact it gets its website (Clerk) user too.
     if (!(await A.meta(from)).lastHeard && A.clerkOn()) A.clerkUser(from).catch((e) => console.error("clerk user:", e.message));
@@ -351,6 +360,11 @@ export async function whatsapp(p: Record<string, string>, send: Send, phone?: Ph
     if (/^new[.!]?$/i.test(text)) {
       await A.clearChat(from);
       return await send(from, "Cleared. Send me the next document.");
+    }
+    // A turn is running for them (their last message, a follow-up, the Gmail scan): this one waits for it.
+    if (A.busy(from)) {
+      if (later(from, text || "(empty message)", send, phone)) await send(from, "Got it. I'll answer as soon as I finish the last one.");
+      return;
     }
     await A.turn(from, text || "(empty message)", send, phone, "user", true);
   } catch (e) {
