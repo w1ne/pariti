@@ -37,6 +37,15 @@ test("a deal's prices are recorded once each, however often it is saved", async 
   assert.deepEqual(dealRows({ ...deal, what: "flat lease" }, NOW), []);
 });
 
+test("a price run's offers go under the company that made them, and a test call's offer is no price", () => {
+  const deal = { id: 8, what: "home internet", other: "Telekom", currency: "HUF", offers: [
+    { label: "Yettel: Net 1000", company: "Yettel", amount: 6990, at: NOW },
+    { label: "Telekom", company: "Telekom", amount: 8500, at: NOW },
+    { label: "One", company: "One", amount: 5000, at: NOW, test: true },
+  ] };
+  assert.deepEqual(dealRows(deal, NOW).map((r) => [r.provider, r.price]), [["yettel", 6990], ["telekom", 8500]]);
+});
+
 test("nothing personal is stored: unknown fields are dropped, digits and emails leave the plan, bad prices are refused", async () => {
   const s = store();
   const r = clean({ provider: "Telekom", plan: "plan for anna@x.com +36 20 123 4567 ok", price: 10, currency: "EUR", kind: "offer", phone: "+36201234567", name: "Anna", email: "a@b.c", dealId: 3, account: "123456789" }, NOW)!;

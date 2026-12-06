@@ -54,13 +54,14 @@ export function clean(x: any, now = Date.now()): PriceRow | null {
 }
 
 // The prices a deal holds: what they pay, every offer, the agreed price, and the offers refused when there was no deal.
-// Demo deals, deals with no business or currency, and deals of no recognisable kind give nothing (a landlord may be a person).
+// Demo deals, offers of test calls, deals with no business or currency, and deals of no recognisable kind give nothing (a landlord may be a person).
 export function dealRows(d: any, now = Date.now()): PriceRow[] {
   if (d?.demo || !d?.other || !d.currency) return [];
   const base = { provider: d.other, plan: d.what, category: categoryOf(`${d.what} ${d.other}`), currency: d.currency, period: d.period ?? "month", source: "deal" };
   const out = [
     d.amount != null && { ...base, price: d.amount, kind: "current" },
-    ...(d.offers ?? []).map((o: any) => o.amount != null && { ...base, plan: o.label || d.what, price: o.amount, kind: d.status === "no_deal" ? "refused" : "offer", at: o.at }),
+    // An offer goes under the company that made it (a price run calls other providers too); a test call's offer is no price.
+    ...(d.offers ?? []).map((o: any) => o.amount != null && !o.test && { ...base, provider: o.company || d.other, plan: o.label || d.what, price: o.amount, kind: d.status === "no_deal" ? "refused" : "offer", at: o.at }),
     d.newAmount != null && { ...base, price: d.newAmount, kind: d.status === "agreed" ? "accepted" : "offer", at: d.status === "agreed" ? d.agreedAt : undefined },
   ];
   return out.flatMap((x) => (x ? [clean(x, now)] : [])).filter((r): r is PriceRow => !!r && r.category !== "other");
