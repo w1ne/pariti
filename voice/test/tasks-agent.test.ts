@@ -90,9 +90,3 @@ test("a turn of theirs that would end with nothing said gets a plain status, in 
   assert.match(stillWorking("English"), /I'll come back to you/);
   assert.match(stillWorking("Hungarian"), /jelentkezem/);
 });
-
-test("find_better_price works from a tracked deal: its facts as a contract's text", async () => {
-  const { dealText } = await import("../agent.ts");
-  const t = dealText({ id: 5, what: "home internet", other: "NetHome Kft.", status: "found", cost: "12 990 Ft a month", amount: 12990, currency: "HUF", period: "month", renews: "2027-03-01", otherPhone: "+36 1 555 0100" });
-  for (const x of ["Provider: NetHome Kft.", "Service: home internet", "Price: 12990 HUF a month", "Renews or ends: 2027-03-01", "Provider phone: +36 1 555 0100"]) assert.ok(t.includes(x), x);
-});

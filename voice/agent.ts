@@ -24,7 +24,7 @@ import { htmlText, links as linksIn, openUrl } from "./open.ts";
 import { z } from "zod";
 import { PLAIN } from "./plain.ts";
 import * as R from "./rich.ts";
-import { money, termValue, won, type Audit, type Extraction, type ReplyReview } from "../web/lib/schema.ts";
+import { money, termValue, won, type Audit, type ContractFacts, type Extraction, type ReplyReview } from "../web/lib/schema.ts";
 import { offerNumbers, type Acceptance, type Negotiation } from "../web/lib/negotiator.ts";
 import { priceStore, lines as priceLines } from "./prices.ts";
 import { testPhones } from "./numbers.ts";
@@ -150,7 +150,7 @@ export async function saveDeals(from: string, deals: Deal[]) {
 
 // Documents wait here until check_document or find_better_price runs (not kept across restarts).
 // found: Pariti found it itself (Drive, Gmail, the bills address), so it never starts a search or calls by itself.
-type Waiting = { files?: { data: Buffer; type: string }[]; pasted?: string; found?: boolean };
+type Waiting = { files?: { data: Buffer; type: string }[]; pasted?: string; found?: boolean; facts?: ContractFacts; deal?: number };
 const waiting = new Map<string, Waiting>();
 export const setDocument = (from: string, d: Waiting) => waiting.set(digits(from), d);
 // The people whose turn a follow-up or a check-in started (wake step): such a turn sends no buttons or lists.
@@ -636,14 +636,20 @@ const findBetterPrice = createTool({
   inputSchema: z.object({ deal_id: z.number().optional().describe("A tracked deal to find a better price for, when no document waits (a contract they pasted or told you about and you saved with track_deal).") }),
   execute: async (a, c) => {
     const { from, send, trust } = who(c);
-    // A document sent in this message waits in memory; a deal works from what is saved about it (it outlives a
-    // restart, and a short paste or a told price is never a "document").
-    const d = a.deal_id != null ? ((await profile(from)).deals ?? []).find((x) => x.id === a.deal_id) : undefined;
-    if (a.deal_id != null && !d) return `FAILED: no deal #${a.deal_id}.`;
-    const found = d && ((await meta(from)).path?.found ?? []).some((f) => f.deal === d.id);
-    const doc: Waiting | undefined = d ? { pasted: dealText(d), ...(found && { found: true }) } : waiting.get(digits(from));
+    // A document sent in this message waits in memory; a deal works from what is saved about it, the way a read
+    // bill does (it outlives a restart, and a short paste or a price they told is never a "document").
+    let doc: Waiting | undefined = waiting.get(digits(from));
+    if (a.deal_id != null) {
+      const p = await profile(from);
+      const d = (p.deals ?? []).find((x) => x.id === a.deal_id);
+      if (!d) return `FAILED: there is no deal #${a.deal_id}. Check the number of the deal in their working memory.`;
+      const facts = dealFacts(d, p.name ?? (await meta(from)).rich?.name);
+      if (typeof facts === "string") return `Not started: deal #${d.id} ${facts} Save it with track_deal, then call find_better_price with deal_id ${d.id} again. No document is needed.`;
+      const m = await meta(from);
+      doc = { facts, deal: d.id, ...((m.path?.found ?? []).some((f) => f.deal === d.id) && { found: true }) };
+    }
     // No document: the newest run that waits for its tap, or the open proposal, comes again with fresh buttons.
-    if (!doc?.files?.length && !doc?.pasted) {
+    if (!doc?.files?.length && !doc?.pasted && !doc?.facts) {
       // A follow-up or a check-in that woke the agent is no new action of the person: it sends no buttons or lists.
       if (waking.has(digits(from))) return "Not done: this turn was started by a follow-up, not by them. Do not send buttons or lists now. If calls or offers matter, say it in words from the messages that code sent.";
       return P.startAgain(from, send)
@@ -657,19 +663,14 @@ const findBetterPrice = createTool({
   },
 });
 
-// A deal as a contract's facts, for find_better_price from a deal.
-export function dealText(d: Deal) {
-  return [
-    `Provider: ${d.other ?? "unknown"}`,
-    `Service: ${d.what}`,
-    d.cost && `Price as they said it: ${d.cost}`,
-    d.amount != null && `Price: ${d.amount}${d.currency ? ` ${d.currency}` : ""}${d.period ? ` a ${d.period}` : ""}`,
-    d.renews && `Renews or ends: ${d.renews}`,
-    d.noticeDays != null && `Notice: ${d.noticeDays} days`,
-    d.otherPhone && `Provider phone: ${d.otherPhone}`,
-  ]
-    .filter(Boolean)
-    .join("\n");
+// A deal as a contract's facts, for find_better_price from a deal: what a read bill gives. A string: what is missing.
+export function dealFacts(d: Deal, customer?: string): ContractFacts | string {
+  if (!d.other?.trim()) return "has no provider saved (other_side).";
+  if (d.amount == null || !(d.amount > 0)) return "has no price saved as a number (amount).";
+  const currency = d.currency ?? (/\b(ft|huf|forint)/i.test(d.cost ?? "") ? "HUF" : /€|\beur/i.test(d.cost ?? "") ? "EUR" : undefined);
+  if (!currency) return "has no currency saved (currency).";
+  const monthly = d.period === "year" ? Math.round((d.amount / 12) * 100) / 100 : d.amount;
+  return { customer: customer?.trim() || "the customer", provider: d.other.trim(), service: d.what, plan: d.what, monthly, currency, offers: [], ...(d.renews && { loyalty: d.renews }) };
 }
 
 const sendDashboardLink = createTool({
