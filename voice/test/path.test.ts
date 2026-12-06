@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { offerLine, offersOf, offerToTake, type Offer } from "../../web/lib/offer.ts";
 import type { ContractFacts } from "../../web/lib/schema.ts";
-import { MAX_TRIES, MOCK_NUMBER, RETRY_MS, STUCK_MS, cardOffer, isStartTitle, modeOf, startsCalls, statusText, emptyState, engine, introText, mayFindPrice, nextProposal, prepare, target, when, type Deps, type Dial, type PathState, type Search } from "../path.ts";
+import { LOST_AFTER_MS, MAX_TRIES, MOCK_NUMBER, RETRY_MS, STUCK_MS, TEST_RETRY_MS, cardOffer, isStartTitle, modeOf, startsCalls, statusText, emptyState, engine, introText, mayFindPrice, nextProposal, prepare, target, when, type Deps, type Dial, type PathState, type Search } from "../path.ts";
 
 const OWNER = "12025550100"; // +1 202 555 0100: a number reserved for fiction, so the starter of a test run has a phone
 const TZ = "Europe/Budapest";
@@ -34,7 +34,7 @@ const SEARCH: Search = {
 const outcome = (...prices: number[]) => ({ reached_person: true, summary: "x", offers: prices.map((p) => ({ plan: "Fiber", monthly_price: p, currency: "HUF", loyalty_months: 12 })) });
 const NOBODY = { reached_person: false, summary: "menu", blocker: "menu" };
 
-function harness(o: { lock?: boolean; mode?: "mock" | "test" | "real"; now?: number; search?: Search } = {}) {
+function harness(o: { lock?: boolean; mode?: "mock" | "test" | "real"; now?: number; search?: Search; startedAt?: number; live?: number } = {}) {
   const h = {
     now: o.now ?? MON_10,
     store: new Map<string, PathState>(),
@@ -62,6 +62,8 @@ function harness(o: { lock?: boolean; mode?: "mock" | "test" | "real"; now?: num
     dial: async (_o, d) => (h.dialed.push(d), "The call is being placed."),
     schedule: async (_o, _d, at) => void h.scheduled.push(at),
     pause: async () => {},
+    startedAt: () => o.startedAt ?? 0,
+    callsLive: async () => o.live ?? 0,
     setDeal: async () => {},
   };
   return { h, deps, e: engine(deps) };
@@ -452,4 +454,64 @@ test("a typed start title starts the one run that waits; with two waiting, nothi
   assert.equal(await e.oneAsked(OWNER), 1);
   await e.offer(OWNER, prepare(OWNER, 2, facts("Telekom"), SEARCH, false, MON_10, "Telekom"));
   assert.equal(await e.oneAsked(OWNER), null);
+});
+
+test("after a restart, a call placed before it is dialed again at once, and its try does not count", async () => {
+  const before = harness();
+  await before.e.offer(OWNER, sentDoc());
+  await before.e.start(OWNER, 1, () => true);
+  const lostTag = lastTag(before.h);
+  // The server restarts 1 minute later; its step comes 2 minutes after the start. The voice agent was restarted too: it runs no call.
+  const after = harness({ now: MON_10 + 3 * 60_000, startedAt: MON_10 + 60_000 });
+  after.h.store = before.h.store;
+  await after.e.wake(OWNER, 1);
+  assert.equal(after.h.dialed.length, 1);
+  assert.equal(after.h.dialed[0].negotiation.company, "Telekom");
+  assert.equal(run(after.h).calls[0].tries, 1, "the lost try does not count");
+  assert.notEqual(lastTag(after.h), lostTag);
+  assert.equal(await after.e.ended(OWNER, lostTag, outcome(1)), false, "a late result of the lost try changes nothing");
+  assert.equal(run(after.h).calls[0].state, "calling");
+});
+
+test("a call placed before the start is not lost while the voice agent still runs a call, or too soon after the start", async () => {
+  const before = harness();
+  await before.e.offer(OWNER, sentDoc());
+  await before.e.start(OWNER, 1, () => true);
+  const busy = harness({ now: MON_10 + 5 * 60_000, startedAt: MON_10 + 60_000, live: 1 });
+  busy.h.store = before.h.store;
+  await busy.e.wake(OWNER, 1);
+  assert.equal(busy.h.dialed.length, 0, "a restart of the server alone: the call goes on in the voice agent");
+  const soon = harness({ now: MON_10 + 60_000 + LOST_AFTER_MS - 1, startedAt: MON_10 + 60_000 });
+  soon.h.store = before.h.store;
+  await soon.e.wake(OWNER, 1);
+  assert.equal(soon.h.dialed.length, 0);
+});
+
+test("in test mode a failed try is retried after 1 minute; a real one after 30", async () => {
+  const t = harness({ lock: true });
+  await t.e.offer(OWNER, sentDoc(true));
+  await t.e.start(OWNER, 1, () => true);
+  await t.e.ended(OWNER, lastTag(t.h), NOBODY);
+  assert.equal(run(t.h).calls[0].at, MON_10 + TEST_RETRY_MS);
+  const r = harness();
+  await r.e.offer(OWNER, sentDoc());
+  await r.e.start(OWNER, 1, () => true);
+  await r.e.ended(OWNER, lastTag(r.h), NOBODY);
+  assert.equal(run(r.h).calls[0].at, MON_10 + RETRY_MS);
+});
+
+test("the stuck limit is 12 minutes, and the status shows since when a long call runs", async () => {
+  assert.equal(STUCK_MS, 12 * 60_000);
+  const { h, e } = harness();
+  await e.offer(OWNER, sentDoc());
+  await e.start(OWNER, 1, () => true);
+  h.now = MON_10 + 4 * 60_000;
+  assert.ok((await e.status(OWNER))!.includes("📞 Telekom: calling since 10:00"));
+  h.now = MON_10 + STUCK_MS;
+  await e.wake(OWNER, 1);
+  assert.equal(run(h).calls[0].state, "calling", "not yet");
+  h.now = MON_10 + STUCK_MS + 1;
+  await e.wake(OWNER, 1);
+  assert.equal(run(h).calls[0].state, "waiting");
+  assert.equal(h.dialed.at(-1)!.negotiation.company, "One");
 });

@@ -104,8 +104,19 @@ export async function say(owner: string, text: string, by: A.Send) {
   await by(owner, text);
   await A.told(owner, text);
 }
+const STARTED = Date.now();
+const AGENT = env("AGENT_URL", "http://127.0.0.1:8788");
+// The calls of the voice agent now (calls and ringing), as update.sh reads them. A voice agent that does not answer
+// counts as idle: then it runs no call.
+async function callsLive() {
+  const res = await fetch(`${AGENT}/busy`, { headers: { "x-voice-secret": env("VOICE_SECRET") }, signal: AbortSignal.timeout(5000) }).catch(() => null);
+  const body = z.object({ busy: z.number() }).safeParse(await res?.json().catch(() => null));
+  return res?.ok && body.success ? body.data.busy : 0;
+}
 const deps: Deps = {
   now: () => Date.now(),
+  startedAt: () => STARTED,
+  callsLive,
   tz: env("GOOGLE_TZ", "Europe/Budapest"),
   progress: PROGRESS,
   mode: () => runMode(),

@@ -16,9 +16,14 @@ import { callableNumber, inCallCountry, phoneNumber } from "./numbers.ts";
 
 export const MAX_OTHERS = 3; // other providers in one run
 export const MAX_TRIES = 2; // a call that reaches nobody is tried one more time
-export const RETRY_MS = 30 * 60_000;
+export const RETRY_MS = 30 * 60_000; // a real call that reached nobody is tried again after this
+export const TEST_RETRY_MS = 60_000; // the same in the modes test and mock: the person waits for it
+export const LOST_AFTER_MS = 90_000; // after a start: a call placed before it is lost when no result came in this time
+export const LONG_CALL_MS = 3 * 60_000; // the status shows since when a call runs that is longer than this
 export const GAP_MS = 8_000; // between two calls, as the /talk test page waits
-export const STUCK_MS = 45 * 60_000; // a call with no result after this counts as failed
+// A call with no result after this counts as failed. The voice agent has no cap on the length of a real call (only the
+// 90 seconds for the phone to join, and 7 minutes for the pretend provider), so 12 minutes.
+export const STUCK_MS = 12 * 60_000;
 export const SAFETY_MS = 3 * 60_000; // a wake-up while a run goes on, in case the process restarts between two calls
 export const MARGIN_MS = 15 * 60_000; // a call starts only when the provider stays open this long
 const PROPOSE = 3; // contracts in one proposal
@@ -62,6 +67,8 @@ export type Deps = {
   dial(owner: string, d: Dial): Promise<string>;
   schedule(owner: string, deal: number, at: number): Promise<unknown>;
   pause(ms: number): Promise<void>;
+  startedAt(): number; // when this server process started
+  callsLive(): Promise<number>; // calls that the voice agent runs or rings now, for any person (its GET /busy)
   setDeal(owner: string, deal: number, status: "negotiating"): Promise<unknown>;
 };
 
@@ -82,6 +89,7 @@ const T = {
     sHead: (p: string, done: number, all: number) => `Calls for ${p}: ${done} of ${all} done.`,
     sNoOffer: "no offer",
     sCalling: "calling now",
+    sCallingSince: (time: string) => `calling since ${time}`,
     sNobody: "nobody could be reached",
     sNoNumber: "no phone number",
     sAfter: "after the other calls",
@@ -140,6 +148,7 @@ const T = {
     sHead: (p: string, done: number, all: number) => `Hívások ehhez: ${p}: ${all}-ból ${done} kész.`,
     sNoOffer: "nem adott ajánlatot",
     sCalling: "most hívom",
+    sCallingSince: (time: string) => `${time} óta hívom`,
     sNobody: "senkit nem értem el",
     sNoNumber: "nincs telefonszám",
     sAfter: "a többi hívás után",
@@ -206,6 +215,9 @@ const modeLine = (r: Run, l: Lang) => ({ mock: T[l].mock, test: T[l].test, real:
 const names = (xs: string[], l: Lang) => (xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} ${T[l].and} ${xs.at(-1)}`);
 const nowText = (f: ContractFacts, l: Lang) => `${num(f.monthly)} ${f.currency} ${T[l].each}`;
 const iso = (c: string) => (/^(ft|huf|forints?)$/i.test(c.trim()) ? "HUF" : c.trim().toUpperCase());
+
+// "01:04" in the time zone of the person.
+const clock = (at: number, tz: string) => new Intl.DateTimeFormat("en-GB", { timeZone: tz, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(at);
 
 // "Monday 30 March, 09:00" in the time zone of the person.
 export function when(at: number, tz: string, l: Lang) {
@@ -368,7 +380,7 @@ export function engine(deps: Deps) {
     c.tag = undefined;
     if (c.tries < MAX_TRIES) {
       c.state = "waiting";
-      c.at = now + RETRY_MS;
+      c.at = now + (modeOf(r) === "real" ? RETRY_MS : TEST_RETRY_MS);
       const t = from(r, c, now);
       if (deps.progress) await deps.send(owner, T[l].retry(c.company, when(t ?? c.at, deps.tz, l)));
     } else {
@@ -381,7 +393,8 @@ export function engine(deps: Deps) {
     c.state = "calling";
     c.tries++;
     c.since = now;
-    c.tag = `${r.deal}.${r.calls.indexOf(c)}.${c.tries}`;
+    // The time makes the tag unique: a late result of a lost try never matches the try that replaced it.
+    c.tag = `${r.deal}.${r.calls.indexOf(c)}.${c.tries}.${now}`;
     await deps.save(owner, s);
     await deps.schedule(owner, r.deal, now + STUCK_MS);
     try {
@@ -412,6 +425,14 @@ export function engine(deps: Deps) {
       await deps.save(owner, s);
       return void (await deps.send(owner, T[l].modeChanged));
     }
+    // A call placed before this server started is lost when no result came LOST_AFTER_MS after the start and the voice
+    // agent runs no call at all: a restart of the server alone leaves the voice agent's call going, and its result still
+    // arrives by its ref. A lost call is dialed again at once, and its try does not count.
+    const started = deps.startedAt();
+    for (const c of r.calls)
+      if (c.state === "calling" && (c.since ?? 0) < started && now - started >= LOST_AFTER_MS && (await deps.callsLive()) === 0) {
+        Object.assign(c, { state: "waiting", tries: Math.max(0, c.tries - 1), tag: undefined, since: undefined, at: undefined });
+      }
     for (const c of r.calls) if (c.state === "calling" && now - (c.since ?? 0) > STUCK_MS) await failed(owner, r, c, now, l);
     const busy = r.calls.find((c) => c.state === "calling");
     if (busy) {
@@ -697,7 +718,7 @@ export function statusText(r: Run, now: number, tz: string, l: Lang) {
   const real = modeOf(r) === "real";
   const line = (c: PathCall) => {
     if (c.state === "done") return c.offers.length ? c.offers.map((o) => `✅ ${offerLine(o, l).replace(/\.$/, "")}`).join("\n") : `✅ ${c.company}: ${t.sNoOffer}`;
-    if (c.state === "calling") return `📞 ${c.company}: ${t.sCalling}`;
+    if (c.state === "calling") return `📞 ${c.company}: ${c.since !== undefined && now - c.since > LONG_CALL_MS ? t.sCallingSince(clock(c.since, tz)) : t.sCalling}`;
     if (c.state === "failed") return `❌ ${c.company}: ${t.sNobody}`;
     if (c.state === "none") return `❌ ${c.company}: ${t.sNoNumber}`;
     if (c.own && r.calls.some((x) => !x.own && (x.state === "waiting" || x.state === "calling"))) return `⏳ ${c.company}: ${t.sAfter}`;

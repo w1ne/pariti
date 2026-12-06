@@ -942,6 +942,19 @@ export async function schedulePath(from: string, deal: number, at: number) {
   await run.startAsync({ inputData: { from, at, why: `Go on with the calls for deal #${deal}`, path: deal } });
 }
 
+// Every price run that goes on has a deferred job (path.ts schedules one with every call): wake each of them now.
+async function wakePaths() {
+  const { runs } = await flow().listWorkflowRuns({ fromDate: new Date(Date.now() - 30 * 86400_000) });
+  const seen = new Set<string>();
+  for (const r of runs as { snapshot: any }[]) {
+    const snap = typeof r.snapshot === "string" ? JSON.parse(r.snapshot) : r.snapshot;
+    const input = snap?.context?.input as z.infer<typeof FollowUp> | undefined;
+    if (!["waiting", "running", "pending"].includes(snap?.status) || input?.path == null || seen.has(`${input.from}~${input.path}`)) continue;
+    seen.add(`${input.from}~${input.path}`);
+    await P.pathWake(input.from, input.path).catch((e) => console.error("price run:", e instanceof Error ? e.message : e));
+  }
+}
+
 // Every open deal has a follow-up, and a person with open deals has a weekly check-in.
 export async function closeLoop(from: string) {
   const next = await pending(from);
@@ -961,6 +974,9 @@ export async function start(send: Send, phone?: Phone) {
   // Not awaited: it resolves only when every restarted run has finished, and a follow-up sleeps until it is due
   // (days), so awaiting it kept the server from listening after any restart longer than the 15-second lease.
   mastra.restartAllActiveWorkflowRuns().catch((e) => console.error("restart workflow runs:", e));
+  // A price run that waits on a deferred job gets a step soon after a start: a call placed before the restart is lost
+  // and is dialed again (path.ts LOST_AFTER_MS), without waiting for the job's own time.
+  setTimeout(() => void wakePaths().catch((e) => console.error("wake price runs:", e instanceof Error ? e.message : e)), 100_000);
 }
 
 // How code reaches people and the phone outside a turn (path-run.ts). Set by start().
