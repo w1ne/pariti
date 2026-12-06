@@ -16,7 +16,7 @@
 // CARDS_URL points elsewhere; without the site the bot carries on with text, as it would in production.
 //   node scripts/fake-meta.ts busy            a tap on Approve while the agent is busy still works
 //   node scripts/fake-meta.ts text            the same flow on a channel without buttons (Twilio): numbered text
-//   add --hu for Hungarian, --raw for full JSON only, --live to use real Gemini (node --env-file=.env scripts/fake-meta.ts --live)
+//   add --new for a first-time person (no seeded data: onboarding), --hu for Hungarian, --raw for full JSON only, --live to use real Gemini (node --env-file=.env scripts/fake-meta.ts --live)
 //
 // Without --live the model is a scripted stand-in, so runs are free, fast and the same every time.
 
@@ -31,6 +31,7 @@ const args = process.argv.slice(2);
 const LIVE = args.includes("--live");
 const HU = args.includes("--hu");
 const RAW = args.includes("--raw");
+const NEW = args.includes("--new"); // a first-time person: no seeded profile, deals or chat (onboarding)
 const scenario = args.find((a) => !a.startsWith("--"));
 const PORT = Number(process.env.HARNESS_PORT ?? 8799);
 
@@ -44,6 +45,7 @@ process.env.DEMO_COMMAND = "1";
 process.env.PORT = String(PORT);
 process.env.META_PHONE_ID = "FAKE_PHONE_ID";
 process.env.META_TOKEN = "fake-token";
+process.env.META_APP_SECRET = "fake-app-secret"; // the server takes only signed webhooks; this harness signs its own
 process.env.WHATSAPP_POLL = ""; // never read or answer real Twilio WhatsApp messages from a test run
 process.env.WEB_URL = process.env.CARDS_URL ?? "http://localhost:3100"; // where cards are drawn
 process.env.VOICE_SECRET ??= "dev-secret";
@@ -277,9 +279,9 @@ async function stubModel(req: any) {
 // ---- Run
 const { whatsapp } = await import("../whatsapp.ts");
 await import("../server.ts");
-await seed(HU ? "Hungarian" : "English");
+if (!NEW) await seed(HU ? "Hungarian" : "English");
 await new Promise((r) => setTimeout(r, 300));
-console.log(dim(`fake Meta → http://127.0.0.1:${PORT}/meta · person +${DEMO_NUMBER} (DEMO DATA) · model: ${LIVE ? "Gemini (live)" : "scripted stand-in"} · data: ${DATA_DIR}`));
+console.log(dim(`fake Meta → http://127.0.0.1:${PORT}/meta · person +${DEMO_NUMBER} (${NEW ? "NEW, no data" : "DEMO DATA"}) · model: ${LIVE ? "Gemini (live)" : "scripted stand-in"} · data: ${DATA_DIR}`));
 
 const step = async (f: () => Promise<unknown>) => {
   const from = outbox.length;
