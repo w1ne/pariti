@@ -1114,7 +1114,13 @@ export const RICH_TOOLS = {
 };
 
 // Runs one of the tools above. undefined: not one of ours.
-export async function richAct(name: string, a: any, c: { from: string; lang: Lang; state: RichState; deals: Deal[]; send: Send }) {
+// translate: a draft in another language than theirs gets its translation from code when the model gave none (the
+// tool used to fail and ask for it, and a model that retried without it left the person with nothing).
+export async function richAct(name: string, a: any, c: { from: string; lang: Lang; state: RichState; deals: Deal[]; send: Send; translate?: (text: string, to: Lang) => Promise<string> }) {
+  const translated = async (text: string, given?: string) => {
+    if (given?.trim() || c.lang !== "English" || !looksHungarian(text)) return given?.trim() || undefined;
+    return (await (c.translate ?? A.translate)(text, c.lang).catch((e) => (console.error("translation:", e instanceof Error ? e.message : e), ""))).trim() || undefined;
+  };
   if (name === "show_deals") {
     const m = dealsList(c.deals, c.lang, a.question ? String(a.question) : undefined);
     if (typeof m === "string") await c.send(c.from, m);
@@ -1125,9 +1131,9 @@ export async function richAct(name: string, a: any, c: { from: string; lang: Lan
     if (!String(a.text ?? "").trim()) return "FAILED: the text is empty.";
     const deal = a.deal_id != null ? Number(a.deal_id) : undefined;
     const body = String(a.text).trim();
-    const translation = a.translation ? String(a.translation).trim() : undefined;
+    const translation = await translated(body, a.translation ? String(a.translation) : undefined);
     if (c.lang === "English" && !translation && looksHungarian(body))
-      return "FAILED: the message is in Hungarian and they chat in English. Call approve_draft again with the same text and an English translation.";
+      return "FAILED: the message is in Hungarian, they chat in English, and no translation could be made now. Tell them in plain words what the message says and that you will show it again.";
     const d = draftForApproval(c.state, c.lang, { deal, text: body, translation });
     for (const b of d.before) await c.send(c.from, b);
     await sendRich(c.from, d.card, c.send, c.state, c.lang);
@@ -1140,7 +1146,8 @@ export async function richAct(name: string, a: any, c: { from: string; lang: Lan
     if (!/^[^\s@<>",;]+@[^\s@<>",;]+\.[^\s@<>",;]+$/.test(to)) return "FAILED: 'to' must be one email address.";
     if (!subject || !text) return "FAILED: an email needs a subject and a text.";
     const deal = a.deal_id != null ? Number(a.deal_id) : undefined;
-    if (c.lang === "English" && !a.translation && looksHungarian(text)) return "FAILED: the email is in Hungarian and they chat in English. Call draft_email again with the same text and an English translation.";
+    a.translation = await translated(text, a.translation ? String(a.translation) : undefined);
+    if (c.lang === "English" && !a.translation && looksHungarian(text)) return "FAILED: the email is in Hungarian, they chat in English, and no translation could be made now. Tell them in plain words what the email says and that you will show it again.";
     const doc = a.document_id ? String(a.document_id) : undefined;
     const attachment = doc ? ((await A.documentTitle(c.from, doc)) ?? undefined) : undefined;
     if (doc && !attachment) return `FAILED: no saved document ${doc}.`;

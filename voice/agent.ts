@@ -388,7 +388,8 @@ export function toWebChat(to: string, m: Out) {
 // no send_email and no calls in them. "memory": only saves what it learned (track_deal and working memory).
 export type Trust = "user" | "untrusted" | "memory";
 // spoke: a tool says that code already answered them (by a send that is not the turn's), so the turn adds nothing.
-type Who = { from: string; send: Send; phone?: Phone; trust?: Trust; spoke?: () => void };
+// waitsFor: a task was set to wait for them in this turn (task tool): it stays so only if something reached them.
+type Who = { from: string; send: Send; phone?: Phone; trust?: Trust; spoke?: () => void; waitsFor?: (task: number) => void };
 const who = (c: { requestContext?: RequestContext }) => c.requestContext!.get("who") as Who;
 const none = z.object({});
 
@@ -528,6 +529,7 @@ const taskTool = createTool({
       return `Task #${t.id} is ${t.status}.`;
     }
     const t = await tasks.update(from, a.id, { status: a.status, note: a.note, deal_id: a.deal_id });
+    if (t?.status === "waiting_customer") who(c).waitsFor?.(t.id);
     return t ? `Task #${t.id} is ${t.status}.` : `No task #${a.id}.`;
   },
 });
@@ -612,6 +614,12 @@ export async function webSearch(q: string) {
   const sources = (res.candidates?.[0]?.groundingMetadata?.groundingChunks ?? []).flatMap((g: any) => (g.web?.uri ? [`- ${g.web.title ?? ""} ${g.web.uri}`] : [])).slice(0, 6);
   return ((res.text ?? "Nothing found.") + (sources.length ? `\n\nSources:\n${sources.join("\n")}` : "")).slice(0, 6000);
 }
+// A translation for the person of a message or email in another language, written by code (rich.ts approve_draft).
+export async function translate(text: string, to: string) {
+  const { gemini, MODEL } = await import("../web/lib/gemini.ts");
+  const res = await gemini().models.generateContent({ model: MODEL, contents: [{ role: "user", parts: [{ text: `Translate this message into ${to}. Output only the translation.\n\n${text}` }] }] });
+  return res.text ?? "";
+}
 const webSearchTool = createTool({
   id: "web_search",
   description: "Search the internet: current prices and plans of a provider and its rivals, offers, a provider's customer service phone number or cancellation rules, consumer law. Put no personal data of the customer in the query (no name, address, account or phone number).",
@@ -624,11 +632,16 @@ const webSearchTool = createTool({
 const findBetterPrice = createTool({
   id: "find_better_price",
   description:
-    "For a contract or bill that they pasted, or a document that waits from before: reads the facts (provider, plan, price each month, loyalty), finds other providers with one web search, saves the deal, and sends them one message written by code with the buttons Start the calls and Not now. Nothing is dialed until they tap. With no document waiting, it sends the newest message that waits for their yes again (the start of the calls, or the proposal of contracts) with fresh buttons: use it when they did not get the buttons, ask again, or type yes, start or go. The only way to give them buttons for starting calls. It is also the way to learn how the calls are going: while calls run, it sends them the status of the calls as one message written by code (then say nothing more); when calls ended and their offers wait for an answer, it sends the offers message again. Never for a document that you found yourself in Drive, Gmail or the bills email address: Pariti asks about those by itself. Takes up to a minute.",
-  inputSchema: none,
-  execute: async (_, c) => {
+    "For a contract or bill that they pasted, a document that waits from before, or a deal you track (give deal_id; use it when the contract was pasted or told earlier): reads the facts (provider, plan, price each month, loyalty), finds other providers with one web search, saves the deal, and sends them one message written by code with the buttons Start the calls and Not now. Nothing is dialed until they tap. With no document waiting, it sends the newest message that waits for their yes again (the start of the calls, or the proposal of contracts) with fresh buttons: use it when they did not get the buttons, ask again, or type yes, start or go. The only way to give them buttons for starting calls. It is also the way to learn how the calls are going: while calls run, it sends them the status of the calls as one message written by code (then say nothing more); when calls ended and their offers wait for an answer, it sends the offers message again. Never for a document that you found yourself in Drive, Gmail or the bills email address: Pariti asks about those by itself. Takes up to a minute.",
+  inputSchema: z.object({ deal_id: z.number().optional().describe("A tracked deal to find a better price for, when no document waits (a contract they pasted or told you about and you saved with track_deal).") }),
+  execute: async (a, c) => {
     const { from, send, trust } = who(c);
-    const doc = waiting.get(digits(from));
+    // A document sent in this message waits in memory; a deal works from what is saved about it (it outlives a
+    // restart, and a short paste or a told price is never a "document").
+    const d = a.deal_id != null ? ((await profile(from)).deals ?? []).find((x) => x.id === a.deal_id) : undefined;
+    if (a.deal_id != null && !d) return `FAILED: no deal #${a.deal_id}.`;
+    const found = d && ((await meta(from)).path?.found ?? []).some((f) => f.deal === d.id);
+    const doc: Waiting | undefined = d ? { pasted: dealText(d), ...(found && { found: true }) } : waiting.get(digits(from));
     // No document: the newest run that waits for its tap, or the open proposal, comes again with fresh buttons.
     if (!doc?.files?.length && !doc?.pasted) {
       // A follow-up or a check-in that woke the agent is no new action of the person: it sends no buttons or lists.
@@ -643,6 +656,21 @@ const findBetterPrice = createTool({
       .catch((e) => `FAILED: ${e instanceof Error ? e.message : e}`);
   },
 });
+
+// A deal as a contract's facts, for find_better_price from a deal.
+export function dealText(d: Deal) {
+  return [
+    `Provider: ${d.other ?? "unknown"}`,
+    `Service: ${d.what}`,
+    d.cost && `Price as they said it: ${d.cost}`,
+    d.amount != null && `Price: ${d.amount}${d.currency ? ` ${d.currency}` : ""}${d.period ? ` a ${d.period}` : ""}`,
+    d.renews && `Renews or ends: ${d.renews}`,
+    d.noticeDays != null && `Notice: ${d.noticeDays} days`,
+    d.otherPhone && `Provider phone: ${d.otherPhone}`,
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
 
 const sendDashboardLink = createTool({
   id: "send_dashboard_link",
@@ -1222,13 +1250,15 @@ async function think(from: string, text: string, send: Send, phone?: Phone, trus
   // They last talked to Pariti by voice: it talks back by voice, in replies and in its own check-ins (voice/speak.ts).
   if (send.voice && env("VOICE_REPLIES") !== "0" && (await meta(from)).voice) send = withVoice(send);
   // Anything sent to them in this turn, by the agent's text or by a tool (buttons, a list, a link), is an answer.
-  let said = false;
+  let said = false; // they were answered, or the agent chose to say nothing (SKIP)
+  let reached = false; // something reached them in this turn
+  const waits: number[] = []; // tasks set to wait for them in this turn
   const replies: string[] = []; // what reached them, and the tools called with their results: for the check after the turn
   const did: string[] = [];
-  const mark = <A extends unknown[]>(f?: (...a: A) => Promise<unknown>) => f && ((...a: A) => ((said = true), typeof a[1] === "string" && replies.push(a[1]), f(...a)));
+  const mark = <A extends unknown[]>(f?: (...a: A) => Promise<unknown>) => f && ((...a: A) => ((said = reached = true), typeof a[1] === "string" && replies.push(a[1]), f(...a)));
   const say: Send = Object.assign(mark(send)!, { rich: mark(send.rich), card: mark(send.card) });
   const requestContext = new RequestContext();
-  requestContext.set("who", { from, send: say, phone, trust, spoke: () => void (said = true) } satisfies Who);
+  requestContext.set("who", { from, send: say, phone, trust, spoke: () => void (said = reached = true), waitsFor: (id) => void waits.push(id) } satisfies Who);
   // A turn that hangs (a model call that never returns) would hold every later message of this person: cap it.
   const limit = AbortSignal.timeout(Number(env("TURN_TIMEOUT_MS", "240000")));
   await agent.generate(text, {
@@ -1255,16 +1285,27 @@ async function think(from: string, text: string, send: Send, phone?: Phone, trus
   }).then(async () => {
     // Ran out of steps while still working: always answer them.
     if (said || limit.aborted) return;
-    const r = await agent.generate("[You have not answered them yet. Answer now, briefly, with what you have found or done.]", { memory: { thread: threadOf(from), resource: digits(from) }, requestContext, maxSteps: 1, toolChoice: "none", abortSignal: limit, providerOptions: THINKING });
-    if (r.text?.trim() && r.text.trim() !== "SKIP") replies.push(r.text.trim()), await send(from, r.text.trim());
+    const r = await agent.generate("[You have not answered them yet. Answer now, briefly, in words, with what you have found or done and what comes next. Call no tool: if a tool failed, say what you have without it.]", { memory: { thread: threadOf(from), resource: digits(from) }, requestContext, maxSteps: 1, toolChoice: "none", abortSignal: limit, providerOptions: THINKING });
+    const text = r.text?.trim();
+    if (text === "SKIP") return;
+    // Still nothing in words (the model only tried a tool again): a plain status from code, in a turn of theirs.
+    const out = text || (trust === "user" ? stillWorking(await R.langFor(from).catch(() => "English" as Lang)) : "");
+    if (out) replies.push(out), (reached = true), await send(from, out);
   }).catch(async (e) => {
     if (!limit.aborted) throw e;
     console.error(`turn for …${digits(from).slice(-4)} timed out`);
     await send(from, "Sorry, that took too long on my side. Send it again?").catch(() => {});
   });
+  // A task set to wait for them while nothing reached them waits for nothing: it stays open and is tried again.
+  if (!reached && waits.length) await tasks.notAsked(from, waits).catch((e) => console.error("tasks:", e instanceof Error ? e.message : e));
   // Contracts found in this turn (a Drive file, an email): one proposal of calls, written by code, unless more are still being read.
   if (!collecting.has(digits(from))) await P.proposeFound(from);
   return { did, replies };
+}
+
+// The status that code sends when a turn of theirs would end with nothing said to them.
+export function stillWorking(l: Lang) {
+  return l === "Hungarian" ? "Ezen dolgozom, de az utolsó lépés most nem sikerült. Hamarosan jelentkezem az eredménnyel." : "I'm working on this, but the last step did not go through just now. I'll come back to you with the result soon.";
 }
 
 // --- What the settings page and the voice agent see. ---

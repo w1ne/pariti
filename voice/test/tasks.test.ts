@@ -354,6 +354,21 @@ test("a call placed for a deal puts its tasks to wait; its result opens them aga
   assert.equal((await s.get(A, t.id))!.note, "emailed them");
 });
 
+test("a task set to wait for them in a turn that reached them with nothing stays open, keeping its tries", async () => {
+  const s = store();
+  const t = await s.add(A, { what: "Get a better price from NetHome", deal_id: 5 }, 0);
+  await s.attempted(t.id, 1000);
+  await s.update(A, t.id, { status: "waiting_customer", note: "waiting for their approval of the draft" }, 2000);
+  const done = await s.add(A, { what: "Other" }, 0);
+  await s.update(A, done.id, { status: "done" });
+  await s.notAsked(A, [t.id, done.id], 3000);
+  const after = (await s.get(A, t.id))!;
+  assert.equal(after.status, "open");
+  assert.equal(after.attempts, 1); // not a reopening: a step that keeps failing still ends with them after the last try
+  assert.match(after.note, /not asked/);
+  assert.equal((await s.get(A, done.id))!.status, "done");
+});
+
 test("a task's wake says where it stands now (its deal, a picked offer, a call), so it goes on and does not start over", async () => {
   const d = dir();
   const s = store(d);

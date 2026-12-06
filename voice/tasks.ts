@@ -101,6 +101,15 @@ export function taskStore(dir: string) {
     async lostCall(owner: string, deal: number, since: number, note: string, now = Date.now()) {
       for (const t of await s.list(owner)) if (t.deal_id === deal && t.status === "waiting_other_side" && t.updated_at <= since) await s.update(owner, t.id, { status: "open", note }, now);
     },
+    // Set to wait for them in a turn in which nothing reached them: they were asked nothing, so it stays open.
+    async notAsked(owner: string, ids: number[], now = Date.now()) {
+      for (const id of ids) {
+        const t = await s.get(owner, id);
+        // Not a reopening: its tries and wake time stay, so a step that keeps failing still ends with them.
+        if (t?.status === "waiting_customer")
+          await db.execute({ sql: "UPDATE tasks SET status = 'open', note = ?, updated_at = ? WHERE id = ? AND owner = ?", args: [`${t.note ? `${t.note} ` : ""}(Nothing reached them in that turn, so they were not asked: still open.)`.slice(0, 1000), now, id, t.owner] });
+      }
+    },
     // Whose tasks are not finished: at a start, each gets its runs checked (kick).
     async owners() {
       await ready;

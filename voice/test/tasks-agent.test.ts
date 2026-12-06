@@ -67,3 +67,32 @@ test("a call code placed for a deal: its tasks wait; when its result never comes
     for (const r of (await f.listWorkflowRuns({})).runs) await (await f.createRun({ runId: r.runId })).cancel().catch(() => {});
   }
 });
+
+// --- A turn never leaves the person with nothing (dev, 2026-12-06: a Hungarian draft without a translation). ---
+const HU = "Tisztelt NetHome Kft.! Szeretném jelezni, hogy a jelenlegi díjcsomagom árát túl magasnak tartom, ezért kérem, hogy ajánljanak kedvezőbb feltételeket.";
+
+test("approve_draft in another language than theirs gets its translation from code, and reaches them", async () => {
+  const R = await import("../rich.ts");
+  const sent: string[] = [];
+  const send = Object.assign(async (_to: string, body: string) => void sent.push(body), {});
+  const asked: string[] = [];
+  const r = await R.richAct("approve_draft", { text: HU, deal_id: 5 }, { from: "36201234597", lang: "English", state: {}, deals: [], send: send as any, translate: async (t) => (asked.push(t), "Dear NetHome Kft., I find the price of my plan too high and ask for better terms.") });
+  assert.match(String(r), /^Shown with Approve/);
+  assert.deepEqual(asked, [HU]);
+  assert.ok(sent.join("\n").includes("I find the price of my plan too high"), sent.join("\n"));
+  // No translation can be made: the failure says what to do in words, not "call it again".
+  const failed = await R.richAct("approve_draft", { text: HU }, { from: "36201234597", lang: "English", state: {}, deals: [], send: send as any, translate: async () => "" });
+  assert.match(String(failed), /^FAILED: .*Tell them in plain words/);
+});
+
+test("a turn of theirs that would end with nothing said gets a plain status, in their language", async () => {
+  const { stillWorking } = await import("../agent.ts");
+  assert.match(stillWorking("English"), /I'll come back to you/);
+  assert.match(stillWorking("Hungarian"), /jelentkezem/);
+});
+
+test("find_better_price works from a tracked deal: its facts as a contract's text", async () => {
+  const { dealText } = await import("../agent.ts");
+  const t = dealText({ id: 5, what: "home internet", other: "NetHome Kft.", status: "found", cost: "12 990 Ft a month", amount: 12990, currency: "HUF", period: "month", renews: "2027-03-01", otherPhone: "+36 1 555 0100" });
+  for (const x of ["Provider: NetHome Kft.", "Service: home internet", "Price: 12990 HUF a month", "Renews or ends: 2027-03-01", "Provider phone: +36 1 555 0100"]) assert.ok(t.includes(x), x);
+});
