@@ -29,6 +29,7 @@ export const footer = {
   /** {year} becomes the current year. */
   copyright: "© {year} Pariti. A better deal starts with a conversation.",
   link: { label: "Built on trust", href: "/#why-pariti" },
+  signIn: { label: "Sign in", href: "/app" },
   /** Published research, with its source. */
   research: {
     title: "What the research says",

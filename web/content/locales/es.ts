@@ -25,6 +25,7 @@ const es: Site = {
     logo,
     copyright: "© {year} Pariti. Un trato mejor empieza con una conversación.",
     link: { label: "Basado en la confianza", href: "/es#why-pariti" },
+    signIn: { label: "Iniciar sesión", href: "/app" },
     /** Published research, with its source. */
     research: {
       title: "Lo que dice la investigación",
