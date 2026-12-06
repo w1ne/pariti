@@ -12,7 +12,7 @@ import { chatLanguage } from "./language.ts";
 import { testLockOn } from "./numbers.ts";
 import { mockTarget } from "./mock.ts";
 import { handleDocuments, type BatchDeps, type SentDoc } from "./batch.ts";
-import { emptyState, engine, isStartTitle, iso, missingNumbers, offersView, type Mode, finalOffers, introText, pathText, prepare, spokenName, target, type Deps, type PathState, type Run, type Search } from "./path.ts";
+import { emptyState, engine, isStartTitle, iso, missingNumbers, offersView, providerKey, type Mode, finalOffers, introText, pathText, prepare, spokenName, target, type Deps, type PathState, type Run, type Search } from "./path.ts";
 import * as R from "./rich.ts";
 
 const env = (k: string, d = "") => process.env[k] || d;
@@ -216,7 +216,7 @@ const E = engine(deps);
 // web: calls are in test mode and the person has no phone. busy: the calls for this contract go on.
 // numbers: a new run with companies that code has no number to dial for; nothing was sent, the agent looks them up
 // (text: their names) and calls find_better_price with them. Only when `lookup` is set: a turn of the agent follows.
-type Offered = { status: "intro" | "no-price" | "web" | "busy" | "known" | "numbers"; text: string; deal?: number; provider?: string };
+type Offered = { status: "intro" | "no-price" | "web" | "busy" | "known" | "numbers"; text: string; deal?: number; provider?: string; searchFailed?: boolean };
 async function offerDocument(owner: string, doc: Doc, send: A.Send, lookup = false): Promise<Offered> {
   const mode = runMode();
   const l = await lang(owner);
@@ -233,7 +233,7 @@ async function offerDocument(owner: string, doc: Doc, send: A.Send, lookup = fal
   const run = prepare(owner, deal, facts, search, mode, Date.now(), spokenName(facts));
   if (!(await E.offer(owner, run))) return { status: "busy", text: t.busy(run.provider), deal };
   const missing = missingNumbers(run);
-  if (lookup && missing.length) return { status: "numbers", text: missing.join(", "), deal, provider: run.provider };
+  if (lookup && (missing.length || run.searchFailed)) return { status: "numbers", text: missing.join(", "), deal, provider: run.provider, searchFailed: run.searchFailed };
   return { status: "intro", text: await sendIntro(owner, run, send), deal };
 }
 
@@ -280,16 +280,26 @@ export async function sayStatus(owner: string, by: A.Send) {
 // find_better_price: pasted text, or a document that waits from before. Returns the text for the agent.
 // send: the send of the agent's turn, so the turn knows that the person got an answer.
 // What the agent does when code has no number to dial for some companies: it looks them up itself, never the person first.
-export const lookupNumbers = (deal: number, provider: string, missing: string) =>
-  `NOT DONE: nothing was sent to them yet. Code read it and saved it as deal #${deal} (${provider}), but has no number it can dial for: ${missing} ` +
-  `(Pariti's line calls from abroad: a short code or a domestic-only number cannot be dialed). Your next step, before you write anything to them: ` +
-  `web_search for each one's full international customer service number for home customers (e.g. "${missing.split(", ")[0]} ügyfélszolgálat telefonszám külföldről +36" or "... customer service phone number from abroad"), one search per company, all in one step. ` +
-  `Then, in this same turn, call find_better_price with deal_id ${deal} and numbers: [{company, phone}] with what you found: it sends them the message with the buttons. ` +
+export const lookupNumbers = (deal: number, provider: string, missing: string, searchFailed = false) =>
+  `NOT DONE: nothing was sent to them yet. Code read it and saved it as deal #${deal} (${provider}), ` +
+  (searchFailed ? `but its web search for other providers failed${missing ? `, and it has no number it can dial for: ${missing}` : ""}. ` : `but has no number it can dial for: ${missing} (Pariti's line calls from abroad: a short code or a domestic-only number cannot be dialed). `) +
+  `Your next step, before you write anything to them: web_search, all searches together in one step: ` +
+  (searchFailed ? `up to three other companies that sell the same service to homes in that country, and each one's customer service number; ` : "") +
+  `${missing ? `each one's full international customer service number for home customers (e.g. "${missing.split(", ")[0]} customer service phone number from abroad +"), the company's own contact page first; ` : ""}` +
+  `Then, in this same turn, call find_better_price with deal_id ${deal} and numbers: [{company, phone}] with what you found (a company that is not on the run yet is added as another provider to call): it sends them the message with the buttons. ` +
   `Leave out a company you truly cannot find; only after that message, ask them for that number in one line. Never tell them you cannot call someone, and do not ask them anything else now.`;
 export async function findBetterPrice(owner: string, doc: Doc, send: A.Send, numbers?: { company: string; phone: string }[]): Promise<string> {
-  if (numbers?.length && doc.deal != null) await E.numbers(owner, doc.deal, numbers);
+  if (numbers?.length && doc.deal != null) {
+    const r = await E.numbers(owner, doc.deal, numbers);
+    // A number that cannot be dialed (a short code, too short, premium, outside the countries Pariti calls) goes back to
+    // the agent, never on to the person.
+    const bad = numbers.filter((n) => r.missing.some((m) => providerKey(m) === providerKey(n.company) || providerKey(m).includes(providerKey(n.company)) || providerKey(n.company).includes(providerKey(m))));
+    if (bad.length)
+      return `NOT DONE: nothing was sent yet. ${bad.map((n) => `${n.company}: "${n.phone}"`).join("; ")} cannot be dialed from Pariti's line (it needs the full international number with the country code; a short code, a premium number or a number outside the countries Pariti calls is refused). ` +
+        `Search once more for the full number (web_search), then call find_better_price with deal_id ${doc.deal} and the corrected numbers; if there is none, call it with deal_id ${doc.deal} and no numbers: it sends the message without that company.`;
+  }
   const r = await offerDocument(owner, doc, send, true);
-  if (r.status === "numbers") return lookupNumbers(r.deal!, r.provider!, r.text);
+  if (r.status === "numbers") return lookupNumbers(r.deal!, r.provider!, r.text, r.searchFailed);
   if (r.status === "web")
     return "Not started: the calls of a run ring the person's own phone while calls are in test mode, and this person has no phone number (a website account). Tell them in one line that the calls need a phone: they can connect WhatsApp on this page. Offer nothing else.";
   if (r.status === "no-price")
@@ -307,7 +317,7 @@ const batchDeps = (send: A.Send): BatchDeps => ({
       if (r.status === "no-price") return "no-price";
       // Numbers that code could not find: the agent looks them up, then sends the message with the buttons.
       if (r.status === "numbers") {
-        await A.turn(owner, `[The customer sent a contract or bill in this chat. ${lookupNumbers(r.deal!, r.provider!, r.text)}]`, send, undefined, "user", true);
+        await A.turn(owner, `[The customer sent a contract or bill in this chat. ${lookupNumbers(r.deal!, r.provider!, r.text, r.searchFailed)}]`, send, undefined, "user", true);
         return "intro";
       }
       if (r.status === "known") return "intro";
