@@ -304,7 +304,7 @@ function other(b: CallBrief, n: Negotiation) {
     `Start with: "Hello. I am Pariti, an AI assistant. Is this ${n.company}?" and wait. Once they confirm, say: "I hope you can help me. My customer has ${has}, but is not happy with the price. It is about ${spokenPrice(n.now.monthly)} ${n.now.currency} each month. Do you have a better plan?"`,
     ``,
     ...BEHAVE,
-    `Let them offer, and ask one time if it is their best price for a new customer. Before you say goodbye, know for each plan: the full price each month and whether it goes up later, the loyalty period, any one-time cost${n.address ? `, whether it is available at ${n.address} (say the city, street and number slowly; the rest only if they ask)` : ""}, and how long the offer is valid. Skip what they already said.`,
+    `Let them offer, and ask one time if it is their best price for a new customer. Before you say goodbye, know for each plan: the full price each month and whether it goes up later, the loyalty period, any one-time cost${n.address ? `, whether it is available at ${n.address} (ask "Is it available at this address?" in a turn of its own, then say the city, street and number slowly; the rest only if they ask)` : ""}, and how long the offer is valid. Skip what they already said.`,
     `If they say no or take an offer back: ask them to keep it, then why, the best they can do today, and for a colleague who can decide, each at most once. Every answer is final. After two plain no answers in a row, thank them and end the call.`,
     ``,
     `Limits:`,
