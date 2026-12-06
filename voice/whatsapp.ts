@@ -170,7 +170,8 @@ export function metaFailures(b: any) {
       for (const st of ch.value?.statuses ?? []) {
         if (st.status !== "failed") continue;
         const err = st.errors?.[0];
-        console.warn(`whatsapp: message to …${String(st.recipient_id).slice(-4)} failed: ${err?.code} ${err?.title ?? ""}`);
+        // When it was sent and from which of our numbers: Meta resends old statuses, and two numbers share this webhook.
+        console.warn(`whatsapp: message to …${String(st.recipient_id).slice(-4)} failed: ${err?.code} ${err?.title ?? ""} (sent ${st.timestamp ? new Date(Number(st.timestamp) * 1000).toISOString() : "?"} from number id ${ch.value?.metadata?.phone_number_id ?? "?"}${recent.has(st.id) ? "" : ", not sent by this server since it started"})`);
         const m = recent.get(st.id);
         recent.delete(st.id);
         if (err?.code === OUTSIDE_WINDOW) sendTemplate(String(st.recipient_id), m?.body ?? "");
