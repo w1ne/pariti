@@ -61,7 +61,7 @@ const numbersIn = (text: string) => text.replace(/\((\+?\d[\d -]*)\)\s?(?=\d)/g,
 const international = (n: string) => /^(\+|00)[1-9]/.test(n.replace(/[\s\-()./]/g, "")) && n.replace(/\D/g, "").length >= 8;
 // Its digits are in the notes: as written, or without the country code (the notes may write it the domestic way,
 // "06 1 265 9210" for +36 1 265 9210). The model must not make one up.
-function inNotes(notesDigits: string, n: string) {
+export function inNotes(notesDigits: string, n: string) {
   const d = n.replace(/\D/g, "").replace(/^00/, "");
   if (d.length < 3) return false;
   if (notesDigits.includes(d)) return true;

@@ -50,6 +50,7 @@ test("a short code only: nothing is sent, the agent is told to look the number u
 });
 
 test("the number the agent found goes on the run, and the message with the buttons follows", async () => {
+  A.sawText(who, "Vidanet ügyfélszolgálat: (96) 426-360, https://vidanet.hu/kapcsolat"); // a page the agent read
   const { text, sent } = await findBetterPrice({ deal_id: 3, numbers: [{ company: "Vidanet Zrt.", phone: "+36 96 426 360" }] });
   assert.match(text, /^Saved as deal #3\. Sent to the customer, written by code/, text);
   assert.ok(!A.notDone(text));
@@ -96,6 +97,7 @@ test("a failed search: nothing goes to the person; the agent finds the providers
   assert.match(first, /up to three other companies/);
   assert.ok(A.notDone(first));
   assert.equal(sent.length, 0, "no message asking the person, and no dead end");
+  A.sawText(owner, "Vidanet +36 96 426 360. Telekom: 06 1 265 9210. Digi ügyfélszolgálat: +36 1 999 1234");
   const again = String(await tool.execute({ deal_id: 4, numbers: [{ company: "Vidanet", phone: "+36 96 426 360" }, { company: "Telekom", phone: "+36 1 265 9210" }, { company: "Digi", phone: "+36 1 999 1234" }] }, { requestContext: ctx }));
   assert.match(again, /^Saved as deal #4\. Sent to the customer/, again);
   const run = (await A.meta(owner)).path!.runs["4"];
@@ -113,8 +115,9 @@ test("a number the agent found that cannot be dialed goes back to the agent, not
   const tool = A.toolsFor({ drive: false, gmail: false, send: false }).find_better_price as any;
   await A.saveDeals(owner, [{ ...VIDA, id: 5 }]);
   assert.match(String(await tool.execute({ deal_id: 5 }, { requestContext: ctx })), /^NOT DONE/);
-  const r = String(await tool.execute({ deal_id: 5, numbers: [{ company: "Vidanet", phone: "+36 1 203" }] }, { requestContext: ctx }));
-  assert.match(r, /^NOT DONE: nothing was sent yet\. Vidanet: "\+36 1 203" cannot be dialed/);
+  A.sawText(owner, "Vidanet hotline (premium rate): 06 90 123 456");
+  const r = String(await tool.execute({ deal_id: 5, numbers: [{ company: "Vidanet", phone: "+36 90 123 456" }] }, { requestContext: ctx }));
+  assert.match(r, /^NOT DONE: nothing was sent yet\. Vidanet: "\+36 90 123 456" cannot be dialed/);
   assert.equal(sent.length, 0);
   assert.match(String(await tool.execute({ deal_id: 5 }, { requestContext: ctx })), /^Saved as deal #5\. Sent to the customer/, "without numbers it sends the message with what it has");
 });
@@ -134,6 +137,7 @@ test("a found contract they said yes to, waiting for a number: the agent's numbe
   const ctx = new RequestContext();
   ctx.set("who", { from: owner, send: Object.assign(async (_t: string, b: string) => void sent.push(b), {}), trust: "user", spoke: () => {} });
   const tool = A.toolsFor({ drive: false, gmail: false, send: false }).find_better_price as any;
+  A.sawText(owner, "Vidanet: +36 96 426 360");
   const r = String(await tool.execute({ deal_id: 7, numbers: [{ company: "Vidanet", phone: "+36 96 426 360" }] }, { requestContext: ctx }).catch((e: Error) => e.message));
   const after = (await A.meta(owner)).path!.runs["7"];
   assert.deepEqual(after.calls.map((c) => [c.company, c.phone]), [["Telekom", "+3612659210"], ["Vidanet", "+3696426360"]]);
@@ -144,4 +148,31 @@ test("a found contract they said yes to, waiting for a number: the agent's numbe
   assert.equal(after.stage, "running", "the calls go on by themselves (now, or at the next opening time)");
   assert.ok(dialed.every((n) => n === "+3612659210"));
   assert.ok(!told.some((x) => /no phone number|skip it|cannot call/.test(x)));
+});
+
+test("a number the agent did not read anywhere is refused back to it; one from a search result or the person's own message is taken", async () => {
+  const owner = "36201234601";
+  const sent: string[] = [];
+  const ctx = new RequestContext();
+  ctx.set("who", { from: owner, send: Object.assign(async (_t: string, b: string) => void sent.push(b), {}), trust: "user", spoke: () => {} });
+  const tools = A.toolsFor({ drive: false, gmail: false, send: false }) as any;
+  await A.saveDeals(owner, [{ ...VIDA, id: 8 }]);
+  await A.setMeta(owner, { settings: { language: "English" } });
+  assert.match(String(await tools.find_better_price.execute({ deal_id: 8 }, { requestContext: ctx })), /^NOT DONE/);
+  // Invented: in no source.
+  const r = String(await tools.find_better_price.execute({ deal_id: 8, numbers: [{ company: "Vidanet", phone: "+36 96 555 777" }] }, { requestContext: ctx }));
+  assert.match(r, /^NOT DONE: nothing was sent yet\. "Vidanet: \+36 96 555 777" is not in any page, search result, email or message/);
+  assert.equal(sent.length, 0);
+  const t = String(await tools.trackDeal.execute({ id: 8, status: "found", other_phone: "+36 96 555 777" }, { requestContext: ctx }));
+  assert.match(t, /^Saved as deal #8\. Its phone number was NOT saved/);
+  assert.equal((await A.dealsOf(owner)).find((d) => d.id === 8)!.otherPhone, undefined);
+  // The person typed it in their own message (a turn of theirs; the model is not reached in this test).
+  await A.turn(owner, "Vidanet's number is 06 96 555 777", async () => {}, undefined, "user", true).catch(() => {});
+  assert.ok(A.sourced(owner, "+36 96 555 777"));
+  assert.match(String(await tools.trackDeal.execute({ id: 8, status: "found", other_phone: "+36 96 555 777" }, { requestContext: ctx })), /^Saved as deal #8\.$/);
+  // From what a search tool returned (web_search keeps its result the same way).
+  assert.ok(!A.sourced(owner, "+36 1 777 8888"));
+  A.sawText(owner, "**Vidanet Zrt.** ügyfélszolgálat: +36 1 777 8888 (Source: vidanet.hu)");
+  assert.ok(A.sourced(owner, "+36 1 777 8888"));
+  assert.ok(!A.sourced("36201234602", "+36 1 777 8888"), "per person");
 });

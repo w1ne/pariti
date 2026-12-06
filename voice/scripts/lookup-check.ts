@@ -25,6 +25,13 @@ const t0 = Date.now();
 const s = () => `${((Date.now() - t0) / 1000).toFixed(1)} s`;
 const realFetch = globalThis.fetch;
 let steps = 0;
+const searches: { text: string; pages: string[] }[] = [];
+// Where the number of a company came from: the searches whose answer has its digits (as written or the domestic way).
+const whence = (phone: string) => {
+  const d = phone.replace(/\D/g, "").replace(/^36/, "");
+  return searches.filter((x) => x.text.replace(/\D/g, "").includes(d)).map((x) => x.pages.join(", ")).join(" | ") || "no search answer has it";
+};
+const report = (calls: any[] = []) => calls.filter((c) => c.phone).map((c) => `  ${c.company} ${c.phone}: ${whence(c.phone)}`).join("\n");
 globalThis.fetch = (async (input: any, init?: any) => {
   const url = String(input instanceof Request ? input.url : input);
   if (url.startsWith("http://127.0.0.1:9/api/path")) {
@@ -32,7 +39,17 @@ globalThis.fetch = (async (input: any, init?: any) => {
     if (kind === "search" && process.argv.includes("--failed-search")) return Response.json({ rivals: [], own: {}, searchFailed: true });
     return Response.json(kind === "search" ? search : { facts });
   }
-  if (url.includes("generativelanguage.googleapis.com") && /generateContent/i.test(url) && !/embed/i.test(url)) steps++;
+  if (url.includes("generativelanguage.googleapis.com") && /generateContent/i.test(url) && !/embed/i.test(url)) {
+    steps++;
+    const res = await realFetch(input, init);
+    // Web searches (grounded answers): their text and source pages, to show where a number came from.
+    res.clone().json().then((j: any) => {
+      const c = j?.candidates?.[0];
+      const chunks = c?.groundingMetadata?.groundingChunks ?? [];
+      if (chunks.length) searches.push({ text: (c.content?.parts ?? []).map((p: any) => p.text ?? "").join(""), pages: chunks.map((g: any) => g.web?.title ?? g.web?.uri).filter(Boolean) });
+    }, () => {});
+    return res;
+  }
   return realFetch(input, init);
 }) as typeof fetch;
 const sent: string[] = [];
@@ -48,6 +65,7 @@ if (process.argv.includes("--approved")) {
   for (let i = 0; i < 240 && ((await P.waitsForNumbers(OWNER, 1)) || A.busy(OWNER)); i++) await new Promise((r) => setTimeout(r, 500));
   const run = (await A.meta(OWNER)).path?.runs?.["1"];
   console.log(`\nDone in ${s()}, ${steps} model calls. Run ${run?.stage}: ${run?.calls.map((c: any) => `${c.company} ${c.phone ?? "-"} (${c.state})`).join("; ")}`);
+  console.log(`Sources of the numbers:\n${report(run?.calls)}`);
   const all = (run?.calls ?? []).every((c: any) => c.state !== "none");
   console.log(sent.some((x) => /cannot call|no phone number|skip it|kihagyom|nem találtam/i.test(x)) ? "FAIL: a dead-end message was sent" : all ? "OK: the agent found every number" : "OK: no dead end; the agent found no number for a company and asked them for it");
   process.exit(0);
@@ -58,6 +76,7 @@ const run = (await A.meta(OWNER)).path?.runs?.["1"];
 console.log(`\nDone in ${s()}, ${steps} model calls. Tools: ${r.did.map((d) => d.split("(")[0]).join(", ")}`);
 for (const d of r.did.filter((x) => /web_search|find_better_price/.test(x))) console.log(`  ${d.slice(0, 300)}`);
 console.log(`Run calls: ${run?.calls.map((c: any) => `${c.company} ${c.phone ?? "-"} (${c.state})`).join("; ")}`);
+console.log(`Sources of the numbers:\n${report(run?.calls)}`);
 const bad = sent.some((x) => /cannot call|no phone number|nem tudom felhívni|search .* failed|nem sikerült/i.test(x));
 const card = sent.some((x) => /Start the calls|Indítsd a hívásokat/.test(x)) || (run?.calls ?? []).some((c: any) => c.state === "waiting");
 console.log(bad ? "FAIL: a dead-end message was sent" : card ? "OK: the agent got the numbers itself and the card went out" : "FAIL: no card");

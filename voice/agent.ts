@@ -12,6 +12,7 @@ import { createTool } from "@mastra/core/tools";
 import { createStep, createWorkflow } from "@mastra/core/workflows";
 import { LibSQLStore, LibSQLVector } from "@mastra/libsql";
 import { linkStore } from "./links.ts";
+import { inNotes } from "../web/lib/rivals.ts";
 import { callStore } from "./calls.ts";
 import { taskStore, taskLines, taskFlow, kick, stopRuns, checkTurn, checkAsk, RECOVERY, CALL_LIVE_MS, TASK_STATUSES, type PlacedCall, type TurnSeen } from "./tasks.ts";
 import { documentStore, renderPdf } from "./documents.ts";
@@ -431,6 +432,26 @@ export function toWebChat(to: string, m: Out) {
   return !!write;
 }
 
+// --- Numbers that Pariti may dial come from a source, never from the model's memory. Per person, the digits of what the
+// agent read lately (web_search, open_link, Gmail) and of the person's own messages, in memory. A phone number the agent
+// gives (find_better_price numbers, track_deal other_phone) is taken only when its digits are there (as written, or
+// written the domestic way without the country code): the same rule as the code's own search (web/lib/rivals.ts).
+const SOURCE_CHARS = 400_000;
+const sources = new Map<string, string>();
+export function sawText(from: string, text: unknown) {
+  const d = String(text ?? "").replace(/\D+/g, " ").replace(/\s+/g, " "); // digits, a space where anything else was
+  if (!d.trim()) return;
+  const k = digits(from);
+  sources.set(k, ((sources.get(k) ?? "") + "|" + d).slice(-SOURCE_CHARS));
+}
+// The digits of the number are in a source: digit groups joined (a number is written with spaces or dashes), per source.
+export function sourced(from: string, phone: string) {
+  const all = (sources.get(digits(from)) ?? "").split("|").map((x) => x.replace(/ /g, ""));
+  return all.some((src) => inNotes(src, phone));
+}
+const unsourced = (phones: string[]) =>
+  `${phones.map((p) => `"${p}"`).join(", ")} is not in any page, search result, email or message that you read in this chat, so Pariti will not dial it: a number from memory can ring a stranger. Search again (web_search or open_link on the company's contact page) and copy the number exactly as the source gives it.`;
+
 // --- Tools. Each run carries who it is for, and how to reach them, in its request context. ---
 // trust: "untrusted" for turns started by content from outside (an email, a Drive file, a call with the other side):
 // no send_email and no calls in them. "memory": only saves what it learned (track_deal and working memory).
@@ -467,6 +488,7 @@ const trackDeal = createTool({
   execute: async (a, c) => {
     if (a.status === "agreed" && !a.evidence?.trim()) return "Not saved: 'agreed' needs evidence, the other side's own words confirming it.";
     const { from } = who(c);
+    const phoneOk = !!a.other_phone && sourced(from, a.other_phone);
     return withDeals(from, async () => {
     const p = await profile(from);
     const deals = p.deals ?? [];
@@ -476,11 +498,11 @@ const trackDeal = createTool({
     // The numbers voice/rich.ts and the cards calculate with.
     const num = (v?: number) => (v != null && Number.isFinite(v) && v >= 0 ? v : undefined);
     Object.assign(d, num(a.amount) != null && { amount: a.amount }, num(a.new_amount) != null && { newAmount: a.new_amount }, num(a.notice_days) != null && { noticeDays: a.notice_days }, num(a.max_price) != null && { maxPrice: a.max_price }, num(a.target) != null && { target: a.target }, a.income != null && { income: a.income });
-    Object.assign(d, /^[A-Za-z]{3}$/.test(a.currency ?? "") && { currency: a.currency!.toUpperCase() }, a.period && { period: a.period }, a.goal && { goal: a.goal }, a.other_email && { otherEmail: a.other_email }, a.other_phone && { otherPhone: a.other_phone });
+    Object.assign(d, /^[A-Za-z]{3}$/.test(a.currency ?? "") && { currency: a.currency!.toUpperCase() }, a.period && { period: a.period }, a.goal && { goal: a.goal }, a.other_email && { otherEmail: a.other_email }, phoneOk && { otherPhone: a.other_phone });
     if (a.target != null) d.goalSuggested = false;
     await saveProfile(from, { ...p, deals });
     // No goal question here: the call asks for one when it is needed (rich.ts), with a suggested goal.
-    return `Saved as deal #${d.id}.`;
+    return `Saved as deal #${d.id}.${a.other_phone && !phoneOk ? ` Its phone number was NOT saved: ${unsourced([a.other_phone])}` : ""}`;
     });
   },
 });
@@ -674,7 +696,7 @@ const webSearchTool = createTool({
   id: "web_search",
   description: "Search the internet: current prices and plans of a provider and its rivals, offers, a provider's customer service phone number or cancellation rules, consumer law. Put no personal data of the customer in the query (no name, address, account or phone number).",
   inputSchema: z.object({ query: z.string() }),
-  execute: async (a) => webSearch(a.query).catch((e) => `FAILED: ${e instanceof Error ? e.message : e}`),
+  execute: async (a, c) => webSearch(a.query).then((r) => (sawText(who(c).from, r), r)).catch((e) => `FAILED: ${e instanceof Error ? e.message : e}`),
 });
 
 // A document the person sent in the chat: the path of a price call (path.ts). It reads the facts and finds other
@@ -723,6 +745,8 @@ const findBetterPrice = createTool({
     // A found contract they already said yes to, whose run waits for the numbers you look up, takes them here.
     const waitsForNumbers = a.deal_id != null && (trust ?? "user") === "user" && (await P.waitsForNumbers(from, a.deal_id));
     if (!waitsForNumbers && !mayFindPrice((trust ?? "user") === "user", !!doc.found)) return "Not started: this document was not sent by them in this chat. Pariti asks them about calls for found contracts by itself. Do not propose calls.";
+    const guessed = (a.numbers ?? []).filter((n) => !sourced(from, n.phone));
+    if (guessed.length) return `NOT DONE: nothing was sent yet. ${unsourced(guessed.map((n) => `${n.company}: ${n.phone}`))} Then call find_better_price again.`;
     return P.findBetterPrice(from, doc, send, a.numbers)
       .then((text) => (text.startsWith("Code already answered") && who(c).spoke?.(), text))
       .catch((e) => `FAILED: ${e instanceof Error ? e.message : e}`);
@@ -942,6 +966,16 @@ const openLinkTool = createTool({
     return `${head}\n${JSON.stringify({ text: (html ? htmlText(raw) : raw).slice(0, 12_000), links: l })}`;
   },
 });
+// What these tools read is a source for the numbers Pariti may dial (sourced). Tools that echo the agent's own input
+// (find_better_price, track_deal) are never a source.
+for (const t of [openLinkTool, driveRead, gmailSearch, gmailRead, gmailAttachment, checkDocument] as { execute?: (a: any, c: any) => Promise<unknown> }[]) {
+  const run = t.execute!;
+  t.execute = async (a, c) => {
+    const r = await run(a, c);
+    sawText(who(c).from, typeof r === "string" ? r : JSON.stringify(r));
+    return r;
+  };
+}
 const GOOGLE_TOOLS = { driveFiles, driveRead };
 // The agent emails providers itself from the customer's Gmail (owner's choice: no tap per email), to recipients they
 // trusted. The first email to a new one is shown with Send it / Change / Cancel (rich.ts draft_email); their tap sends it
@@ -1329,6 +1363,8 @@ export const turns = () => queue.size + held.size; // turns running or waiting, 
 export function turn(from: string, text: string, send = io!.send, phone = io?.phone, trust: Trust = "user", person = false, o: { parallel?: boolean } = {}) {
   const k = digits(from);
   const since = Date.now();
+  // Their own words (and content from outside: an email, a call's result) are a source of numbers; code's notes are not.
+  if (person || trust === "untrusted") sawText(from, text);
   const run = (queue.get(k) ?? Promise.resolve()).catch(() => {}).then(() => think(from, text, send, phone, trust, o));
   queue.set(k, run);
   // Off the reply path: the check runs after the turn, while their next message may already be in the queue.
