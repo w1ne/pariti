@@ -63,7 +63,7 @@ const perMonth = (n: number, period?: string) => (period === "year" ? n / 12 : n
 const DONE = ["agreed", "no_deal", "dropped"];
 const openOffers = (d: Deal) => (DONE.includes(d.status) ? [] : (d.offers ?? []));
 const name = (d: Deal) => d.other ?? d.what;
-const wa = (text: string) => `/wa?text=${encodeURIComponent(text)}`;
+export const wa = (text: string) => `/wa?text=${encodeURIComponent(text)}`;
 const minutes = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 
 // Dates in the reader's own time zone and format, which the server does not know: the server-rendered page (and the
