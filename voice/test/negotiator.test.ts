@@ -30,7 +30,7 @@ test("generic keeps the team's sentences and adds the shared blocks", () => {
   const asks = generic({ asks: ["Shorten the notice period.", "Remove the yearly increase."] });
   for (const s of [
     "You are an AI assistant on a phone call, calling a business on behalf of a customer named Anna Kovacs.",
-    "Open in English, in the polite formal register, in short natural sentences, one question at a time. If they answer you in another language, switch to it at once and stay in it. A name, an address or an accent alone is no reason to switch.\n" + SPOKEN,
+    "Open in English, in the polite formal register, in short natural sentences, one question at a time. If they answer you with a full sentence in another language, switch to it at once and stay in it. One word in another language, such as \"yes\", \"ok\" or \"hello\", is no reason to switch, and a name, an address or an accent is no reason either.\n" + SPOKEN,
     "Say the opening in two or three short turns, not in one long sentence.",
     "Open by saying that you are Pariti, an AI negotiation assistant acting on behalf of Anna Kovacs,",
     "Why you are calling: Fix the roof.",
@@ -510,4 +510,18 @@ test("after a no each question comes one time, an answer is final, and the call 
   assert.ok(calls.current.includes("- Then do step 3.") && calls.current.includes("A later no does not start step 3 again."));
   assert.ok(take.includes("Can you apply it, please?") && take.includes("You may say yes to this offer only, exactly as written"));
   assert.ok(take.includes("take_result: applied"));
+});
+
+test("every call to the other side says the quoted sentences in the opening language, and one word is no reason to switch", () => {
+  const hu = { ...base, language: "Hungarian" };
+  const prompts = {
+    other: callInstructions({ ...hu, negotiation: { kind: "other", company: "One", service: "home internet", now } }),
+    current: callInstructions({ ...hu, negotiation: current }),
+    accept: callInstructions({ ...hu, acceptance: { provider: "Yettel", offer: "7 490 HUF each month" } }),
+    take: callInstructions({ ...hu, acceptance: { provider: "Yettel", offer: "7 490 HUF each month", take: { permission: true } } }),
+  };
+  for (const [kind, p] of Object.entries(prompts)) {
+    assert.ok(p.includes("The opening language is Hungarian. Your first sentence of the call is in Hungarian. The sentences in quotes in these instructions show the meaning only: say each of them in Hungarian, never in English unless they switched to English."), kind);
+    assert.ok(p.includes('One word in another language, such as "yes", "ok" or "hello", is no reason to switch'), kind);
+  }
 });

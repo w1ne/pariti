@@ -84,3 +84,7 @@ export function defaultGoal(amount?: number, income = false): { target: number; 
 export const testLockOn = (env: Record<string, string | undefined> = process.env) => env.NEGOTIATION_TEST_NUMBERS !== "off";
 export const testPhones = (env: Record<string, string | undefined> = process.env) =>
   testLockOn(env) ? (env.NEGOTIATION_TEST_NUMBERS ?? "").split(",").map((n) => n.replace(/\D/g, "")).filter(Boolean) : [];
+
+// The opening language of a call to the other side: the language of the dialed number's country (Hungarian for +36,
+// else English). Never the chat's language or the person's setting: those are for calls with the person.
+export const openingLanguage = (to: string): "Hungarian" | "English" => (to.replace(/\D/g, "").startsWith("36") ? "Hungarian" : "English");

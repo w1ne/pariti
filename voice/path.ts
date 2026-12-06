@@ -970,5 +970,5 @@ export const spokenName = (f: ContractFacts) => f.provider.replace(/\([^)]*\)/g,
 // A call to another provider, exactly as the /talk test page route builds it (otherNegotiation in web/lib/path.ts).
 export function otherCall(r: Run, company: string): Negotiation {
   const f = r.facts;
-  return { kind: "other", company, service: f.service, now: { company: r.provider, plan: f.plan, monthly: f.monthly, currency: f.currency, detail: f.detail, loyalty: f.loyalty }, address: f.address, need: f.service };
+  return { kind: "other", company, service: f.service, now: { company: r.provider, plan: f.plan, monthly: f.monthly, currency: f.currency, detail: f.detail, loyalty: f.loyalty }, address: f.atAddress === true ? f.address : undefined, need: f.service };
 }

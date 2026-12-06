@@ -175,6 +175,10 @@ export const ContractFacts = z.object({
   loyalty: z.string().optional().describe('The state of the fixed term in words, for example "ended on 1 March 2026"'),
   customerNumber: z.string().optional(),
   address: z.string().optional().describe("The service address"),
+  atAddress: z
+    .boolean()
+    .optional()
+    .describe("True when the service is delivered to a place: home internet, cable TV, landline, electricity, gas, water, home insurance. False for the others: mobile phone, mobile internet, car insurance, a gym, a subscription"),
   since: z.string().optional().describe("Customer since"),
   offers: z
     .array(

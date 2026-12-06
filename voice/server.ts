@@ -10,7 +10,7 @@ import { serve } from "@hono/node-server";
 import { PLAIN } from "./plain.ts";
 import { dailySigned, dialinSecret } from "./daily.ts";
 import { NEGOTIATION_OUTCOME, callInstructions, hungUpOutcome, readOutcome, saidLines, type Acceptance, type Negotiation } from "../web/lib/negotiator.ts";
-import { testLockOn, testPhones } from "./numbers.ts";
+import { openingLanguage, testLockOn, testPhones } from "./numbers.ts";
 import { isRunCall, pathEnded } from "./path-run.ts";
 import { dealOf, ownerOf, safeId, type Call } from "./calls.ts";
 import { docId, renderPdf } from "./documents.ts";
@@ -49,7 +49,7 @@ type Brief = {
 // A call to the other side opens in the language of the number's country: Hungarian for +36, else English.
 // The caller follows the other side when they speak another language (web/lib/negotiator.ts language).
 // A call with the customer uses the language of their settings page: see lang.
-const hungarian = (n: string) => digits(n).startsWith("36");
+const hungarian = (n: string) => openingLanguage(n) === "Hungarian";
 // You speak first, so pick the opening language from the caller's country code, then follow the caller.
 // A language the person chose on their settings page wins.
 const lang = async (number: string) => {
