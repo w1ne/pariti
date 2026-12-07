@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { ThinkingLevel } from "@google/genai";
 import { MODEL, gemini, structured } from "./gemini.ts";
 import { OpeningHours } from "./hours.ts";
 
@@ -48,7 +49,8 @@ async function searchNotes(provider: string, service: string, currency: string):
   const res = await gemini().models.generateContent({
     model: MODEL,
     contents: [{ role: "user", parts: [{ text: searchPrompt(provider, service, currency) }] }],
-    config: { tools: [{ googleSearch: {} }], abortSignal: AbortSignal.timeout(90_000) },
+    // Low thinking: the search itself finds the pages; with the default (high) thinking one search took 50-90 s, with low about 18 s.
+    config: { tools: [{ googleSearch: {} }], thinkingConfig: { thinkingLevel: ThinkingLevel.LOW }, abortSignal: AbortSignal.timeout(60_000) },
   });
   const sources = (res.candidates?.[0]?.groundingMetadata?.groundingChunks ?? []).flatMap((g) => (g.web?.uri ? [`- ${g.web.title ?? ""} ${g.web.uri}`] : []));
   return (res.text ?? "") + (sources.length ? `\n\nSources found:\n${sources.join("\n")}` : "");
@@ -110,7 +112,7 @@ export async function findRivals(provider: string, service: string, currency: st
           `List only companies that the notes name together with a source URL, the largest first, at most three. Copy the URL from the notes. Never add a company or a URL that is not in the notes. ` +
           `For each company and for ${provider} itself, copy the customer service phone number and its opening hours only when the notes give them. Write hours as days (mon to sun) with a time to open and a time to close, like 08:00 and 20:00. Never add a number or an hour that is not in the notes.`,
       },
-    ], 90_000);
+    ], 45_000, true);
     return { rivals: clean(found.rivals, provider, notes), own: contact(notes, found.own), failed: false };
   } catch (e) {
     // The search only adds suggestions: a failed search must not stop the reading of the contract. The page says that the search failed.

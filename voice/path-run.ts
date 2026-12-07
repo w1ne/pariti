@@ -128,6 +128,27 @@ export async function say(owner: string, text: string, by: A.Send) {
   await by(owner, text);
   await A.told(owner, text);
 }
+// The search for other providers (and the numbers) of a contract, started as soon as its facts are known (prefetch:
+// track_deal) and reused by the run of the same provider, service and currency for SEARCH_KEEP_MS. A failed search
+// is not kept.
+const SEARCH_KEEP_MS = 30 * 60_000;
+const searches = new Map<string, { at: number; p: Promise<z.infer<typeof Searched>> }>();
+const searchKey = (f: ContractFacts) => [providerKey(f.provider), f.service.trim().toLowerCase(), f.currency.trim().toUpperCase()].join("|");
+export function searchFor(facts: ContractFacts) {
+  const k = searchKey(facts);
+  const hit = searches.get(k);
+  if (hit && Date.now() - hit.at < SEARCH_KEEP_MS) return hit.p;
+  const form = new FormData();
+  form.append("kind", "search");
+  form.append("facts", JSON.stringify(facts));
+  const p = web(Searched, form, 150_000);
+  searches.set(k, { at: Date.now(), p });
+  p.then((r) => r.searchFailed && searches.get(k)?.p === p && searches.delete(k), () => searches.get(k)?.p === p && searches.delete(k));
+  for (const [x, v] of searches) if (Date.now() - v.at > SEARCH_KEEP_MS) searches.delete(x);
+  return p;
+}
+// Start the search now, in the background: the call card later finds it done.
+export const prefetchSearch = (facts: ContractFacts) => void searchFor(facts).catch(() => {});
 const STARTED = Date.now();
 const AGENT = env("AGENT_URL", "http://127.0.0.1:8788");
 // The calls of the voice agent now (calls and ringing), as update.sh reads them. A voice agent that does not answer
@@ -174,12 +195,7 @@ const deps: Deps = {
       await A.turn(owner, `[They said yes to the calls for a contract that Pariti found (deal #${deal}). ${lookupNumbers(deal, provider, missing.join(", "), searchFailed, true)}]`, io.send, io.phone, "user").catch((e) => console.error("number lookup:", e instanceof Error ? e.message : e));
     await E.resume(owner, deal);
   },
-  async search(facts) {
-    const form = new FormData();
-    form.append("kind", "search");
-    form.append("facts", JSON.stringify(facts));
-    return web(Searched, form, 150_000);
-  },
+  search: (facts) => searchFor(facts),
   async plan(run, called) {
     const table = await A.prices.brief(run.provider).catch((e) => (console.error("prices:", e instanceof Error ? e.message : e), []));
     const form = new FormData();

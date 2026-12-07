@@ -1,4 +1,4 @@
-import { GoogleGenAI, type Part } from "@google/genai";
+import { GoogleGenAI, ThinkingLevel, type Part } from "@google/genai";
 import { z } from "zod";
 
 // The text model behind document checks and reply reviews.
@@ -11,11 +11,12 @@ export function gemini() {
 }
 
 // One answer in the exact shape of `schema`.
-export async function structured<T extends z.ZodType>(ai: GoogleGenAI, schema: T, parts: Part[], timeoutMs?: number): Promise<z.infer<T>> {
+// quick: thinking kept low, for a copy-out of given notes (it took the time from about 40 s down to a few).
+export async function structured<T extends z.ZodType>(ai: GoogleGenAI, schema: T, parts: Part[], timeoutMs?: number, quick = false): Promise<z.infer<T>> {
   const res = await ai.models.generateContent({
     model: MODEL,
     contents: [{ role: "user", parts }],
-    config: { responseMimeType: "application/json", responseJsonSchema: z.toJSONSchema(schema), ...(timeoutMs ? { abortSignal: AbortSignal.timeout(timeoutMs) } : {}) },
+    config: { responseMimeType: "application/json", responseJsonSchema: z.toJSONSchema(schema), ...(timeoutMs ? { abortSignal: AbortSignal.timeout(timeoutMs) } : {}), ...(quick ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } } : {}) },
   });
   if (!res.text) throw new Error("The model gave no answer for this document.");
   return schema.parse(JSON.parse(res.text));
