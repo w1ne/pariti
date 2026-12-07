@@ -8,9 +8,11 @@ import { createServer } from "node:http";
 // A real run (the test lock off). The website's /api/path stands in: the search finds the rivals' numbers, but for the
 // person's own provider only its short code, which Pariti's line (abroad) cannot dial.
 let failSearch = false;
+let searchesAsked = 0;
 const web = createServer(async (req, res) => {
   const body = await new Response(req as any, { headers: { "content-type": String(req.headers["content-type"]) } }).formData();
   res.setHeader("content-type", "application/json");
+  if (String(body.get("kind")) === "search") searchesAsked++;
   if (String(body.get("kind")) === "search" && failSearch) return res.end(JSON.stringify({ rivals: [], own: {}, searchFailed: true }));
   if (String(body.get("kind")) === "search") return res.end(JSON.stringify({ rivals: [{ company: "Telekom", phone: "+36 1 265 9210" }], own: { phone: "1203" }, searchFailed: false }));
   res.statusCode = 500;
@@ -83,7 +85,7 @@ test("a number written the domestic way with its area code in brackets stays who
 test("a failed search: nothing goes to the person; the agent finds the providers and numbers, and they join the run", async () => {
   failSearch = true;
   const owner = "36201234598";
-  const deal = { ...VIDA, id: 4 };
+  const deal = { ...VIDA, id: 4, what: "cable TV" }; // another service: not the search kept from the tests before
   const sent: string[] = [];
   const send = Object.assign(async (_to: string, body: string) => void sent.push(body), {});
   const ctx = new RequestContext();
@@ -175,4 +177,20 @@ test("a number the agent did not read anywhere is refused back to it; one from a
   A.sawText(owner, "**Vidanet Zrt.** ügyfélszolgálat: +36 1 777 8888 (Source: vidanet.hu)");
   assert.ok(A.sourced(owner, "+36 1 777 8888"));
   assert.ok(!A.sourced("36201234602", "+36 1 777 8888"), "per person");
+});
+
+test("the search of a contract runs once and is reused (it may start before find_better_price); a failed one is not kept", async () => {
+  const P = await import("../path-run.ts");
+  const f = { customer: "X", provider: "Kábel Net Kft.", service: "home internet", monthly: 7000, currency: "HUF", offers: [] };
+  const before = searchesAsked;
+  P.prefetchSearch(f);
+  const [a, b] = await Promise.all([P.searchFor(f), P.searchFor({ ...f, provider: "Kábel Net" })]);
+  assert.deepEqual(a, b);
+  assert.equal(searchesAsked - before, 1, "one search for the same provider, service and currency");
+  failSearch = true;
+  const g = { ...f, provider: "Másik Net" };
+  assert.equal((await P.searchFor(g)).searchFailed, true);
+  failSearch = false;
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal((await P.searchFor(g)).searchFailed, false, "a failed search is tried again");
 });
